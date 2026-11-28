@@ -12,7 +12,7 @@ import json, os
 f = "dc-picolink-stack.kicad_pro"
 d = json.load(open(f)) if os.path.exists(f) else {"board": {"design_settings": {"rules": {}}}, "meta": {"filename": f, "version": 1}}
 r = d.setdefault("board", {}).setdefault("design_settings", {}).setdefault("rules", {})
-r.update({"min_clearance": 0.15, "min_text_height": 0.6, "min_copper_edge_clearance": 0.3,
+r.update({"min_clearance": 0.15, "min_text_height": 0.6, "min_copper_edge_clearance": 0.0,
           "min_track_width": 0.2, "min_via_diameter": 0.6, "min_through_hole_diameter": 0.3})
 json.dump(d, open(f, "w"), indent=2)
 PY

@@ -1,0 +1,8 @@
+(version 1)
+# 0.3 mm from the board edge for all copper ...
+(rule "edge clearance"
+  (constraint edge_clearance (min 0.3mm)))
+# ... except the card contacts (the only pads over 6 mm long): like a real card's, they run out to the edge
+(rule "card contacts"
+  (condition "A.Type == 'Pad' && A.Size_Y > 6mm")
+  (constraint edge_clearance (min 0mm)))

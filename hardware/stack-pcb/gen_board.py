@@ -225,16 +225,19 @@ for k, n in enumerate(BOT):
 # 9 (DAT1/DAT2) are not wired in the adapter and get no pad.
 SDX = {"1": 6.875, "2": 4.375, "3": 1.875, "4": -0.625, "5": -3.125, "6": -5.625, "7": -8.055}
 SDN = {"1": "GP12", "2": "GP10", "3": "GND", "4": "DC_3V3", "5": "GP9", "6": "GND", "7": "GP11"}
-edge = new_fp("J2", "SD card edge to the DC SD adapter", WC / 2, 3.5)
+# The contacts run right out to the card's edge, like a real card's fingers, with rounded corners.
+CONT_Y1 = 6.4                                    # the contacts' inner end
+edge = new_fp("J2", "SD card edge to the DC SD adapter", WC / 2, 3.2)
 for num, dx in SDX.items():
     p = pcbnew.PAD(edge)
     p.SetNumber(num)
     p.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
-    p.SetShape(pcbnew.PAD_SHAPE_RECT)
-    p.SetSize(pcbnew.VECTOR2I(mm(1.6), mm(5.6)))
+    p.SetShape(pcbnew.PAD_SHAPE_ROUNDRECT)
+    p.SetRoundRectRadiusRatio(0.25)
+    p.SetSize(pcbnew.VECTOR2I(mm(1.6), mm(CONT_Y1)))
     ls = pcbnew.LSET(); ls.AddLayer(pcbnew.B_Cu); ls.AddLayer(pcbnew.B_Mask)
     p.SetLayerSet(ls)
-    place_pad(edge, p, WC / 2 + dx, 3.6)
+    place_pad(edge, p, WC / 2 + dx, CONT_Y1 / 2)
     p.SetNet(net(SDN[num]))
 
 # ---- ribbon-cable row right behind the card end: the same signals in the contacts' order, so the card
@@ -457,13 +460,59 @@ def wave(x, y0, y1, amp=0.4, lam=None, phase=1):
     return pts
 
 
-# -- the card end, contact face: each contact flows into its ribbon hole in one long, slow S ----------
-for n, k in (("7", 0), ("5", 1), ("4", 2), ("3", 3), ("2", 5), ("1", 6)):
+# -- the card end ---------------------------------------------------------------------------------
+# Here the lines leave the contacts like strands of weed in a slow current: each one eases sideways
+# into its ribbon hole, and all of them lean together, a little more toward the outside of the bend,
+# so the bundle bows as one. They meet the copper through teardrops, as on a hand-made board.
+def teardrop(netname, layer, x, y_pad, y_track, pad_hw, track_w):
+    """A flared joint from a vertical track into a pad: concave sides, pad width at y_pad, the track's
+    width at y_track."""
+    z = pcbnew.ZONE(board)
+    z.SetLayer(layer); z.SetNet(net(netname))
+    z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
+    z.SetMinThickness(mm(0.05)); z.SetLocalClearance(mm(0.2)); z.SetAssignedPriority(5)
+    o = z.Outline(); o.NewOutline()
+    n = 12
+    side = []
+    for i in range(n + 1):
+        u = i / n
+        side.append((track_w / 2 * 0.98 + (pad_hw - track_w / 2) * (1 - u) ** 2.2, y_pad + (y_track - y_pad) * u))
+    for (h, y) in side:
+        o.Append(mm(x - h), mm(y))
+    for (h, y) in reversed(side):
+        o.Append(mm(x + h), mm(y))
+    board.Add(z)
+
+
+def strand(x0, y0, x1, y1, lean, ya=None, yb=None, step=0.9):
+    """A smooth line from (x0, y0) down to (x1, y1): straight at both ends, easing across between ya
+    and yb with a bow of `lean` mm at the middle."""
+    ya = y0 + 1.6 if ya is None else ya
+    yb = y1 - 2.0 if yb is None else yb
+    pts = [(x0, y0)]
+    nseg = max(4, int((yb - ya) / step))
+    for i in range(nseg + 1):
+        t = i / nseg
+        e = t * t * t * (t * (6 * t - 15) + 10)           # smootherstep: no kink where it starts or ends
+        bow = lean * math.sin(math.pi * t) ** 1.2
+        pts.append((x0 + (x1 - x0) * e + bow, ya + (yb - ya) * t, BIG))
+    pts.append((x1, y1))
+    return pts
+
+
+CARD_MAP = (("7", 0), ("5", 1), ("4", 2), ("3", 3), ("2", 5), ("1", 6))
+for n, k in CARD_MAP:
     w = GNDW if SDN[n] == "GND" else SIG
-    wire(SDN[n], B, w, [(CX[n], 6.0), (CX[n], 9.0, BIG), (X(k), 20.5, BIG), (X(k), YH)])
+    # every strand bows toward the left, the outer (left) ones a little more: the whole comb sways
+    lean = -(0.85 + 0.12 * (3 - min(k, 6)) / 3)
+    wire(SDN[n], B, w, strand(CX[n], 6.0, X(k), YH, lean, ya=7.4, yb=21.4), r=BIG)
+    teardrop(SDN[n], B, CX[n], CONT_Y1 - 0.3, CONT_Y1 + 1.0, 0.8, w)
+    teardrop(SDN[n], B, X(k), YH, YH - 2.6, 0.66, w)
 wire("GND", B, GNDW, [(CX["6"], 6.0), (CX["6"], 8.4)])
-# the second ground contact crosses over on the label face in one wide sweep to the ground hole
-wire("GND", F, GNDW, [(CX["6"], 8.4), (CX["6"], 16.8, BIG), (X(3), 21.6, BIG), (X(3), YH)])
+teardrop("GND", B, CX["6"], CONT_Y1 - 0.3, CONT_Y1 + 0.9, 0.8, GNDW)
+# the second ground contact crosses over on the label face in one long, unhurried sweep
+wire("GND", F, GNDW, strand(CX["6"], 8.4, X(3), YH, -0.6, ya=9.6, yb=21.2), r=BIG)
+teardrop("GND", F, X(3), YH, YH - 2.6, 0.66, GNDW)
 
 # -- blue face (ESP32 side) -----------------------------------------------------------------------
 YC = (YH + YW) / 2                  # the narrow channel between the two rows
@@ -565,7 +614,7 @@ add_line(0.6, CARD - 0.4, WC - 0.6, CARD - 0.4, pcbnew.F_SilkS, 0.15)
 YN1, YN2 = YH - 1.65, YW + 1.6          # names above the ribbon row and below the W5500 row
 for k, (n, lab, dcpin) in enumerate(RIB):
     add_text(lab, X(k), YN1, 0.6)
-    add_text(dcpin, X(k), YN1, 0.6, layer=pcbnew.B_SilkS, mirror=True)
+    add_text(dcpin, X(k) + 0.95, YN1 + 0.25, 0.6, layer=pcbnew.B_SilkS, mirror=True)  # beside the teardrop
 add_text("ribbon row: Dreamcast serial pin no.", WC / 2, 17.2, 0.6, layer=pcbnew.B_SilkS, mirror=True)
 for k, (n, wl) in enumerate(WROW):
     add_text(wl, X(k), YN2, 0.6)
@@ -614,5 +663,10 @@ for k in range(1, 7):                                # GP9-GP14 of the bottom ro
     for layer, mir in ((pcbnew.F_SilkS, False), (pcbnew.B_SilkS, True)):
         add_text("z", XL + k * P - 1.1, Y9 + 1.25, 0.6, layer=layer, mirror=mir)
 
+
 board.Save(OUT)
+# the teardrops are small zones: fill them on the saved board (the filler needs a loaded board)
+filled = pcbnew.LoadBoard(OUT)
+pcbnew.ZONE_FILLER(filled).Fill(filled.Zones())
+filled.Save(OUT)
 print("wrote", OUT, "nets:", len(nets))
