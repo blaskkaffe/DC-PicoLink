@@ -150,12 +150,16 @@ def place_pad(fp, p, x, y):
     p.SetPos0(pcbnew.VECTOR2I(mm(x) - o.x, mm(y) - o.y)); p.SetPosition(pt(x, y))
 
 
-def tht_pad(fp, num, x, y, netname, drill=1.0, size=1.7, square=False):
+def tht_pad(fp, num, x, y, netname, drill=1.0, size=1.7, square=False, oval=None):
     p = pcbnew.PAD(fp)
     p.SetNumber(num)
     p.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
-    p.SetShape(pcbnew.PAD_SHAPE_RECT if square else pcbnew.PAD_SHAPE_CIRCLE)
-    p.SetSize(pcbnew.VECTOR2I(mm(size), mm(size)))
+    if oval:                                         # (w, h): narrow pads where two tracks pass between
+        p.SetShape(pcbnew.PAD_SHAPE_OVAL)
+        p.SetSize(pcbnew.VECTOR2I(mm(oval[0]), mm(oval[1])))
+    else:
+        p.SetShape(pcbnew.PAD_SHAPE_RECT if square else pcbnew.PAD_SHAPE_CIRCLE)
+        p.SetSize(pcbnew.VECTOR2I(mm(size), mm(size)))
     p.SetDrillSize(pcbnew.VECTOR2I(mm(drill), mm(drill)))
     p.SetLayerSet(pcbnew.PAD.PTHMask())
     place_pad(fp, p, x, y)
@@ -208,12 +212,13 @@ ESP_R = ["5V", "GND", "3V3", "IO13", "IO12", "IO11", "IO10", "IO9", "IO8"]
 ESP_L = ["IO43", "IO44", "IO1", "IO2", "IO3", "IO4", "IO5", "IO6", "IO7"]
 
 stack = new_fp("J1", "Stack: RP2040-Zero above, ESP32-S3 SuperMini below", WC / 2, Y9 + 10)
+ROW = (1.4, 1.9)    # the bottom row: narrow oval pads, two tracks fit in each gap
 for i in range(9):
     n = i + 1
-    tht_pad(stack, f"R{n}", XR, ypos(n), ZR[i], square=(n == 1))
-    tht_pad(stack, f"L{n}", XL, ypos(n), ZL[i])       # link pins: joined by the long pins, no tracks
+    tht_pad(stack, f"R{n}", XR, ypos(n), ZR[i], square=(n == 1), oval=ROW if n == 9 else None)
+    tht_pad(stack, f"L{n}", XL, ypos(n), ZL[i], oval=ROW if n == 9 else None)   # link pins: no tracks
 for k, n in enumerate(BOT):
-    tht_pad(stack, n, XL + (k + 1) * P, Y9, n)
+    tht_pad(stack, n, XL + (k + 1) * P, Y9, n, oval=ROW)
 
 # ---- SD card contacts: bottom copper (the card's contact face), no paste. Contact centres from the
 # card's centre line as in KiCad's SD socket footprints (TE 2041021, Kyocera 145638). SD contacts 8 and
@@ -239,26 +244,13 @@ RIB = [("GP11", "RXD", "4"), ("GP9", "CTS", "7"), ("DC_3V3", "3V3", "10"), ("GND
        ("VIN", "5V", "1"), ("GP10", "TXD", "5"), ("GP12", "RTS", "6")]
 rib = new_fp("J5", "Dreamcast serial: ribbon cable / 5 V in", WC / 2, YH)
 for k, (n, lab, dcpin) in enumerate(RIB):
-    tht_pad(rib, str(k + 1), XL + k * P, YH, n, square=(k == 0))
+    tht_pad(rib, str(k + 1), XL + k * P, YH, n, oval=ROW)
 # W5500 row: wire a module with six jumper wires (the common blue module has its own 3.3 V regulator
 # and is fed from 5 V; its RST, INT and 3V3 pins stay unconnected: the firmware polls)
-WROW = [("W_CS", "CS"), ("W_SCLK", "SCK"), ("W_MISO", "MISO"), ("GND", "GND"), ("+5V", "5V"), ("W_MOSI", "MOSI")]
+WROW = [("W_SCLK", "SCK"), ("W_MISO", "MISO"), ("W_CS", "CS"), ("+5V", "5V"), ("GND", "GND"), ("W_MOSI", "MOSI")]
 wrow = new_fp("J6", "W5500 module (jumper wires)", WC / 2, YW)
 for k, (n, lab) in enumerate(WROW):
-    tht_pad(wrow, str(k + 1), XL + k * P, YW, n, square=(k == 0))
-# Contacts to ribbon holes on the contact face itself (the holes go through), no vias. Only the second
-# ground contact (6) needs one: it sits between RXD and CTS, so it crosses over on the top face.
-HOLE_FOR = {"7": 0, "5": 1, "4": 2, "3": 3, "2": 5, "1": 6}   # ribbon hole 5 (5 V) has no contact
-for num, k in HOLE_FOR.items():
-    x, xh = WC / 2 + SDX[num], XL + k * P
-    track([(x, 6.3), (x, YH - 4.6), (xh, YH - 2.2), (xh, YH)], SDN[num], 0.5 if SDN[num] == "GND" else 0.3,
-          pcbnew.B_Cu)
-VIA_Y = 8.4
-x6 = WC / 2 + SDX["6"]
-track([(x6, 6.3), (x6, VIA_Y)], "GND", 0.5, pcbnew.B_Cu)
-via(x6, VIA_Y, "GND")
-track([(x6, VIA_Y), (x6, YH - 6.0), (XL + 3 * P, YH - 1.4), (XL + 3 * P, YH)], "GND", 0.5)
-
+    tht_pad(wrow, str(k + 1), XL + k * P, YW, n, oval=ROW)
 # ---- microSD socket: TF-01A push-push (Korean Hroparts, LCSC C91145, about 0.10-0.20 USD), on the
 # bottom face, its opening at the left edge (its pins face the Zero's GP14-GP29 side). Land pattern as in Bus Pirate 5's TF-01A_C91145. Pins 1-8
 # are the microSD contacts (DAT2, CS, CMD, VDD, CLK, VSS, DAT0, DAT1), 9 the card switch (not used),
@@ -268,8 +260,7 @@ TF_PADS = [(str(i + 1), 2.185 - 1.1 * i, -14.85, 0.7, 1.3) for i in range(9)] + 
     ("11", -7.76, -4.3, 1.2, 2.0), ("11", 7.76, -4.3, 1.2, 2.0)]
 TF_HOLES = [(-4.95, -4.01), (3.05, -4.01)]
 TF_CY = -9.575                                   # midway between the contact row and the front pads
-TF_NETS = {"1": "SD_DAT2", "2": "GP14", "3": "GP15", "4": "+3V3", "5": "GP26", "6": "GND", "7": "GP28",
-           "8": "SD_DAT1", "11": "GND"}
+TF_NETS = {"2": "GP14", "3": "GP15", "4": "+3V3", "5": "GP26", "6": "GND", "7": "GP28"}   # DAT1/2: SPI leaves them free
 SX = XB0 + 0.4 + (-4.3 - TF_CY + 1.0)            # front pads' outer edge 0.4 mm inside the left edge
 SY = (YS0 + YS1) / 2
 
@@ -283,36 +274,57 @@ def tf_xy(lx, ly):
 sd = new_fp("J4", "TF-01A microSD (LCSC C91145)", SX, SY)
 for (num, lx, ly, w, h) in TF_PADS:
     x, y = tf_xy(lx, ly)
-    smd_pad(sd, num, x, y, h, w, TF_NETS.get(num), back=True).SetLocalClearance(mm(0.15))  # maker's pattern
+    n = TF_NETS.get(num)
+    if num == "11":
+        n = "GND" if ly < -10 else None              # back shell legs on ground, front legs only hold it
+    smd_pad(sd, num, x, y, h, w, n, back=True).SetLocalClearance(mm(0.15))  # maker's pattern
 for (lx, ly) in TF_HOLES:
     npth(sd, *tf_xy(lx, ly), 1.0)
-bx1 = SX + 6.6
-for (a, b) in (((XB0 + 0.2, SY - 8.7), (bx1, SY - 8.7)), ((XB0 + 0.2, SY + 8.7), (bx1, SY + 8.7)),
-               ((bx1, SY - 8.7), (bx1, SY + 8.7))):
-    add_line(a[0], a[1], b[0], b[1], pcbnew.B_SilkS, 0.12)
+# the socket's far edge only (its near edge would run into the W5500 names; its back is the pin row)
+add_line(XB0 + 0.2, SY + 8.7, 13.2, SY + 8.7, pcbnew.B_SilkS, 0.12)
 
-# ---- the small parts, on the top face of the socket zone (no module above them)
+# ---- the small parts. Each one also lets a track pass under it, like a jumper on an old hand-taped board.
 R0805 = ("Resistor_SMD", "R_0805_2012Metric_Pad1.20x1.40mm_HandSolder")
 C0805 = ("Capacitor_SMD", "C_0805_2012Metric_Pad1.18x1.45mm_HandSolder")
-# 10k pull-ups to 3.3 V on the card: CS (card deselected while the RP2040 boots), MOSI, MISO, and the
-# two data lines SPI mode leaves unused (they must not float)
-PULL = [("R3", "GP14"), ("R4", "GP15"), ("R5", "GP28"), ("R6", "SD_DAT1"), ("R7", "SD_DAT2")]
-for i, (ref, n) in enumerate(PULL):
-    r = load(*R0805, ref, 10.6 + 2.2 * i, YS0 + 2.9, rot=90, value="10k")
-    setnets(r, {"1": n, "2": "+3V3"})
-c1 = load(*C0805, "C1", 12.8, YS0 + 8.3, rot=90, value="10uF")
-setnets(c1, {"1": "+3V3", "2": "GND"})
-c2 = load(*C0805, "C2", 15.0, YS0 + 8.3, rot=90, value="100nF")
-setnets(c2, {"1": "+3V3", "2": "GND"})
-# R1 1k: GP13 (the cable's RTS out) to GP9 (DC CTS / clock sense)
-r1 = load(*R0805, "R1", 17.2, YS0 + 8.3, rot=90, value="1k")
-setnets(r1, {"1": "GP9", "2": "GP13"})
-# R2 10k: GP29 (power sense) to the Dreamcast's 3.3 V (SD contact 4)
-r2 = load(*R0805, "R2", 19.4, YS0 + 8.3, rot=90, value="10k")
-setnets(r2, {"1": "GP29", "2": "DC_3V3"})
-# D1 B5819W (SOD-123, 1 A Schottky): 5 V in (ribbon hole 5) -> the stack's 5V; pad 1 = cathode (band)
-d1 = load("Diode_SMD", "D_SOD-123", "D1", 16.6, YS0 + 13.6, rot=0, value="B5819W")
+
+
+def by_pos(fp, nets, axis):
+    """Nets for a two-pad part by position: nets[0] for the pad with the smaller x (axis 0) or y (axis 1)."""
+    pads = sorted(fp.Pads(), key=lambda q: (q.GetPosition().x, q.GetPosition().y)[axis])
+    for q, n in zip(pads, nets):
+        q.SetNet(net(n))
+
+
+PIN = {i + 1: SY - (2.185 - 1.1 * i) for i in range(9)}     # y of the socket's contact pins (x = 14.95)
+# C1 10 uF across the card's supply pins (VDD 4, VSS 6), on the pin side; CLK (5) passes under it
+c1 = load(*C0805, "C1", 16.6, (PIN[4] + PIN[6]) / 2, rot=90, value="10uF", back=True)
+by_pos(c1, ["+3V3", "GND"], 1)
+# R3 10k: CS (2) to VDD (4), keeps the card deselected while the RP2040 boots; CMD (3) passes under it
+R3X = 18.55
+r3 = load(*R0805, "R3", R3X, (PIN[2] + PIN[4]) / 2, rot=90, value="10k", back=True)
+by_pos(r3, ["GP14", "+3V3"], 1)
+# D1 B5819W (SOD-123, 1 A Schottky): 5 V in -> the stack's 5V; pad 1 = cathode (band). The Dreamcast's
+# 3.3 V passes under it on its way to R2.
+d1 = load("Diode_SMD", "D_SOD-123", "D1", 12.935, 31.6, rot=0, value="B5819W")
 setnets(d1, {"1": "+5V", "2": "VIN"})
+# R2 10k: the Dreamcast's 3.3 V -> GP29 (power sense); TXD passes under it
+r2 = load(*R0805, "R2", 13.3, 34.9, rot=0, value="10k")
+by_pos(r2, ["DC_3V3", "GP29"], 0)
+# R1 1k: GP13 (the cable's RTS out) -> GP9 (DC CTS / clock sense). Through-hole, under the Zero, right
+# below the bottom row: its body spans the tracks that fan out to the right-hand pins.
+R1Y = Y9 + 2.75
+# (a 1/8 W axial resistor, DIN0204, leads bent to 10.16 mm; its 1.6 mm body fits under the Zero)
+r1 = new_fp("R1", "1k", XL + P + 5.08, R1Y)
+tht_pad(r1, "1", XL + P, R1Y, "GP9", drill=0.8, size=1.4)
+tht_pad(r1, "2", XL + 5 * P, R1Y, "GP13", drill=0.8, size=1.4)
+for (a_, b_) in (((XL + P + 3.28, R1Y - 0.8), (XL + P + 6.88, R1Y - 0.8)), ((XL + P + 3.28, R1Y + 0.8), (XL + P + 6.88, R1Y + 0.8)),
+                 ((XL + P + 3.28, R1Y - 0.8), (XL + P + 3.28, R1Y + 0.8)), ((XL + P + 6.88, R1Y - 0.8), (XL + P + 6.88, R1Y + 0.8))):
+    add_line(a_[0], a_[1], b_[0], b_[1], pcbnew.F_Fab, 0.1)
+
+# ---- the three vias the board needs: the second ground contact, the card's supply, the W5500's 5 V
+VIAS = [(WC / 2 + SDX["6"], 8.4, "GND"), (13.3, PIN[4], "+3V3"), (11.2, 29.9, "+5V")]
+for (x, y, n) in VIAS:
+    via(x, y, n)
 
 
 def keepout(x1, y1, x2, y2, layers, tracks=True, vias=True):
@@ -331,52 +343,231 @@ def keepout(x1, y1, x2, y2, layers, tracks=True, vias=True):
 
 
 # The card end: on the contact face only the contacts and their stubs, no vias where the slot's springs
-# slide; the rest of the card end carries only the fixed tracks to the ribbon row (the router keeps out).
+# slide.
 keepout(0, 0, WC, 5.6, [pcbnew.B_Cu], tracks=True, vias=True)
 keepout(0, 0, WC, 7.4, [pcbnew.F_Cu], tracks=False, vias=True)
-# for the autorouter only (make.sh removes it after routing): nothing else on the card end's top face
-ko = pcbnew.ZONE(board)
-ko.SetIsRuleArea(True); ko.SetZoneName("router_only")
-ko.SetDoNotAllowTracks(True); ko.SetDoNotAllowVias(True); ko.SetDoNotAllowPads(False)
-ko.SetDoNotAllowCopperPour(True); ko.SetDoNotAllowFootprints(False)
-_ls = pcbnew.LSET(); _ls.AddLayer(pcbnew.F_Cu); _ls.AddLayer(pcbnew.B_Cu); ko.SetLayerSet(_ls)
-_o = ko.Outline(); _o.NewOutline()
-for (x, y) in ((0, 5.6), (WC, 5.6), (WC, CARD + 0.6), (0, CARD + 0.6)):
-    _o.Append(mm(x), mm(y))
-board.Add(ko)
-# (the router is kept off the card end by make.sh's check instead: a keepout here would also flag the
-# fixed tracks)
-# a 0.5 mm band along the body's edges: the autorouter does not keep the board-edge clearance itself
-for (x1, x2) in ((XB0, XB0 + 0.55), (XB1 - 0.55, XB1)):
-    keepout(x1, CARD, x2, L, [pcbnew.F_Cu, pcbnew.B_Cu], tracks=True, vias=True)
-keepout(XB0, L - 0.55, XB1, L, [pcbnew.F_Cu, pcbnew.B_Cu], tracks=True, vias=True)
+
+
+# ---- hand routing --------------------------------------------------------------------------------
+# Every track is drawn here, by hand: straight runs joined by true arcs (KiCad arc tracks), in the
+# manner of hand-taped boards. Lines that travel together keep a constant pitch and turn on concentric
+# arcs, like sand raked around a stone. wire() takes the corner points of a track and rounds each
+# corner with the given radius (or a per-corner radius as a third value), shrinking it where the
+# straight runs are too short.
+import math
+
+F, B = pcbnew.F_Cu, pcbnew.B_Cu
+
+
+def _arc(a, m, b, netname, width, layer):
+    t = pcbnew.PCB_ARC(board)
+    t.SetStart(pt(*a)); t.SetMid(pt(*m)); t.SetEnd(pt(*b))
+    t.SetWidth(mm(width)); t.SetLayer(layer); t.SetNet(net(netname)); t.SetLocked(True)
+    board.Add(t)
+
+
+def _seg(a, b, netname, width, layer):
+    if math.dist(a, b) > 1e-4:
+        track([a, b], netname, width, layer)
+
+
+def wire(netname, layer, width, pts, r=1.5):
+    P_ = [(q[0], q[1]) for q in pts]
+    R_ = [q[2] if len(q) > 2 else r for q in pts]
+    cur = P_[0]
+    for i in range(1, len(P_) - 1):
+        a, v, b = cur, P_[i], P_[i + 1]
+        u1 = ((v[0] - a[0]) / math.dist(a, v), (v[1] - a[1]) / math.dist(a, v))
+        u2 = ((b[0] - v[0]) / math.dist(v, b), (b[1] - v[1]) / math.dist(v, b))
+        ang = math.acos(max(-1.0, min(1.0, u1[0] * u2[0] + u1[1] * u2[1])))
+        if ang < 1e-3 or R_[i] <= 0:
+            _seg(cur, v, netname, width, layer); cur = v
+            continue
+        last = (i == len(P_) - 2)
+        tt = min(R_[i] * math.tan(ang / 2), math.dist(a, v), math.dist(v, b) * (1.0 if last else 0.5))
+        rr = tt / math.tan(ang / 2)
+        A = (v[0] - u1[0] * tt, v[1] - u1[1] * tt)
+        Bp = (v[0] + u2[0] * tt, v[1] + u2[1] * tt)
+        bis = (u2[0] - u1[0], u2[1] - u1[1]); bl = math.hypot(*bis)
+        c = (v[0] + bis[0] / bl * rr / math.cos(ang / 2), v[1] + bis[1] / bl * rr / math.cos(ang / 2))
+        d = (v[0] - c[0], v[1] - c[1]); dl = math.hypot(*d)
+        M = (c[0] + d[0] / dl * rr, c[1] + d[1] / dl * rr)
+        _seg(cur, A, netname, width, layer)
+        _arc(A, M, Bp, netname, width, layer)
+        cur = Bp
+    _seg(cur, P_[-1], netname, width, layer)
+
+
+def offset(pts, d, r=1.5):
+    """The same path moved sideways by d (to the left of travel, as seen on the screen, when d > 0):
+    the corners move along their bisectors and the radii grow or shrink, so the two lines turn on
+    concentric arcs and keep their pitch through every bend."""
+    P_ = [(q[0], q[1]) for q in pts]
+    R_ = [q[2] if len(q) > 2 else r for q in pts]
+    U = [((b[0] - a[0]) / math.dist(a, b), (b[1] - a[1]) / math.dist(a, b)) for a, b in zip(P_, P_[1:])]
+    N = [(u[1], -u[0]) for u in U]
+    out = [(P_[0][0] + N[0][0] * d, P_[0][1] + N[0][1] * d)]
+    for i in range(1, len(P_) - 1):
+        n1, n2, u1, u2 = N[i - 1], N[i], U[i - 1], U[i]
+        k = 1 + n1[0] * n2[0] + n1[1] * n2[1]
+        side = n1[0] * (u2[0] - u1[0]) + n1[1] * (u2[1] - u1[1])
+        rr = R_[i] - d * (1 if side > 0 else -1)
+        out.append((P_[i][0] + (n1[0] + n2[0]) / k * d, P_[i][1] + (n1[1] + n2[1]) / k * d, max(rr, 0.3)))
+    out.append((P_[-1][0] + N[-1][0] * d, P_[-1][1] + N[-1][1] * d))
+    return out
+
+
+SIG, PWR, GNDW = 0.25, 0.5, 0.5
+X = lambda k: XL + k * P            # column k of the rows (0 .. 6)
+G = lambda k: XL + (k + 0.5) * P    # the gap right of column k
+CX = {n: WC / 2 + SDX[n] for n in SDX}
+BIG = 40.0                          # "as round as the room allows": the corner radii are clamped
+
+
+def S(x0, y0, x1, y1, f=0.5):
+    """A lateral shift from x0 to x1 between y0 and y1 as one slow S (two arcs, nothing straight)."""
+    ym = y0 + (y1 - y0) * f
+    return [(x0, y0 + (ym - y0) * 0.0), (x0, ym - abs(y1 - y0) * 0.25, BIG), (x1, ym + abs(y1 - y0) * 0.25, BIG)]
+
+
+WAVE_Y0, WAVE_L = 29.0, 8.0          # one rhythm for the whole board: crests every 4 mm, in step
+
+
+def wave(x, y0, y1, amp=0.4, lam=None, phase=1):
+    """A vertical run at x between y0 and y1 that sways by +-amp. Every wave on the board shares one
+    grid of crests, so neighbouring lines ripple together like sand raked around a stone."""
+    pts, k = [], math.ceil((y0 + 1.0 - WAVE_Y0) / (WAVE_L / 2))
+    while WAVE_Y0 + k * WAVE_L / 2 < y1 - 1.0:
+        pts.append((x + (1 if k % 2 else -1) * amp * phase, WAVE_Y0 + k * WAVE_L / 2, BIG)); k += 1
+    return pts
+
+
+# -- the card end, contact face: each contact flows into its ribbon hole in one long, slow S ----------
+for n, k in (("7", 0), ("5", 1), ("4", 2), ("3", 3), ("2", 5), ("1", 6)):
+    w = GNDW if SDN[n] == "GND" else SIG
+    wire(SDN[n], B, w, [(CX[n], 6.0), (CX[n], 9.0, BIG), (X(k), 20.5, BIG), (X(k), YH)])
+wire("GND", B, GNDW, [(CX["6"], 6.0), (CX["6"], 8.4)])
+# the second ground contact crosses over on the label face in one wide sweep to the ground hole
+wire("GND", F, GNDW, [(CX["6"], 8.4), (CX["6"], 16.8, BIG), (X(3), 21.6, BIG), (X(3), YH)])
+
+# -- blue face (ESP32 side) -----------------------------------------------------------------------
+YC = (YH + YW) / 2                  # the narrow channel between the two rows
+# RXD: along the channel, down through the W5500 row, under the socket in a slow ripple, into GP11
+wire("GP11", B, 0.2, [(X(0), YH), (X(0) + 1.0, YC, 0.6), (G(2), YC, 0.6), (G(2), YW + 1.0, 0.9),
+                      (10.35, YW + 2.4, 2.0)] + wave(10.35, 31.0, 43.0) +
+     [(10.35, 43.2, BIG), (X(3), 45.9, BIG), (X(3), Y9)])
+# W5500 SCK, MISO, CS: under the socket as one rippling bundle, through the bottom row, then each
+# peels into its pin with nested quarter circles
+LANE = {"W_SCLK": 5.95, "W_MISO": 6.7, "W_CS": 7.45}
+SRC = {"W_SCLK": X(0), "W_MISO": X(1), "W_CS": X(2)}
+WALL = {"W_SCLK": G(0), "W_MISO": G(1) - 0.23, "W_CS": G(1) + 0.23}
+BELOW = {"W_SCLK": G(0) + 0.075, "W_MISO": 6.5, "W_CS": 6.96}
+PEEL = {"W_SCLK": (ypos(3), 1.0), "W_MISO": (ypos(2), 1.7), "W_CS": (ypos(1), 2.4)}
+for nm in LANE:
+    x = LANE[nm]
+    head = [(SRC[nm], YW), (5.95, 28.0, 0.6)] if nm == "W_SCLK" else \
+           [(SRC[nm], YW), (SRC[nm], YW + 0.9, 0.9), (x, YW + 2.6, 1.6)]
+    dy = 0.35 if nm == "W_CS" else 0.0
+    pts = head + wave(x, 31.0, 43.0) + \
+          [(x, 43.4, 3.0), (WALL[nm], 46.1, 3.0), (WALL[nm], 51.6 + dy, BIG if nm == "W_SCLK" else 1.4)]
+    if nm != "W_SCLK":
+        pts += [(BELOW[nm], 53.4 + dy, 1.4)]
+    yp, rp = PEEL[nm]
+    pts += [(BELOW[nm], yp, rp), (XL, yp)]
+    wire(nm, B, SIG, pts)
+# ground: ribbon hole -> W5500 ground -> the socket's back leg -> a spine under the socket -> the card's
+# VSS -> through the bottom row -> the stack's GND pin
+wire("GND", B, GNDW, [(X(3), YH), (X(4), YW)])
+wire("GND", B, GNDW, [(X(4), YW), (X(4), 28.6, 1.0), (14.1, 29.6, 1.0), (14.1, 30.175)])
+wire("GND", B, GNDW, [(14.1, 30.175), (12.6, 30.175, 0.8), (12.6, 32.0, BIG), (12.3, 35.5, BIG),
+                      (12.3, PIN[6], 0.6), (14.95, PIN[6])])
+wire("GND", B, GNDW, [(G(3), PIN[6]), (G(3), Y9, 0), (G(3), ypos(2) - 2.6, 2.6), (XR, ypos(2))])
+# the card's supply: pin 4 -> via to the label face; on this face C1 and R3 sit on the pin side
+wire("+3V3", B, 0.4, [(14.95, PIN[4]), (13.3, PIN[4])])
+wire("+3V3", B, 0.4, [(14.95, PIN[4]), (16.6, PIN[4]), (R3X, 38.155)])
+wire("GND", B, GNDW, [(14.95, PIN[6]), (16.6, 40.392)])
+# W5500 5 V: its hole to the via beside the diode
+wire("+5V", B, PWR, [(X(3), YW), (X(3), YW + 1.0, BIG), (11.2, 29.2, BIG), (11.2, 29.9)])
+# the socket's signals fan out to the right, pass under R3 and C1, run down the edge as one bundle,
+# then sweep in to the bottom row and the stack's pins
+EDGE = {"GP14": 20.15, "GP15": 19.6, "GP26": 19.05, "GP28": 18.5}
+wire("GP14", B, SIG, [(14.95, PIN[2]), (R3X, 36.155)])
+wire("GP14", B, SIG, [(R3X, 36.155), (EDGE["GP14"], 36.155, 0.8), (EDGE["GP14"], 44.0, BIG), (XR, 46.2, BIG), (XR, Y9)])
+wire("GP15", B, SIG, [(14.95, PIN[3]), (EDGE["GP15"], PIN[3], 0.6), (EDGE["GP15"], 43.6, BIG), (G(5), 46.3, BIG),
+                      (G(5), 48.8, 1.0), (XR, ypos(8))])
+GP26P = [(EDGE["GP26"], 40.6), (EDGE["GP26"], 43.3, 2.4), (G(4) + 0.23, 46.3, 2.4), (G(4) + 0.23, 49.0)]
+GP28P = offset(GP26P, -0.46)         # heading down, -d is toward -x: the inside of the first bend
+wire("GP26", B, SIG, [(14.95, PIN[5]), (EDGE["GP26"], PIN[5], 0.6)] + GP26P[:-1] +
+     [(G(4) + 0.23, ypos(7), 0.9), (XR, ypos(7))])
+wire("GP28", B, SIG, [(14.95, PIN[7]), (GP28P[0][0], PIN[7], 0.6)] + GP28P[1:-1] +
+     [(GP28P[-1][0], ypos(5), 1.6), (XR, ypos(5))])
+
+# -- red face (Zero side) -------------------------------------------------------------------------
+# CTS: through the W5500 row's first gap, a long ripple past the socket's pegs, into GP9; GP9 -> R1
+wire("GP9", F, SIG, [(X(1), YH), (G(0), YH + 1.3, 1.0), (G(0) + 0.1, YW + 2.0, BIG)] +
+     wave(G(0) + 0.1, 30.0, 42.0) + [(G(0) + 0.1, 43.0, BIG), (X(1), 45.8, BIG), (X(1), Y9)])
+wire("GP9", F, SIG, [(X(1), Y9), (X(1), R1Y)])
+wire("GP13", F, SIG, [(X(5), Y9), (X(5), R1Y)])
+# the Dreamcast's 3.3 V: under the diode, into R2; R2 -> GP29 down to the stack
+wire("DC_3V3", F, 0.3, [(X(2), YH), (G(2), YH + 1.3, 1.0), (G(2), YW + 0.9, BIG), (12.3, 29.6, BIG), (12.3, 34.9)])
+# 5 V in -> diode -> the stack's 5 V; the W5500's 5 V joins at the via
+wire("VIN", F, PWR, [(X(4), YH), (G(3), YH + 1.3, 1.0), (G(3), YW + 0.9, BIG), (14.585, 29.6, BIG), (14.585, 31.6)])
+wire("+5V", F, PWR, [(11.2, 29.9), (11.285, 31.6)])
+# TXD: down beside the diode, under R2, then one long S into GP10
+wire("GP10", F, SIG, [(X(5), YH), (G(4), YH + 1.3, 1.0), (G(4), 32.2, 1.4), (13.3, 33.4, 1.0), (13.3, 36.2, 2.5),
+                      (X(2), 45.0, BIG), (X(2), Y9)])
+# the card's 3.3 V from the via, one S alongside TXD, to the stack's 3V3
+wire("+3V3", F, 0.4, [(13.3, PIN[4]), (13.3, 39.0, BIG), (G(2), 45.4, BIG), (G(2), Y9)])
+# GP29 from R2 around the via; W5500 MOSI and RTS down the right side, curving in to the bottom row
+wire("GP29", F, SIG, [(14.3, 34.9), (14.3, 36.2, BIG), (14.55, 38.2, BIG), (14.55, 39.4, BIG), (13.04, 45.6, BIG), (13.04, Y9)])
+wire("W_MOSI", F, SIG, [(X(5), YW), (X(5), 37.0, BIG), (13.5, 45.4, BIG), (13.5, Y9)])
+wire("GP12", F, SIG, [(X(6), YH), (X(6), 40.6, BIG), (X(4), 45.6, BIG), (X(4), Y9)])
+# under the Zero: 5 V, 3.3 V, GP29 and MOSI leave the bottom row, pass under R1, gather into one
+# bundle that ripples down the board, and peel off to the right-hand pins in nested quarter circles
+BUN = {"W_MOSI": 13.9, "GP29": 13.0, "+3V3": 12.0, "+5V": 10.85}
+TOPX = {"W_MOSI": 13.5, "GP29": 13.04, "+3V3": G(2), "+5V": G(1)}
+PEELF = {"W_MOSI": (ypos(6), 1.4), "GP29": (ypos(4), 2.2), "+3V3": (ypos(3), 3.0), "+5V": (ypos(1), 3.9)}
+WID = {"W_MOSI": SIG, "GP29": SIG, "+3V3": 0.4, "+5V": PWR}
+for nm in BUN:
+    yp, rp = PEELF[nm]
+    pts = [(TOPX[nm], Y9), (TOPX[nm], 51.6, BIG), (BUN[nm], 54.0 if nm == "W_MOSI" else 55.6, BIG)]
+    if nm != "W_MOSI":
+        pts += wave(BUN[nm], 56.6, yp - 1.0)
+    pts += [(BUN[nm], yp, rp), (XR, yp)]
+    wire(nm, F, WID[nm], pts)
+# 5 V from the diode, down the left of the socket zone to the bottom row
+wire("+5V", F, PWR, [(11.285, 31.6), (10.2, 31.6, 1.0), (G(1), 33.8, BIG)] + wave(G(1), 35.0, 43.0) +
+     [(G(1), Y9)])
 
 # ---- silkscreen -------------------------------------------------------------------------------------
-add_text("DC-PicoLink", WC / 2, 12.6, 1.2, bold=True)
-add_text("SD adapter end", WC / 2, 14.4, 0.8)
-add_text("1.6 mm ENIG", WC / 2, 15.9, 0.8)
+add_text("DC-PicoLink", 13.4, 12.6, 1.2, bold=True)
+add_text("SD adapter end", 13.4, 14.4, 0.8)
+add_text("1.6 mm ENIG", 13.4, 15.9, 0.8)
+add_text("R1 1k   R2 R3 10k", 13.4, 17.5, 0.6)
+add_text("C1 10u   D1 B5819W", 13.4, 18.6, 0.6)
 add_text("cut here for a ribbon cable", WC / 2, CARD - 1.2, 0.7)
 add_line(0.6, CARD - 0.4, WC - 0.6, CARD - 0.4, pcbnew.F_SilkS, 0.15)
+YN1, YN2 = YH - 1.65, YW + 1.6          # names above the ribbon row and below the W5500 row
 for k, (n, lab, dcpin) in enumerate(RIB):
-    add_text(dcpin, XL + k * P, YH + P / 2, 0.6, layer=pcbnew.B_SilkS, mirror=True)
+    add_text(lab, X(k), YN1, 0.6)
+    add_text(dcpin, X(k), YN1, 0.6, layer=pcbnew.B_SilkS, mirror=True)
 add_text("ribbon row: Dreamcast serial pin no.", WC / 2, 17.2, 0.6, layer=pcbnew.B_SilkS, mirror=True)
-# names between the rows: Dreamcast row above, W5500 row below; on the bottom face the W5500 names
-for k, ((n, lab, dcpin), wl) in enumerate(zip(RIB, [w[1] for w in WROW] + [""])):
-    add_text(lab, XL + k * P, YH + P / 2, 0.6)
-    if wl:
-        add_text(wl, XL + k * P, YW + 1.45, 0.6, layer=pcbnew.B_SilkS, mirror=True)
-for k, (n, wl) in enumerate(WROW):                   # W5500 names under its row on the top face too
-    add_text(wl, XL + k * P, YW + 1.45, 0.6)
-add_text("R3-R7 10k", 15.0, YS0 + 0.55, 0.6)
-add_text("C1  C2  R1  R2", 16.1, YS0 + 10.7, 0.6)
-add_text("D1", 13.4, YS0 + 13.6, 0.7)
+for k, (n, wl) in enumerate(WROW):
+    add_text(wl, X(k), YN2, 0.6)
+    add_text(wl, X(k), YN2, 0.6, layer=pcbnew.B_SilkS, mirror=True)
+add_text("W5500", X(6), YW + 0.3, 0.6, rot=90)
+add_text("W5500", X(6), YW + 0.3, 0.6, layer=pcbnew.B_SilkS, mirror=True, rot=90)
+add_text("D1", 12.935, 33.45, 0.6)
+add_text("R2", 15.7, 35.0, 0.6)
+add_text("R1", 12.0, R1Y, 0.6)
 for k, line in enumerate(("Zero", "face up", "", "z cut under", "e ESP32 pin,", "cut on top")):
     if line:
-        add_text(line, WC / 2, ypos(8) + 1.27 + k * 1.6, 0.8 if k < 2 else 0.6, bold=(k == 0))
+        add_text(line, WC / 2, ypos(8) + 2.4 + k * 1.6, 0.8 if k < 2 else 0.6, bold=(k == 0))
 add_text("USB end", WC / 2, L - 1.4, 0.7)
 for i in range(8):                                   # position 9 is the bottom row, numbered below
-    add_text(TOP_LABEL.get(ZR[i], ZR[i].replace("+", "")), XR - 2.9, ypos(i + 1), 0.6)
-    add_text(TOP_LABEL.get(ZL[i], ZL[i].split("_")[0]), XL + 2.9, ypos(i + 1), 0.6)
+    dx = 4.6 if i == 7 else 2.9                      # row 8: clear of R1's pads
+    add_text(TOP_LABEL.get(ZR[i], ZR[i].replace("+", "")), XR - dx, ypos(i + 1), 0.6)
+    add_text(TOP_LABEL.get(ZL[i], ZL[i].split("_")[0]), XL + dx, ypos(i + 1), 0.6)
 for k, n in enumerate(["GP8"] + BOT + ["GP14"]):
     add_text(n[2:], XL + k * P, Y9 - 1.45, 0.6)
 # bottom face (mirrored text)
@@ -391,8 +582,9 @@ add_line(ax + 3.2, SY, ax + 2.2, SY + 1.0, pcbnew.B_SilkS, 0.2)
 add_text("card", ax + 1.6, SY - 1.6, 0.6, layer=pcbnew.B_SilkS, mirror=True)
 add_text("in", ax + 1.6, SY + 1.6, 0.6, layer=pcbnew.B_SilkS, mirror=True)
 for i in range(8):
-    add_text(ESP_R[i], XR - 3.0, ypos(i + 1), 0.6, layer=pcbnew.B_SilkS, mirror=True)
-    add_text(ESP_L[i], XL + 3.0, ypos(i + 1), 0.6, layer=pcbnew.B_SilkS, mirror=True)
+    dx = 4.6 if i == 7 else 3.0
+    add_text(ESP_R[i], XR - dx, ypos(i + 1), 0.6, layer=pcbnew.B_SilkS, mirror=True)
+    add_text(ESP_L[i], XL + dx, ypos(i + 1), 0.6, layer=pcbnew.B_SilkS, mirror=True)
 for num, dx in SDX.items():
     add_text(num, WC / 2 + dx + 0.9, 7.2, 0.6, layer=pcbnew.B_SilkS, mirror=True)
 # a small mark beside every hole that is not a full pin: z = cut under, x = no pin, o = optional

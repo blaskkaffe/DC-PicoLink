@@ -1,7 +1,7 @@
 # Stack PCB: RP2040-Zero + ESP32-S3 SuperMini with an SD-card plug
 
-> ⚠️ Not made or tested yet. Routed and checked with KiCad's DRC (0 errors, 0 unconnected). Check the
-> points under **Before ordering** against your own parts first.
+> ⚠️ Not made or tested yet. Routed by hand and checked with KiCad's DRC (0 errors, 0 unconnected).
+> Check the points under **Before ordering** against your own parts first.
 
 The middle board of a 3-board stack ([../ESP32.md](../ESP32.md#the-rp2040-zero--esp32-s3-supermini-stack-spi-link)):
 the RP2040-Zero on its top face, the ESP32-S3 SuperMini on its bottom face, joined by long pins.
@@ -10,6 +10,13 @@ stack plugs straight into the Dreamcast's serial port. 18 mm wide (the modules' 
 card end (an SD card's width: the slot needs it), 69.5 mm long.
 
 ![top and bottom](render.png)
+
+Every track is drawn by hand in `gen_board.py`, in the manner of the hand-taped boards of the
+seventies and eighties: no corners, only arcs. Lines that travel together keep one pitch and turn
+on concentric arcs, and the long runs sway on one shared rhythm, so the board reads like sand raked
+around stones. The small parts double as bridges (a track passes between the pads of D1, R2, R3 and
+C1, and the through-hole R1 spans four tracks), so the whole board needs only **3 vias**: the second
+ground contact, the card's 3.3 V and the W5500's 5 V.
 
 On the board:
 
@@ -26,17 +33,20 @@ On the board:
 * **5 V in**: ribbon hole 5, through D1 into the stack's 5V. The SD slot has no 5 V (its
   3.3 V is the Dreamcast's, sized for an SD card, and is only used for sensing here): power the stack
   through this hole (the Dreamcast's serial pin 1, or a charger) or a USB port. See [../ESP32.md#power](../ESP32.md#power).
-* **W5500 row** (6 holes, under the ribbon row): CS, SCK, MISO, GND, 5V, MOSI for a W5500 Ethernet
+* **W5500 row** (6 holes, under the ribbon row): SCK, MISO, CS, 5V, GND, MOSI for a W5500 Ethernet
   module on six jumper wires. The common blue module (2×5 header) has its own 3.3 V regulator and is
   fed from 5V; its 3V3, RST and INT pins stay free. The four signals come from ESP32 pins that reach
   this board where the Zero has nothing: IO43 (CS), IO44 (MISO), IO1 (SCK), IO11 (MOSI). The ESP32
   firmware for this board: add `sdkconfig.stack-pcb` (with the modem build also
   `sdkconfig.stack-pcb-modem`, which turns the serial console off: the W5500 has its pins; the log is
   on the web page as always).
-* R1 1 kΩ GP13 → GP9 (flow control), R2 10 kΩ GP29 → the Dreamcast's 3.3 V (power sense).
+* R1 1 kΩ GP13 → GP9 (flow control; through-hole, under the Zero), R2 10 kΩ GP29 → the Dreamcast's
+  3.3 V (power sense).
 * **microSD socket** for the slot card ([../SD-SLOT.md](../SD-SLOT.md): GP26 SCK, GP15 MOSI, GP28 MISO,
   GP14 CS) between the card end and the stack, on the ESP32's face, the card going in from the right
-  edge seen from the blue (ESP32) side, which faces up (away from both USB ports). With 10 µF + 100 nF and 10 kΩ pull-ups on CS, MOSI, MISO, DAT1 and DAT2.
+  edge seen from the blue (ESP32) side, which faces up (away from both USB ports). With 10 µF on its supply and a 10 kΩ pull-up on CS (R3, so the card stays deselected while
+  the cable boots); MISO's pull-up is the RP2040's own (the firmware turns it on), and DAT1/DAT2 are
+  left open, as SPI mode allows.
 
 Same pin map and firmware as the soldered stack: cable `-DDC_BOARD=zero-stack`, ESP32 `sdkconfig.zero-stack`.
 
@@ -45,17 +55,18 @@ Same pin map and firmware as the soldered stack: cable `-DDC_BOARD=zero-stack`, 
 | Ref | Part | Package | Face |
 |---|---|---|---|
 | J4 | **TF-01A** push-push microSD socket (Korean Hroparts, LCSC C91145, ~0.1-0.2 USD) | SMD | bottom |
-| R3-R7 | 10 kΩ (card pull-ups) | 0805 | top |
-| C1, C2 | 10 µF, 100 nF (card supply) | 0805 | top |
-| R1 | 1 kΩ | 0805 | top |
+| R1 | 1 kΩ, ¼ W or smaller (DIN0204, body ≤ 1.8 mm), leads bent to 10.16 mm | through-hole | top, under the Zero |
 | R2 | 10 kΩ | 0805 | top |
+| R3 | 10 kΩ (card CS pull-up) | 0805 | bottom |
+| C1 | 10 µF (card supply) | 0805 | bottom |
 | D1 | B5819W (or SS14 in SOD-123F / any 1 A Schottky in SOD-123) | SOD-123 | top |
 | – | long 2.54 mm pin headers (≥ 15 mm), 2 × 9 + 5 | | |
 | – | optional: 7-pin 2.54 mm header for the ribbon cable, 6-pin for the W5500 | | |
 
 Everything solders with an iron: the 0805 and SOD-123 parts use the hand-soldering pads, and the
-socket's pins are 1.1 mm apart. Through-hole resistors and a DO-41 diode would not fit in the 18 mm
-body without making the board longer.
+socket's pins are 1.1 mm apart. R1 is through-hole because it lies flat under the Zero, where it
+bridges the tracks running down the board; the other parts sit beside the socket, where a
+through-hole part would make the board longer.
 
 The socket's land pattern is the one Bus Pirate 5 uses for the same part (checked against two other
 open designs: they agree within 0.1 mm). Pins 1-8 are the microSD contacts in the usual order, pin 9
@@ -99,8 +110,8 @@ Every hole carries a signal, so none could be left out.
 
 ## Assembly
 
-1. SMD parts: the microSD socket on the bottom, the resistors, capacitors and D1 on top (D1's band
-   toward the stack).
+1. SMD parts: the microSD socket, R3 and C1 on the bottom, D1 and R2 on top (D1's band toward the
+   stack). Then R1 on top, lying flat on the board, its leads cut flush underneath.
 2. The four **e** holes first: a pin from below in each (header plastic underneath, like the ESP32's
    other pins), soldered on top and cut flush there.
 3. Zero on top, face up, USB at the square end. Long pins through all its holes except the **e** ones;
@@ -114,9 +125,9 @@ Every hole carries a signal, so none could be left out.
 ## Files
 
 * `gen_board.py`: the whole board as a script (outline, parts, nets, labels): edit here.
-* `make.sh`: generate → autoroute (Freerouting 1.9) → DRC → Gerbers, drill, pictures. Needs KiCad 7,
-  Java and Xvfb: `FREEROUTING=/path/freerouting-1.9.0.jar ./make.sh build`. The router's result
-  differs a little from run to run; the script stops if anything gets routed on the card end.
-* `ses_import.py`: puts Freerouting's routes onto the board (pcbnew's own import needs the GUI).
-* `dc-picolink-stack.kicad_pcb` / `.kicad_pro`: the routed board (KiCad 7+). No schematic: the nets
+  The routing is at the end: `wire()` rounds each corner of a path into a true arc track, and
+  `offset()` makes a parallel line that turns on concentric arcs.
+* `make.sh`: generate → DRC (stops on any error) → Gerbers, drill, pictures. Needs KiCad 7:
+  `./make.sh build`.
+* `dc-picolink-stack.kicad_pcb` / `.kicad_pro`: the finished board (KiCad 7+). No schematic: the nets
   are in `gen_board.py`.
