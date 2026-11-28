@@ -7,7 +7,7 @@ The middle board of a 3-board stack ([../ESP32.md](../ESP32.md#the-rp2040-zero--
 the RP2040-Zero on its top face, the ESP32-S3 SuperMini on its bottom face, joined by long pins.
 Its far end is shaped like a full-size SD card and goes into the slot of the DC SD adapter, so the
 stack plugs straight into the Dreamcast's serial port. 18 mm wide (the modules' width), 24 mm at the
-card end (an SD card's width: the slot needs it), 74.5 mm long.
+card end (an SD card's width: the slot needs it), 71.9 mm long.
 
 ![top and bottom](render.png)
 
@@ -15,8 +15,7 @@ Every track is drawn by hand in `gen_board.py`, in the manner of the hand-taped 
 seventies and eighties: no corners, only arcs. Lines that travel together keep one pitch and turn on
 concentric arcs, and every track meets its pad or via through a soft flare (a teardrop). The five
 card lines are exactly the same length (18.35 mm), each with one smooth bow. All parts are
-through-hole and double as bridges: tracks pass under D1, R2 and R1 and between the leads of C1 and
-R3. So the whole board needs only **3 vias**: the two ground contacts and the card's 3.3 V.
+through-hole and double as bridges: tracks pass under R2 and R1 and between the leads of C1 and R3. So the whole board needs only **3 vias**: the two ground contacts and the card's 3.3 V.
 
 On the board:
 
@@ -57,16 +56,18 @@ Same pin map and firmware as the soldered stack: cable `-DDC_BOARD=zero-stack`, 
 | Ref | Part | Package | Face |
 |---|---|---|---|
 | J4 | **TF-01A** push-push microSD socket (Korean Hroparts, LCSC C91145, ~0.1-0.2 USD) | SMD | bottom |
-| R1 | 1 kΩ, ⅛ W (DIN0204, body ≤ 1.8 mm), lying flat, leads at 10.16 mm | axial | top, under the Zero |
+| R1 | 1 kΩ, lying flat, leads at 10.16 mm | axial | bottom, under the ESP32 |
+| D1 | 1N5819 (1 A Schottky), lying flat, leads at 7.62 mm, band toward the 5V pin (the bar on the silk) | DO-41 | bottom, under the ESP32 at the USB end |
 | R2 | 10 kΩ, ¼ W, lying flat, leads at 7.62 mm | axial | top, parts strip |
-| D1 | 1N5819 (1 A Schottky), lying flat, leads at 7.62 mm, band to the left (the bar on the silk) | DO-41 | top, parts strip |
 | R3 | 10 kΩ (card CS pull-up), standing, 2.54 mm | axial | bottom, beside the socket |
 | C1 | 10 µF (card supply), standing, + to the hole marked +, 2.0–2.2 mm leads (a 4–5 mm electrolytic) | radial | bottom, beside the socket |
 | – | long 2.54 mm pin headers (≥ 15 mm), 2 × 9 + 5 | | |
 | – | optional: 7-pin 2.54 mm header for the ribbon cable, 6-pin for the W5500 | | |
 
-Everything except the microSD socket is through-hole. D1 and R2 lie in a strip between the W5500
-row and the socket, where the Dreamcast's lines cross each other under their bodies. C1 and R3 stand
+Everything except the microSD socket is through-hole. R2 lies in a strip between the W5500 row and
+the socket, where the Dreamcast's 5 V and TXD cross its line under its body. D1 and R1 lie flat under
+the ESP32 (the plastic spacers leave room for them): D1 across the USB end, its cathode right beside
+the stack's 5V pin, with 5 V in arriving down the red face. C1 and R3 stand
 on the blue face right beside the socket's pins, in line with them, so the pins' lines run straight
 out between their leads; the blue face faces up, so their height does not matter. The socket's pins
 are 1.1 mm apart.
@@ -113,9 +114,9 @@ Every hole carries a signal, so none could be left out.
 
 ## Assembly
 
-1. The microSD socket on the bottom. D1 (band to the left, at the printed bar), R2 and R1 lying flat
-   on top, leads cut flush underneath. C1 (+ at the hole marked +) and R3 standing on the bottom,
-   leads cut flush on top.
+1. The microSD socket on the bottom. R2 lying flat on top, leads cut flush underneath. D1 (band at
+   the printed bar, toward the 5V pin) and R1 lying flat on the bottom, C1 (+ at the hole marked +)
+   and R3 standing on the bottom; their leads cut flush on top (the Zero sits there).
 2. The four **e** holes first: a pin from below in each (header plastic underneath, like the ESP32's
    other pins), soldered on top and cut flush there.
 3. Zero on top, face up, USB at the square end. Long pins through all its holes except the **e** ones;

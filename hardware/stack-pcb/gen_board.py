@@ -25,9 +25,8 @@ XL, XR = WC / 2 - 3 * P, WC / 2 + 3 * P     # the two pin columns, 15.24 mm apar
 CARD = 22.0         # card end: how deep the adapter takes a card (32 mm card - ~12 mm sticking out) + 2 mm
 YH = CARD + 2.0     # ribbon-cable row
 YW = YH + P         # W5500 row, under the ribbon row
-Y1 = YW + 3.0       # parts strip, first row: D1
-Y2 = Y1 + 2.6       # parts strip, second row: R2
-YS0, YS1 = Y2 + 1.4, Y2 + 1.4 + 17.4         # microSD socket zone
+Y1 = YW + 3.0       # parts strip: R2
+YS0, YS1 = Y1 + 1.4, Y1 + 1.4 + 17.4         # microSD socket zone
 Y9 = YS1 + 1.9      # the Zero's bottom row (GP8 .. GP14) = position 9 of the side columns
 L = Y9 + 8 * P + 1.3                        # USB end: 1.3 mm past position 1
 X = lambda k: XL + k * P            # column k of the rows (0 .. 6)
@@ -317,10 +316,9 @@ def tht_part(ref, value, pads, size, drill):
 
 # D1 1N5819 (DO-41, 1 A Schottky), 7.62 mm: 5 V in (anode, right) -> the stack's 5V (cathode, left, the
 # square pad, the band's end). The Dreamcast's 3.3 V passes under its body.
-D1C, D1A = (X(1) + 0.06, Y1), (X(1) + 0.06 + 3 * P, Y1)
-d1 = tht_part("D1", "1N5819", [("1", *D1C, "+5V"), ("2", *D1A, "VIN")], 1.8, 1.0)
+# (D1 sits under the ESP32, at the USB end: see below)
 # R2 10k (1/4 W), 7.62 mm: the Dreamcast's 3.3 V -> GP29 (power sense). TXD passes under its body.
-R2L, R2R = (9.0, Y2), (9.0 + 3 * P, Y2)
+R2L, R2R = (9.0, Y1), (9.0 + 3 * P, Y1)
 r2 = tht_part("R2", "10k", [("1", *R2L, "DC_3V3"), ("2", *R2R, "GP29")], 1.6, 0.8)
 # C1 10 uF radial, 2.0-2.2 mm leads, standing: on the card's VDD (pin 4) and VSS (pin 6) rows; CLK
 # (pin 5) runs out between its leads.
@@ -334,12 +332,17 @@ r3 = tht_part("R3", "10k", [("1", R3X, PIN[2] - 0.3, "GP14"), ("2", R3X, PIN[2] 
 # below the bottom row: its body spans the tracks that fan out to the right-hand pins.
 R1Y = Y9 + 2.75
 # (a 1/8 W axial resistor, DIN0204, leads bent to 10.16 mm; its 1.6 mm body fits under the Zero)
+# D1 1N5819 (DO-41, 1 A Schottky) under the ESP32, lying flat on the blue face across the USB end,
+# 7.62 mm: 5 V in (anode, left) arrives down the red face; the cathode (band, right) is right beside
+# the stack's 5V pin.
+D1A, D1C = (9.9, ypos(1)), (9.9 + 3 * P, ypos(1))
+d1 = tht_part("D1", "1N5819", [("1", *D1C, "+5V"), ("2", *D1A, "VIN")], 1.8, 1.0)
 r1 = new_fp("R1", "1k", XL + P + 5.08, R1Y)
 tht_pad(r1, "1", XL + P, R1Y, "GP9", drill=0.8, size=1.4)
 tht_pad(r1, "2", XL + 5 * P, R1Y, "GP13", drill=0.8, size=1.4)
 for (a_, b_) in (((XL + P + 3.28, R1Y - 0.8), (XL + P + 6.88, R1Y - 0.8)), ((XL + P + 3.28, R1Y + 0.8), (XL + P + 6.88, R1Y + 0.8)),
                  ((XL + P + 3.28, R1Y - 0.8), (XL + P + 3.28, R1Y + 0.8)), ((XL + P + 6.88, R1Y - 0.8), (XL + P + 6.88, R1Y + 0.8))):
-    add_line(a_[0], a_[1], b_[0], b_[1], pcbnew.F_Fab, 0.1)
+    add_line(a_[0], a_[1], b_[0], b_[1], pcbnew.B_Fab, 0.1)
 
 # ---- the three vias the board needs: the second ground contact, the card's supply, the W5500's 5 V
 VIAS = [(WC / 2 + SDX["6"], 8.4, "GND"), (WC / 2 + SDX["3"], 8.4, "GND"), (13.3, PIN[4], "+3V3")]
@@ -521,10 +524,10 @@ wire("GP11", B, 0.2, [(X(0), YH), (X(0) + 1.0, YC, 0.6), (G(2), YC, 0.6), (G(2),
                       (RXL, Y1, BIG), (RXL, YS1 - 1.0, BIG), (X(3), Y9 - 0.6, BIG), (X(3), Y9)])
 # W5500 SCK, MISO, CS: past D1's cathode and R2, then straight under the socket, through the bottom
 # row, and each one peels into its pin with nested quarter circles
-LANE = {"W_SCLK": 6.0, "W_MISO": 7.1, "W_CS": 8.2}
-HEAD = {"W_SCLK": [(X(0), YW), (5.5, YW + 1.6, 1.0), (5.5, Y2 + 0.4, BIG), (LANE["W_SCLK"], YS0 - 0.2, BIG)],
-        "W_MISO": [(X(1), YW), (8.25, YW + 1.2, 0.8), (8.25, Y1 + 0.5, 1.0), (7.0, Y2, 1.5), (LANE["W_MISO"], YS0 + 0.4, 2.0)],
-        "W_CS": [(X(2), YW), (8.9, YW + 1.4, 0.8), (8.9, Y1 + 0.4, 1.0), (7.65, Y2, 1.5), (LANE["W_CS"], YS0 + 0.9, 2.0)]}
+LANE = {"W_SCLK": 6.0, "W_MISO": X(1) + 0.03, "W_CS": 7.8}
+HEAD = {"W_SCLK": [(X(0), YW), (LANE["W_SCLK"], YW + 2.0, 2.0)],
+        "W_MISO": [(X(1), YW)],
+        "W_CS": [(X(2), YW), (LANE["W_CS"], YW + 2.1, 2.0)]}
 WALL = {"W_SCLK": G(0), "W_MISO": G(1) - 0.23, "W_CS": G(1) + 0.23}
 BELOW = {"W_SCLK": G(0) + 0.075, "W_MISO": 6.5, "W_CS": 6.96}
 PEEL = {"W_SCLK": (ypos(3), 1.0), "W_MISO": (ypos(2), 1.7), "W_CS": (ypos(1), 2.4)}
@@ -570,32 +573,36 @@ wire("GP9", F, SIG, [(X(1), YH), (G(0), YH + 1.3, 1.0), (G(0), YS1 - 1.0, BIG), 
 wire("GP9", F, SIG, [(X(1), Y9), (X(1), R1Y)])
 wire("GP13", F, SIG, [(X(5), Y9), (X(5), R1Y)])
 # 5 V in -> D1 -> down the left, past R2, to the bottom row
-wire("VIN", F, PWR, [(X(4), YH), (G(3), YH + 1.3, 1.0), (G(3), YW + 0.9, 1.4), (D1A[0], Y1 - 0.6, 1.4), D1A])
-wire("+5V", F, PWR, [D1C, (7.6, Y1 + 1.4, 1.4), (7.6, Y2 + 1.6, BIG), (G(1), YS1 - 2.0, BIG), (G(1), Y9)])
+wire("VIN", F, PWR, [(X(4), YH), (G(3), YH + 1.3, 1.0), (G(3), YW + 0.9, 1.4), (12.0, Y1 - 0.5, BIG),
+                     (12.0, Y1 + 0.5, BIG), (G(1), YS1 - 2.0, BIG), (G(1), Y9)])
+wire("+5V", F, PWR, [D1C, (XR, ypos(1))])
 # the Dreamcast's 3.3 V: under D1 into R2; R2 -> GP29 down the right, around the 3.3 V via
-wire("DC_3V3", F, 0.3, [(X(2), YH), (G(2), YH + 1.3, 1.0), (G(2), YW + 0.9, 1.4), (10.3, Y1 + 0.6, BIG), R2L])
-wire("GP29", F, SIG, [R2R, (R2R[0], Y2 + 1.6, 2.0), (14.4, PIN[2] - 2.6, BIG), (14.4, PIN[4] + 1.6, BIG),
+wire("DC_3V3", F, 0.3, [(X(2), YH), (G(2), YH + 1.3, 1.0), (G(2), YW + 0.9, 1.4), (R2L[0], Y1 - 1.0, 1.4), R2L])
+wire("GP29", F, SIG, [R2R, (R2R[0], Y1 + 1.6, 2.0), (14.4, PIN[2] - 2.6, BIG), (14.4, PIN[4] + 1.6, BIG),
                       (13.04, Y9 - 1.2, BIG), (13.04, Y9)])
-# TXD: down beside D1, under R2, one long sweep into GP10
-wire("GP10", F, SIG, [(X(5), YH), (G(4), YH + 1.3, 1.0), (15.9, YW + 1.0, 1.0), (15.9, Y1 + 0.9, 0.6),
-                      (12.9, Y2, BIG), (12.9, Y2 + 1.2, BIG), (X(2), Y9 - 1.4, BIG), (X(2), Y9)])
+# TXD: beside 5 V under R2, then one long sweep into GP10
+wire("GP10", F, SIG, [(X(5), YH), (G(4), YH + 1.3, 1.0), (G(4), YW + 1.0, 1.4), (14.0, Y1 - 0.5, BIG),
+                      (14.0, Y1 + 0.5, BIG), (X(2), Y9 - 1.4, BIG), (X(2), Y9)])
 # the card's 3.3 V from the via to the stack's 3V3
 wire("+3V3", F, 0.4, [(13.3, PIN[4]), (13.3, PIN[4] + 1.2, 4.0), (G(2), Y9 - 1.2, 4.0), (G(2), Y9)])
 # W5500 MOSI and RTS: down the right, then in beside GP29 before C1 and R3, into the bottom row
-wire("W_MOSI", F, SIG, [(X(5), YW), (17.85, YW + 1.6, 1.0), (17.85, Y2 + 2.2, 2.5), (15.0, PIN[2] - 1.6, BIG),
+wire("W_MOSI", F, SIG, [(X(5), YW), (17.85, YW + 1.6, 1.0), (17.85, Y1 + 2.2, 2.5), (15.0, PIN[2] - 1.6, BIG),
                         (15.0, PIN[4] + 1.6, BIG), (13.5, Y9 - 1.0, BIG), (13.5, Y9)])
-wire("GP12", F, SIG, [(X(6), YH), (X(6), Y2 + 1.4, BIG), (15.6, PIN[2] - 1.0, BIG), (15.6, PIN[4] + 1.6, BIG),
+wire("GP12", F, SIG, [(X(6), YH), (X(6), Y1 + 1.4, BIG), (15.6, PIN[2] - 1.0, BIG), (15.6, PIN[4] + 1.6, BIG),
                       (X(4), Y9 - 0.8, BIG), (X(4), Y9)])
 # under the Zero: 5 V, 3.3 V, GP29 and MOSI leave the bottom row, pass under R1, gather into one calm
 # bundle and peel off to the right-hand pins in nested quarter circles
-BUN = {"W_MOSI": 13.9, "GP29": 13.0, "+3V3": 12.0, "+5V": 10.85}
-TOPX = {"W_MOSI": 13.5, "GP29": 13.04, "+3V3": G(2), "+5V": G(1)}
-PEELF = {"W_MOSI": (ypos(6), 1.4), "GP29": (ypos(4), 2.2), "+3V3": (ypos(3), 3.0), "+5V": (ypos(1), 3.9)}
-WID = {"W_MOSI": SIG, "GP29": SIG, "+3V3": 0.4, "+5V": PWR}
+BUN = {"W_MOSI": 13.9, "GP29": 13.0, "+3V3": 12.0, "VIN": D1A[0]}
+TOPX = {"W_MOSI": 13.5, "GP29": 13.04, "+3V3": G(2), "VIN": G(1)}
+PEELF = {"W_MOSI": (ypos(6), 1.4), "GP29": (ypos(4), 2.2), "+3V3": (ypos(3), 3.0)}
+WID = {"W_MOSI": SIG, "GP29": SIG, "+3V3": 0.4, "VIN": PWR}
 for nm in BUN:
-    yp, rp = PEELF[nm]
-    pts = [(TOPX[nm], Y9), (TOPX[nm], Y9 + 3.86, BIG), (BUN[nm], Y9 + (6.26 if nm == "W_MOSI" else 7.86), BIG),
-           (BUN[nm], yp, rp), (XR, yp)]
+    pts = [(TOPX[nm], Y9), (TOPX[nm], Y9 + 3.86, BIG), (BUN[nm], Y9 + (6.26 if nm == "W_MOSI" else 7.86), BIG)]
+    if nm == "VIN":
+        pts += [D1A]                                    # into D1, which hands 5 V to the pin beside it
+    else:
+        yp, rp = PEELF[nm]
+        pts += [(BUN[nm], yp, rp), (XR, yp)]
     wire(nm, F, WID[nm], pts)
 
 # ---- silkscreen -------------------------------------------------------------------------------------
@@ -617,24 +624,26 @@ for k, (n, wl) in enumerate(WROW):
 add_text("W5500", X(6), YW + 0.3, 0.6, rot=90)
 add_text("W5500", X(6), YW + 0.3, 0.6, layer=pcbnew.B_SilkS, mirror=True, rot=90)
 # D1 and R2 bodies on the red face; the diode's band at the cathode end
-for (a_, b_, lab) in ((D1C, D1A, "D1"), (R2L, R2R, "R2")):
-    add_line(a_[0] + 1.6, a_[1] - 0.75, b_[0] - 1.6, b_[1] - 0.75, pcbnew.F_SilkS, 0.12)
-    add_line(a_[0] + 1.6, a_[1] + 0.75, b_[0] - 1.6, b_[1] + 0.75, pcbnew.F_SilkS, 0.12)
-add_line(D1C[0] + 2.1, Y1 - 0.75, D1C[0] + 2.1, Y1 + 0.75, pcbnew.F_SilkS, 0.3)
-add_text("D1", (D1C[0] + D1A[0]) / 2 + 1.2, Y1 + 0.02, 0.6)
-add_text("R2", (R2L[0] + R2R[0]) / 2 - 1.6, Y2 + 0.02, 0.6)
+for (a_, b_, layer) in ((R2L, R2R, pcbnew.F_SilkS), (D1A, D1C, pcbnew.B_SilkS)):
+    add_line(a_[0] + 1.6, a_[1] - 0.75, b_[0] - 1.6, b_[1] - 0.75, layer, 0.12)
+    add_line(a_[0] + 1.6, a_[1] + 0.75, b_[0] - 1.6, b_[1] + 0.75, layer, 0.12)
+add_text("R2", (R2L[0] + R2R[0]) / 2 - 1.6, Y1 + 0.02, 0.6)
+add_line(D1C[0] - 2.1, D1C[1] - 0.75, D1C[0] - 2.1, D1C[1] + 0.75, pcbnew.B_SilkS, 0.3)   # D1's band: cathode
+add_text("D1", (D1A[0] + D1C[0]) / 2 - 0.6, D1A[1] + 0.02, 0.6, layer=pcbnew.B_SilkS, mirror=True)
 # C1 and R3 standing on the blue face: their labels and C1's plus
 add_text("C1", C1X - 0.05, PIN[6] + 1.25, 0.6, layer=pcbnew.B_SilkS, mirror=True)
 add_text("+", C1X - 1.05, PIN[4] - 0.55, 0.6, layer=pcbnew.B_SilkS, mirror=True)
 add_text("R3", R3X, PIN[2] - 1.55, 0.6, layer=pcbnew.B_SilkS, mirror=True)
-add_text("R1", 12.0, R1Y, 0.6)
+add_text("R1", 12.0, R1Y, 0.6, layer=pcbnew.B_SilkS, mirror=True)
+for dy_ in (-0.8, 0.8):                              # R1's body, on the blue face
+    add_line(X(1) + 3.28, R1Y + dy_, X(1) + 6.88, R1Y + dy_, pcbnew.B_SilkS, 0.12)
 for k, line in enumerate(("Zero", "face up", "", "z cut under", "e ESP32 pin,", "cut on top")):
     if line:
         add_text(line, WC / 2, ypos(8) + 2.4 + k * 1.6, 0.8 if k < 2 else 0.6, bold=(k == 0))
-add_text("USB end", WC / 2, L - 1.4, 0.7)
+add_text("USB end", WC / 2, ypos(1) - 1.45, 0.6)
 for i in range(8):                                   # position 9 is the bottom row, numbered below
     dx = 4.6 if i == 7 else 2.9                      # row 8: clear of R1's pads
-    add_text(TOP_LABEL.get(ZR[i], ZR[i].replace("+", "")), XR - dx, ypos(i + 1), 0.6)
+    add_text(TOP_LABEL.get(ZR[i], ZR[i].replace("+", "")), XR - (4.45 if i == 0 else dx), ypos(i + 1), 0.6)
     add_text(TOP_LABEL.get(ZL[i], ZL[i].split("_")[0]), XL + dx, ypos(i + 1), 0.6)
 for k, n in enumerate(["GP8"] + BOT + ["GP14"]):
     add_text(n[2:], XL + k * P, Y9 - 1.45, 0.6)
@@ -651,7 +660,8 @@ add_text("card", ax + 1.6, SY - 1.6, 0.6, layer=pcbnew.B_SilkS, mirror=True)
 add_text("in", ax + 1.6, SY + 1.6, 0.6, layer=pcbnew.B_SilkS, mirror=True)
 for i in range(8):
     dx = 4.6 if i == 7 else 3.0
-    add_text(ESP_R[i], XR - dx, ypos(i + 1), 0.6, layer=pcbnew.B_SilkS, mirror=True)
+    if i > 0:                                        # position 1 (5V): D1 lies there on this face
+        add_text(ESP_R[i], XR - dx, ypos(i + 1), 0.6, layer=pcbnew.B_SilkS, mirror=True)
     add_text(ESP_L[i], XL + dx, ypos(i + 1), 0.6, layer=pcbnew.B_SilkS, mirror=True)
 for num, dx in SDX.items():
     add_text(num, WC / 2 + dx + 0.9, 7.2, 0.6, layer=pcbnew.B_SilkS, mirror=True)
