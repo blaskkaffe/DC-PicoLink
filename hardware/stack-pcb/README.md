@@ -55,18 +55,20 @@ Same pin map and firmware as the soldered stack: cable `-DDC_BOARD=zero-stack`, 
 | Ref | Part | Package | Face |
 |---|---|---|---|
 | J4 | **TF-01A** push-push microSD socket (Korean Hroparts, LCSC C91145, ~0.1-0.2 USD) | SMD | bottom |
-| R1 | 1 kΩ, ¼ W or smaller (DIN0204, body ≤ 1.8 mm), leads bent to 10.16 mm | through-hole | top, under the Zero |
-| R2 | 10 kΩ | 0805 | top |
-| R3 | 10 kΩ (card CS pull-up) | 0805 | bottom |
-| C1 | 10 µF (card supply) | 0805 | bottom |
-| D1 | B5819W (or SS14 in SOD-123F / any 1 A Schottky in SOD-123) | SOD-123 | top |
+| R1 | 1 kΩ, ⅛ W (DIN0204, body ≤ 1.8 mm), leads bent to 10.16 mm | through-hole | top, under the Zero |
+| R2 | 10 kΩ | 0805 **or** axial ¼ W laid flat | top |
+| R3 | 10 kΩ (card CS pull-up) | 0805 **or** axial ¼ W laid flat | bottom |
+| C1 | 10 µF (card supply) | 0805 **or** radial, 2.0 or 2.54 mm lead pitch, laid flat | bottom |
+| D1 | B5819W / any 1 A Schottky in SOD-123, **or** 1N5819 laid flat | SOD-123 **or** DO-41 | top |
 | – | long 2.54 mm pin headers (≥ 15 mm), 2 × 9 + 5 | | |
 | – | optional: 7-pin 2.54 mm header for the ribbon cable, 6-pin for the W5500 | | |
 
-Everything solders with an iron: the 0805 and SOD-123 parts use the hand-soldering pads, and the
-socket's pins are 1.1 mm apart. R1 is through-hole because it lies flat under the Zero, where it
-bridges the tracks running down the board; the other parts sit beside the socket, where a
-through-hole part would make the board longer.
+Everything solders with an iron, and every small part can be SMD or leaded, without a single extra
+hole: D1, R2 and R3 have **long pads**. An SMD part sits on their inner ends; a leaded part lies flat
+on the board and its leads are bent down and soldered onto the outer ends (≥ 8.2 mm apart: room for
+a ¼ W resistor or a DO-41 diode). C1's pads take a radial capacitor's leads as they are (an electrolytic
+with 2.0 mm pitch: + to the pad nearer R3, its body lying over the socket). The socket's pins are
+1.1 mm apart. R1 is through-hole only: it lies flat under the Zero, where it bridges four tracks.
 
 The socket's land pattern is the one Bus Pirate 5 uses for the same part (checked against two other
 open designs: they agree within 0.1 mm). Pins 1-8 are the microSD contacts in the usual order, pin 9
@@ -110,8 +112,9 @@ Every hole carries a signal, so none could be left out.
 
 ## Assembly
 
-1. SMD parts: the microSD socket, R3 and C1 on the bottom, D1 and R2 on top (D1's band toward the
-   stack). Then R1 on top, lying flat on the board, its leads cut flush underneath.
+1. The microSD socket, R3 and C1 on the bottom, D1 and R2 on top (D1's band on the left, toward the
+   printed bar). Leaded versions lie flat, leads on the outer ends of the long pads. Then R1 on top,
+   lying flat on the board, its leads cut flush underneath.
 2. The four **e** holes first: a pin from below in each (header plastic underneath, like the ESP32's
    other pins), soldered on top and cut flush there.
 3. Zero on top, face up, USB at the square end. Long pins through all its holes except the **e** ones;

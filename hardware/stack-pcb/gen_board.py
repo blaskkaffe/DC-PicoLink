@@ -299,17 +299,32 @@ PIN = {i + 1: SY - (2.185 - 1.1 * i) for i in range(9)}     # y of the socket's 
 # C1 10 uF across the card's supply pins (VDD 4, VSS 6), on the pin side; CLK (5) passes under it
 c1 = load(*C0805, "C1", 16.6, (PIN[4] + PIN[6]) / 2, rot=90, value="10uF", back=True)
 by_pos(c1, ["+3V3", "GND"], 1)
-# R3 10k: CS (2) to VDD (4), keeps the card deselected while the RP2040 boots; CMD (3) passes under it
-R3X = 18.55
-r3 = load(*R0805, "R3", R3X, (PIN[2] + PIN[4]) / 2, rot=90, value="10k", back=True)
-by_pos(r3, ["GP14", "+3V3"], 1)
-# D1 B5819W (SOD-123, 1 A Schottky): 5 V in -> the stack's 5V; pad 1 = cathode (band). The Dreamcast's
-# 3.3 V passes under it on its way to R2.
-d1 = load("Diode_SMD", "D_SOD-123", "D1", 12.935, 31.6, rot=0, value="B5819W")
-setnets(d1, {"1": "+5V", "2": "VIN"})
-# R2 10k: the Dreamcast's 3.3 V -> GP29 (power sense); TXD passes under it
-r2 = load(*R0805, "R2", 13.3, 34.9, rot=0, value="10k")
-by_pos(r2, ["DC_3V3", "GP29"], 0)
+# Long pads: each part takes either its SMD version (on the inner ends of the pads, where the gap is
+# the SMD part's) or a leaded part laid flat on the board, its leads bent down onto the outer ends.
+# The pads' outer ends are >= 8.2 mm apart: room for a 1/4 W resistor (0207) or a DO-41 diode.
+def long_part(ref, value, back, pads, cx, cy):
+    fp = new_fp(ref, value, cx, cy)
+    for (num, x0, y0, x1, y1, n) in pads:
+        q = smd_pad(fp, num, (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0, n, back)
+        q.SetShape(pcbnew.PAD_SHAPE_ROUNDRECT); q.SetRoundRectRadiusRatio(0.3)
+    return fp
+
+
+# R3 10k: CS (2) to VDD (4), keeps the card deselected while the RP2040 boots; CMD (3) passes under it.
+# Its GP14 pad runs up the empty strip beside the socket.
+R3X, R3Y = 18.55, (PIN[2] + PIN[4]) / 2
+r3 = long_part("R3", "10k", True, [("1", R3X - 0.7, 30.4, R3X + 0.7, R3Y - 0.4, "GP14"),
+                                    ("2", R3X - 0.7, R3Y + 0.4, R3X + 0.7, R3Y + 1.6, "+3V3")], R3X, R3Y)
+# D1 B5819W (SOD-123) or 1N5819 (DO-41), 1 A Schottky: 5 V in -> the stack's 5V; cathode (band) on the
+# left. The Dreamcast's 3.3 V passes under it on its way to R2.
+D1X, D1Y = 12.0, 31.6
+d1 = long_part("D1", "B5819W", False, [("1", 8.1, D1Y - 0.6, D1X - 1.2, D1Y + 0.6, "+5V"),
+                                       ("2", D1X + 1.2, D1Y - 0.6, 15.9, D1Y + 0.6, "VIN")], D1X, D1Y)
+# R2 10k: the Dreamcast's 3.3 V -> GP29 (power sense), standing in the 3.3 V line's own column right
+# below D1; TXD passes under it.
+R2X, R2Y = 11.9, 36.0
+r2 = long_part("R2", "10k", False, [("1", R2X - 0.7, 32.6, R2X + 0.7, R2Y - 0.4, "DC_3V3"),
+                                    ("2", R2X - 0.7, R2Y + 0.4, R2X + 0.7, 40.8, "GP29")], R2X, R2Y)
 # R1 1k: GP13 (the cable's RTS out) -> GP9 (DC CTS / clock sense). Through-hole, under the Zero, right
 # below the bottom row: its body spans the tracks that fan out to the right-hand pins.
 R1Y = Y9 + 2.75
@@ -322,7 +337,7 @@ for (a_, b_) in (((XL + P + 3.28, R1Y - 0.8), (XL + P + 6.88, R1Y - 0.8)), ((XL 
     add_line(a_[0], a_[1], b_[0], b_[1], pcbnew.F_Fab, 0.1)
 
 # ---- the three vias the board needs: the second ground contact, the card's supply, the W5500's 5 V
-VIAS = [(WC / 2 + SDX["6"], 8.4, "GND"), (13.3, PIN[4], "+3V3"), (11.2, 29.9, "+5V")]
+VIAS = [(WC / 2 + SDX["6"], 8.4, "GND"), (13.3, PIN[4], "+3V3"), (11.1, 30.2, "+5V")]
 for (x, y, n) in VIAS:
     via(x, y, n)
 
@@ -454,8 +469,8 @@ wire("GND", F, GNDW, [(CX["6"], 8.4), (CX["6"], 16.8, BIG), (X(3), 21.6, BIG), (
 YC = (YH + YW) / 2                  # the narrow channel between the two rows
 # RXD: along the channel, down through the W5500 row, under the socket in a slow ripple, into GP11
 wire("GP11", B, 0.2, [(X(0), YH), (X(0) + 1.0, YC, 0.6), (G(2), YC, 0.6), (G(2), YW + 1.0, 0.9),
-                      (10.35, YW + 2.4, 2.0)] + wave(10.35, 31.0, 43.0) +
-     [(10.35, 43.2, BIG), (X(3), 45.9, BIG), (X(3), Y9)])
+                      (9.9, YW + 2.4, 2.0)] + wave(9.9, 31.0, 43.0) +
+     [(9.9, 43.2, BIG), (X(3), 45.9, BIG), (X(3), Y9)])
 # W5500 SCK, MISO, CS: under the socket as one rippling bundle, through the bottom row, then each
 # peels into its pin with nested quarter circles
 LANE = {"W_SCLK": 5.95, "W_MISO": 6.7, "W_CS": 7.45}
@@ -487,7 +502,7 @@ wire("+3V3", B, 0.4, [(14.95, PIN[4]), (13.3, PIN[4])])
 wire("+3V3", B, 0.4, [(14.95, PIN[4]), (16.6, PIN[4]), (R3X, 38.155)])
 wire("GND", B, GNDW, [(14.95, PIN[6]), (16.6, 40.392)])
 # W5500 5 V: its hole to the via beside the diode
-wire("+5V", B, PWR, [(X(3), YW), (X(3), YW + 1.0, BIG), (11.2, 29.2, BIG), (11.2, 29.9)])
+wire("+5V", B, PWR, [(X(3), YW), (X(3), 27.8, 1.0), (11.1, 29.3, 1.0), (11.1, 30.2)])
 # the socket's signals fan out to the right, pass under R3 and C1, run down the edge as one bundle,
 # then sweep in to the bottom row and the stack's pins
 EDGE = {"GP14": 20.15, "GP15": 19.6, "GP26": 19.05, "GP28": 18.5}
@@ -508,18 +523,18 @@ wire("GP9", F, SIG, [(X(1), YH), (G(0), YH + 1.3, 1.0), (G(0) + 0.1, YW + 2.0, B
      wave(G(0) + 0.1, 30.0, 42.0) + [(G(0) + 0.1, 43.0, BIG), (X(1), 45.8, BIG), (X(1), Y9)])
 wire("GP9", F, SIG, [(X(1), Y9), (X(1), R1Y)])
 wire("GP13", F, SIG, [(X(5), Y9), (X(5), R1Y)])
-# the Dreamcast's 3.3 V: under the diode, into R2; R2 -> GP29 down to the stack
-wire("DC_3V3", F, 0.3, [(X(2), YH), (G(2), YH + 1.3, 1.0), (G(2), YW + 0.9, BIG), (12.3, 29.6, BIG), (12.3, 34.9)])
+# the Dreamcast's 3.3 V: under the diode, straight down into R2; R2 -> GP29 around the 3.3 V via
+wire("DC_3V3", F, 0.3, [(X(2), YH), (G(2), YH + 1.3, 1.0), (G(2), YW + 0.9, BIG), (R2X, 29.4, BIG), (R2X, 33.2)])
+wire("GP29", F, SIG, [(R2X, 37.1), (14.4, 37.1, 1.0), (14.4, 40.0, BIG), (13.04, 45.6, BIG), (13.04, Y9)])
 # 5 V in -> diode -> the stack's 5 V; the W5500's 5 V joins at the via
-wire("VIN", F, PWR, [(X(4), YH), (G(3), YH + 1.3, 1.0), (G(3), YW + 0.9, BIG), (14.585, 29.6, BIG), (14.585, 31.6)])
-wire("+5V", F, PWR, [(11.2, 29.9), (11.285, 31.6)])
-# TXD: down beside the diode, under R2, then one long S into GP10
-wire("GP10", F, SIG, [(X(5), YH), (G(4), YH + 1.3, 1.0), (G(4), 32.2, 1.4), (13.3, 33.4, 1.0), (13.3, 36.2, 2.5),
-                      (X(2), 45.0, BIG), (X(2), Y9)])
-# the card's 3.3 V from the via, one S alongside TXD, to the stack's 3V3
-wire("+3V3", F, 0.4, [(13.3, PIN[4]), (13.3, 39.0, BIG), (G(2), 45.4, BIG), (G(2), Y9)])
-# GP29 from R2 around the via; W5500 MOSI and RTS down the right side, curving in to the bottom row
-wire("GP29", F, SIG, [(14.3, 34.9), (14.3, 36.2, BIG), (14.55, 38.2, BIG), (14.55, 39.4, BIG), (13.04, 45.6, BIG), (13.04, Y9)])
+wire("VIN", F, PWR, [(X(4), YH), (G(3), YH + 1.3, 1.0), (G(3), YW + 0.9, BIG), (14.2, 29.6, BIG), (14.2, 31.6)])
+wire("+5V", F, PWR, [(11.1, 30.2), (10.45, 31.3)])
+# TXD: down the right of the diode, then across under R2 and down into GP10
+wire("GP10", F, SIG, [(X(5), YH), (G(4), YH + 1.3, 1.0), (G(4), YW + 0.9, 1.4), (16.3, 29.2, 1.4), (16.3, R2Y, 1.4),
+                      (10.2, R2Y, 1.4), (10.2, 40.0, BIG), (X(2), 45.0, BIG), (X(2), Y9)])
+# the card's 3.3 V from the via, down past R2, to the stack's 3V3
+wire("+3V3", F, 0.4, [(13.3, PIN[4]), (13.3, 41.6, 4.0), (G(2), 46.4, 4.0), (G(2), Y9)])
+# W5500 MOSI and RTS: down the right side, curving in to the bottom row
 wire("W_MOSI", F, SIG, [(X(5), YW), (X(5), 37.0, BIG), (13.5, 45.4, BIG), (13.5, Y9)])
 wire("GP12", F, SIG, [(X(6), YH), (X(6), 40.6, BIG), (X(4), 45.6, BIG), (X(4), Y9)])
 # under the Zero: 5 V, 3.3 V, GP29 and MOSI leave the bottom row, pass under R1, gather into one
@@ -536,7 +551,7 @@ for nm in BUN:
     pts += [(BUN[nm], yp, rp), (XR, yp)]
     wire(nm, F, WID[nm], pts)
 # 5 V from the diode, down the left of the socket zone to the bottom row
-wire("+5V", F, PWR, [(11.285, 31.6), (10.2, 31.6, 1.0), (G(1), 33.8, BIG)] + wave(G(1), 35.0, 43.0) +
+wire("+5V", F, PWR, [(8.7, D1Y), (G(1), 33.4, BIG)] + wave(G(1), 35.0, 43.0) +
      [(G(1), Y9)])
 
 # ---- silkscreen -------------------------------------------------------------------------------------
@@ -544,7 +559,7 @@ add_text("DC-PicoLink", 13.4, 12.6, 1.2, bold=True)
 add_text("SD adapter end", 13.4, 14.4, 0.8)
 add_text("1.6 mm ENIG", 13.4, 15.9, 0.8)
 add_text("R1 1k   R2 R3 10k", 13.4, 17.5, 0.6)
-add_text("C1 10u   D1 B5819W", 13.4, 18.6, 0.6)
+add_text("C1 10u   D1 B5819W/1N5819", 13.4, 18.6, 0.6)
 add_text("cut here for a ribbon cable", WC / 2, CARD - 1.2, 0.7)
 add_line(0.6, CARD - 0.4, WC - 0.6, CARD - 0.4, pcbnew.F_SilkS, 0.15)
 YN1, YN2 = YH - 1.65, YW + 1.6          # names above the ribbon row and below the W5500 row
@@ -557,8 +572,9 @@ for k, (n, wl) in enumerate(WROW):
     add_text(wl, X(k), YN2, 0.6, layer=pcbnew.B_SilkS, mirror=True)
 add_text("W5500", X(6), YW + 0.3, 0.6, rot=90)
 add_text("W5500", X(6), YW + 0.3, 0.6, layer=pcbnew.B_SilkS, mirror=True, rot=90)
-add_text("D1", 12.935, 33.45, 0.6)
-add_text("R2", 15.7, 35.0, 0.6)
+add_text("D1", 14.55, 33.0, 0.6)
+add_line(10.95, D1Y - 0.7, 10.95, D1Y + 0.7, pcbnew.F_SilkS, 0.2)     # the diode's band: cathode left
+add_text("R2", 10.0, 34.0, 0.6)
 add_text("R1", 12.0, R1Y, 0.6)
 for k, line in enumerate(("Zero", "face up", "", "z cut under", "e ESP32 pin,", "cut on top")):
     if line:
