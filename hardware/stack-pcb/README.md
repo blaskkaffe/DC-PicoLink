@@ -7,16 +7,16 @@ The middle board of a 3-board stack ([../ESP32.md](../ESP32.md#the-rp2040-zero--
 the RP2040-Zero on its top face, the ESP32-S3 SuperMini on its bottom face, joined by long pins.
 Its far end is shaped like a full-size SD card and goes into the slot of the DC SD adapter, so the
 stack plugs straight into the Dreamcast's serial port. 18 mm wide (the modules' width), 24 mm at the
-card end (an SD card's width: the slot needs it), 69.5 mm long.
+card end (an SD card's width: the slot needs it), 74.5 mm long.
 
 ![top and bottom](render.png)
 
 Every track is drawn by hand in `gen_board.py`, in the manner of the hand-taped boards of the
-seventies and eighties: no corners, only arcs. Lines that travel together keep one pitch and turn
-on concentric arcs, and the long runs sway on one shared rhythm, so the board reads like sand raked
-around stones. The small parts double as bridges (a track passes between the pads of D1, R2, R3 and
-C1, and the through-hole R1 spans four tracks), so the whole board needs only **3 vias**: the second
-ground contact, the card's 3.3 V and the W5500's 5 V.
+seventies and eighties: no corners, only arcs. Lines that travel together keep one pitch and turn on
+concentric arcs, and every track meets its pad or via through a soft flare (a teardrop). The five
+card lines are exactly the same length (18.35 mm), each with one smooth bow. All parts are
+through-hole and double as bridges: tracks pass under D1, R2 and R1 and between the leads of C1 and
+R3. So the whole board needs only **3 vias**: the two ground contacts and the card's 3.3 V.
 
 On the board:
 
@@ -27,15 +27,17 @@ On the board:
 * **Ribbon-cable row** (7 holes, 2.54 mm) right behind it, with the same signals: RXD, CTS, 3V3, GND,
   5V, TXD, RTS (power together, ground between the two supplies; the Dreamcast serial pin numbers
   4, 7, 10, 3, 1, 5, 6 are printed on the back).
-  The card end is wired straight into these holes on the contact face (one via, for the second
-  ground contact), so it can be **cut off along the printed line**
+  The card end is wired straight into these holes on the contact face; the two ground contacts drop
+  through vias to a ground plane that fills the label face of the card end and reaches the GND hole.
+  The card end can be **cut off along the printed line**
   and the stack wired to a serial plug with a ribbon cable instead.
 * **5 V in**: ribbon hole 5, through D1 into the stack's 5V. The SD slot has no 5 V (its
   3.3 V is the Dreamcast's, sized for an SD card, and is only used for sensing here): power the stack
   through this hole (the Dreamcast's serial pin 1, or a charger) or a USB port. See [../ESP32.md#power](../ESP32.md#power).
-* **W5500 row** (6 holes, under the ribbon row): SCK, MISO, CS, 5V, GND, MOSI for a W5500 Ethernet
-  module on six jumper wires. The common blue module (2×5 header) has its own 3.3 V regulator and is
-  fed from 5V; its 3V3, RST and INT pins stay free. The four signals come from ESP32 pins that reach
+* **W5500 row** (6 holes, under the ribbon row): SCK, MISO, CS, GND, 3V3, MOSI for a W5500 Ethernet
+  module on six jumper wires. The module is fed from the Zero's 3.3 V (every W5500 module takes 3.3 V;
+  not all take 5 V); its 5V, RST and INT pins stay free. GND and 3V3 sit right under the ribbon's GND
+  and 5V. The four signals come from ESP32 pins that reach
   this board where the Zero has nothing: IO43 (CS), IO44 (MISO), IO1 (SCK), IO11 (MOSI). The ESP32
   firmware for this board: add `sdkconfig.stack-pcb` (with the modem build also
   `sdkconfig.stack-pcb-modem`, which turns the serial console off: the W5500 has its pins; the log is
@@ -55,20 +57,19 @@ Same pin map and firmware as the soldered stack: cable `-DDC_BOARD=zero-stack`, 
 | Ref | Part | Package | Face |
 |---|---|---|---|
 | J4 | **TF-01A** push-push microSD socket (Korean Hroparts, LCSC C91145, ~0.1-0.2 USD) | SMD | bottom |
-| R1 | 1 kΩ, ⅛ W (DIN0204, body ≤ 1.8 mm), leads bent to 10.16 mm | through-hole | top, under the Zero |
-| R2 | 10 kΩ | 0805 **or** axial ¼ W laid flat | top |
-| R3 | 10 kΩ (card CS pull-up) | 0805 **or** axial ¼ W laid flat | bottom |
-| C1 | 10 µF (card supply) | 0805 **or** radial, 2.0 or 2.54 mm lead pitch, laid flat | bottom |
-| D1 | B5819W / any 1 A Schottky in SOD-123, **or** 1N5819 laid flat | SOD-123 **or** DO-41 | top |
+| R1 | 1 kΩ, ⅛ W (DIN0204, body ≤ 1.8 mm), lying flat, leads at 10.16 mm | axial | top, under the Zero |
+| R2 | 10 kΩ, ¼ W, lying flat, leads at 7.62 mm | axial | top, parts strip |
+| D1 | 1N5819 (1 A Schottky), lying flat, leads at 7.62 mm, band to the left (the bar on the silk) | DO-41 | top, parts strip |
+| R3 | 10 kΩ (card CS pull-up), standing, 2.54 mm | axial | bottom, beside the socket |
+| C1 | 10 µF (card supply), standing, + to the hole marked +, 2.0–2.2 mm leads (a 4–5 mm electrolytic) | radial | bottom, beside the socket |
 | – | long 2.54 mm pin headers (≥ 15 mm), 2 × 9 + 5 | | |
 | – | optional: 7-pin 2.54 mm header for the ribbon cable, 6-pin for the W5500 | | |
 
-Everything solders with an iron, and every small part can be SMD or leaded, without a single extra
-hole: D1, R2 and R3 have **long pads**. An SMD part sits on their inner ends; a leaded part lies flat
-on the board and its leads are bent down and soldered onto the outer ends (≥ 8.2 mm apart: room for
-a ¼ W resistor or a DO-41 diode). C1's pads take a radial capacitor's leads as they are (an electrolytic
-with 2.0 mm pitch: + to the pad nearer R3, its body lying over the socket). The socket's pins are
-1.1 mm apart. R1 is through-hole only: it lies flat under the Zero, where it bridges four tracks.
+Everything except the microSD socket is through-hole. D1 and R2 lie in a strip between the W5500
+row and the socket, where the Dreamcast's lines cross each other under their bodies. C1 and R3 stand
+on the blue face right beside the socket's pins, in line with them, so the pins' lines run straight
+out between their leads; the blue face faces up, so their height does not matter. The socket's pins
+are 1.1 mm apart.
 
 The socket's land pattern is the one Bus Pirate 5 uses for the same part (checked against two other
 open designs: they agree within 0.1 mm). Pins 1-8 are the microSD contacts in the usual order, pin 9
@@ -112,9 +113,9 @@ Every hole carries a signal, so none could be left out.
 
 ## Assembly
 
-1. The microSD socket, R3 and C1 on the bottom, D1 and R2 on top (D1's band on the left, toward the
-   printed bar). Leaded versions lie flat, leads on the outer ends of the long pads. Then R1 on top,
-   lying flat on the board, its leads cut flush underneath.
+1. The microSD socket on the bottom. D1 (band to the left, at the printed bar), R2 and R1 lying flat
+   on top, leads cut flush underneath. C1 (+ at the hole marked +) and R3 standing on the bottom,
+   leads cut flush on top.
 2. The four **e** holes first: a pin from below in each (header plastic underneath, like the ESP32's
    other pins), soldered on top and cut flush there.
 3. Zero on top, face up, USB at the square end. Long pins through all its holes except the **e** ones;
