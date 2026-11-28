@@ -340,16 +340,16 @@ for (a_, b_) in (((XL + P + 3.28, R1Y - 0.8), (XL + P + 6.88, R1Y - 0.8)), ((XL 
     add_line(a_[0], a_[1], b_[0], b_[1], pcbnew.F_Fab, 0.1)
 
 # ---- the three vias the board needs: the second ground contact, the card's supply, the W5500's 5 V
-VIAS = [(WC / 2 + SDX["6"], 8.4, "GND"), (13.3, PIN[4], "+3V3"), (11.1, 30.2, "+5V")]
+VIAS = [(WC / 2 + SDX["6"], 8.4, "GND"), (WC / 2 + SDX["3"], 8.4, "GND"), (13.3, PIN[4], "+3V3"), (11.1, 30.2, "+5V")]
 for (x, y, n) in VIAS:
     via(x, y, n)
 
 
-def keepout(x1, y1, x2, y2, layers, tracks=True, vias=True):
+def keepout(x1, y1, x2, y2, layers, tracks=True, vias=True, pour=False):
     z = pcbnew.ZONE(board)
     z.SetIsRuleArea(True)
     z.SetDoNotAllowTracks(tracks); z.SetDoNotAllowVias(vias); z.SetDoNotAllowPads(False)
-    z.SetDoNotAllowCopperPour(True); z.SetDoNotAllowFootprints(True)
+    z.SetDoNotAllowCopperPour(not pour); z.SetDoNotAllowFootprints(True)
     ls = pcbnew.LSET()
     for l in layers:
         ls.AddLayer(l)
@@ -363,7 +363,7 @@ def keepout(x1, y1, x2, y2, layers, tracks=True, vias=True):
 # The card end: on the contact face only the contacts and their stubs, no vias where the slot's springs
 # slide.
 keepout(0, 0, WC, 5.6, [pcbnew.B_Cu], tracks=True, vias=True)
-keepout(0, 0, WC, 7.4, [pcbnew.F_Cu], tracks=False, vias=True)
+keepout(0, 0, WC, 7.4, [pcbnew.F_Cu], tracks=False, vias=True, pour=True)
 
 
 # ---- hand routing --------------------------------------------------------------------------------
@@ -461,58 +461,58 @@ def wave(x, y0, y1, amp=0.4, lam=None, phase=1):
 
 
 # -- the card end ---------------------------------------------------------------------------------
-# Here the lines leave the contacts like strands of weed in a slow current: each one eases sideways
-# into its ribbon hole, and all of them lean together, a little more toward the outside of the bend,
-# so the bundle bows as one. They meet the copper through teardrops, as on a hand-made board.
-def teardrop(netname, layer, x, y_pad, y_track, pad_hw, track_w):
-    """A flared joint from a vertical track into a pad: concave sides, pad width at y_pad, the track's
-    width at y_track."""
-    z = pcbnew.ZONE(board)
-    z.SetLayer(layer); z.SetNet(net(netname))
-    z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
-    z.SetMinThickness(mm(0.05)); z.SetLocalClearance(mm(0.2)); z.SetAssignedPriority(5)
-    o = z.Outline(); o.NewOutline()
-    n = 12
-    side = []
-    for i in range(n + 1):
-        u = i / n
-        side.append((track_w / 2 * 0.98 + (pad_hw - track_w / 2) * (1 - u) ** 2.2, y_pad + (y_track - y_pad) * u))
-    for (h, y) in side:
-        o.Append(mm(x - h), mm(y))
-    for (h, y) in reversed(side):
-        o.Append(mm(x + h), mm(y))
-    board.Add(z)
-
-
-def strand(x0, y0, x1, y1, lean, ya=None, yb=None, step=0.9):
-    """A smooth line from (x0, y0) down to (x1, y1): straight at both ends, easing across between ya
-    and yb with a bow of `lean` mm at the middle."""
-    ya = y0 + 1.6 if ya is None else ya
-    yb = y1 - 2.0 if yb is None else yb
+# Ground: both ground contacts drop through a via to the label face, where a ground pour fills the
+# card end and reaches the ribbon's GND hole. The five other lines get the contact face to themselves
+# and a plane right under them. They ripple down to their ribbon holes like weed in a slow stream,
+# all in step, each wave just deep enough that every line has the same length.
+def card_strand(x0, x1, amp, y0=6.0, y1=YH, ya=9.4, yb=21.6, lean=-0.7, lam=4.6, step=0.35):
     pts = [(x0, y0)]
-    nseg = max(4, int((yb - ya) / step))
+    nseg = int((yb - ya) / step)
     for i in range(nseg + 1):
         t = i / nseg
-        e = t * t * t * (t * (6 * t - 15) + 10)           # smootherstep: no kink where it starts or ends
-        bow = lean * math.sin(math.pi * t) ** 1.2
-        pts.append((x0 + (x1 - x0) * e + bow, ya + (yb - ya) * t, BIG))
+        y = ya + (yb - ya) * t
+        e = t * t * t * (t * (6 * t - 15) + 10)
+        env = math.sin(math.pi * t) ** 1.5
+        x = x0 + (x1 - x0) * e + lean * math.sin(math.pi * t) + amp * env * math.sin(2 * math.pi * (y - ya) / lam)
+        pts.append((x, y))
     pts.append((x1, y1))
     return pts
 
 
-CARD_MAP = (("7", 0), ("5", 1), ("4", 2), ("3", 3), ("2", 5), ("1", 6))
+def plen(pts):
+    return sum(math.dist(a[:2], b[:2]) for a, b in zip(pts, pts[1:]))
+
+
+CARD_MAP = (("7", 0), ("5", 1), ("4", 2), ("2", 5), ("1", 6))
+A0 = 0.55
+target = max(plen(card_strand(CX[n], X(k), A0)) for n, k in CARD_MAP)
+CARD_PTS = {}
 for n, k in CARD_MAP:
-    w = GNDW if SDN[n] == "GND" else SIG
-    # every strand bows toward the left, the outer (left) ones a little more: the whole comb sways
-    lean = -(0.85 + 0.12 * (3 - min(k, 6)) / 3)
-    wire(SDN[n], B, w, strand(CX[n], 6.0, X(k), YH, lean, ya=7.4, yb=21.4), r=BIG)
-    teardrop(SDN[n], B, CX[n], CONT_Y1 - 0.3, CONT_Y1 + 1.0, 0.8, w)
-    teardrop(SDN[n], B, X(k), YH, YH - 2.6, 0.66, w)
-wire("GND", B, GNDW, [(CX["6"], 6.0), (CX["6"], 8.4)])
-teardrop("GND", B, CX["6"], CONT_Y1 - 0.3, CONT_Y1 + 0.9, 0.8, GNDW)
-# the second ground contact crosses over on the label face in one long, unhurried sweep
-wire("GND", F, GNDW, strand(CX["6"], 8.4, X(3), YH, -0.6, ya=9.6, yb=21.2), r=BIG)
-teardrop("GND", F, X(3), YH, YH - 2.6, 0.66, GNDW)
+    lo, hi = 0.0, 2.5
+    for _ in range(40):                                 # the wave depth that gives the common length
+        mid = (lo + hi) / 2
+        (lo, hi) = (mid, hi) if plen(card_strand(CX[n], X(k), mid)) < target else (lo, mid)
+    CARD_PTS[n] = card_strand(CX[n], X(k), lo)
+    print(f"card line {n}: wave {lo:.3f} mm, length {plen(CARD_PTS[n]):.3f} mm")
+for (n, _), (m, _) in zip(CARD_MAP, CARD_MAP[1:]):     # neighbours keep their distance
+    d = min(math.dist(a, b) for a in CARD_PTS[n][1:-1] for b in CARD_PTS[m][1:-1])
+    assert d > 0.55, (n, m, d)
+for n, k in CARD_MAP:
+    wire(SDN[n], B, SIG, [(q[0], q[1], 0.6) for q in CARD_PTS[n]])
+for n in ("3", "6"):
+    wire("GND", B, GNDW, [(CX[n], 6.0), (CX[n], 8.4)])
+# the ground pour on the label face: the whole card end, with a tongue down to the GND hole
+gz = pcbnew.ZONE(board)
+gz.SetLayer(F); gz.SetNet(net("GND"))
+gz.SetLocalClearance(mm(0.3)); gz.SetMinThickness(mm(0.25)); gz.SetAssignedPriority(1)
+gz.SetPadConnection(pcbnew.ZONE_CONNECTION_THERMAL)
+gz.SetCornerSmoothingType(pcbnew.ZONE_SETTINGS.SMOOTHING_FILLET); gz.SetCornerRadius(mm(1.2))
+gz.SetThermalReliefGap(mm(0.3)); gz.SetThermalReliefSpokeWidth(mm(0.5))
+o = gz.Outline(); o.NewOutline()
+for (x, y) in ((0.3, 0.3), (WC - CH - 0.1, 0.3), (WC - 0.3, CH + 0.1), (WC - 0.3, CARD - 0.3), (X(3) + 1.6, CARD - 0.3),
+               (X(3) + 1.6, YH + 0.9), (X(3) - 1.6, YH + 0.9), (X(3) - 1.6, CARD - 0.3), (0.3, CARD - 0.3)):
+    o.Append(mm(x), mm(y))
+board.Add(gz)
 
 # -- blue face (ESP32 side) -----------------------------------------------------------------------
 YC = (YH + YW) / 2                  # the narrow channel between the two rows
@@ -664,6 +664,78 @@ for k in range(1, 7):                                # GP9-GP14 of the bottom ro
         add_text("z", XL + k * P - 1.1, Y9 + 1.25, 0.6, layer=layer, mirror=mir)
 
 
+# ---- soft flares: every track that ends in a pad or a via meets it through a teardrop -------------
+def flare_poly(c, u, hw, w, L):
+    """Teardrop from the pad centre c along unit vector u: half width hw at the centre, w/2 at L."""
+    v = (-u[1], u[0]); side = []
+    for i in range(15):
+        f = i / 14
+        h = w / 2 * 0.97 + (hw - w / 2 * 0.97) * (1 - f) ** 2.4
+        side.append((c[0] + u[0] * L * f, c[1] + u[1] * L * f, h))
+    return [(x + v[0] * h, y + v[1] * h) for (x, y, h) in side] + \
+           [(x - v[0] * h, y - v[1] * h) for (x, y, h) in reversed(side)]
+
+
+def add_flares():
+    targets = []                                         # (layer, netcode, centre, half size, test)
+    for pad in board.GetPads():
+        if pad.GetNetCode() <= 0:
+            continue
+        sz = pad.GetSize(); hw = min(sz.x, sz.y) / 2e6
+        for layer in (F, B):
+            if pad.IsOnLayer(layer):
+                targets.append((layer, pad.GetNetCode(), pad, hw))
+    vias = [t for t in board.GetTracks() if t.GetClass() == "PCB_VIA"]
+    count = 0
+    for t in list(board.GetTracks()):
+        if t.GetClass() != "PCB_TRACK":
+            continue
+        w = t.GetWidth() / 1e6
+        for a, b in ((t.GetStart(), t.GetEnd()), (t.GetEnd(), t.GetStart())):
+            ln = math.dist((a.x, a.y), (b.x, b.y)) / 1e6
+            if ln < 0.25:
+                continue
+            hit = None
+            for (layer, nc, pad, hw) in targets:
+                if layer == t.GetLayer() and nc == t.GetNetCode() and pad.HitTest(a):
+                    c = pad.GetPosition(); hit = ((c.x / 1e6, c.y / 1e6), hw, pad); break
+            if hit is None:
+                for v in vias:
+                    if v.GetNetCode() == t.GetNetCode() and v.GetPosition() == a:
+                        hit = ((a.x / 1e6, a.y / 1e6), v.GetWidth() / 2e6, None); break
+            if hit is None:
+                continue
+            (c, hw, pad) = hit
+            hw = min(hw * 0.85, 1.0)
+            if hw <= w / 2 + 0.05:
+                continue
+            # from the pad centre toward the track's far end
+            ex, ey = b.x / 1e6, b.y / 1e6
+            dx, dy = ex - c[0], ey - c[1]; d = math.hypot(dx, dy)
+            if d < 1e-3:
+                continue
+            u = (dx / d, dy / d)
+            # walk out from the centre to the pad's edge along the track, start the flare just inside it
+            e = 0.0
+            while e < 8 and (pad.HitTest(pt(c[0] + u[0] * (e + 0.05), c[1] + u[1] * (e + 0.05))) if pad else e < hw / 0.85):
+                e += 0.05
+            back = min(e, 0.45)
+            c = (c[0] + u[0] * (e - back), c[1] + u[1] * (e - back))
+            L = min(d - (e - back), back + 1.15)
+            if L <= back + 0.2:
+                continue
+            z = pcbnew.ZONE(board)
+            z.SetLayer(t.GetLayer()); z.SetNetCode(t.GetNetCode())
+            z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
+            z.SetMinThickness(mm(0.05)); z.SetLocalClearance(mm(0.2)); z.SetAssignedPriority(5)
+            o = z.Outline(); o.NewOutline()
+            for (x, y) in flare_poly(c, u, hw, w, L):
+                o.Append(mm(x), mm(y))
+            board.Add(z); count += 1
+    print("flares:", count)
+
+
+add_flares()
 board.Save(OUT)
 # the teardrops are small zones: fill them on the saved board (the filler needs a loaded board)
 filled = pcbnew.LoadBoard(OUT)
