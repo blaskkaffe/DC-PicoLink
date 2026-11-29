@@ -14,7 +14,8 @@ card end (an SD card's width: the slot needs it), 69.4 mm long.
 Every track is drawn by hand in `gen_board.py`, in the manner of the hand-taped boards of the
 seventies and eighties: no corners, only arcs. Lines that travel together keep one pitch and turn on
 concentric arcs, and every track meets its pad or via through a soft flare (a teardrop). The five
-card lines are exactly the same length (18.35 mm), each with one smooth bow. The parts double as
+card lines run straight down from their contacts and ease into the ribbon holes with one short S
+(their lengths agree within 0.4 mm, far below anything that matters at these speeds). The parts double as
 bridges (tracks pass under R1 and between the pads of C1 and R3), so the whole board needs only
 **4 vias**: the two ground contacts, the card's 3.3 V and the Dreamcast's 3.3 V on its way to R2.
 
@@ -70,7 +71,8 @@ pads) or a leaded one: its footprint has both, the SMD pads in line with the hol
 under the ESP32, where the plastic spacers leave room: D1 across the USB end, its cathode right
 beside the stack's 5V pin, 5 V in arriving down the red face; R2 in the middle, fed with the
 Dreamcast's 3.3 V down the blue face, GP29 leaving straight across the red face to its pin. R1 is
-through-hole only: four tracks run under its body. C1 and R3 stand
+through-hole only: it is the bridge between GP13 and GP9, and every line entering the stack runs
+under its body; an SMD part there would need six more vias. C1 and R3 stand
 on the blue face right beside the socket's pins, in line with them, so the pins' lines run straight
 out between their leads; the blue face faces up, so their height does not matter. The socket's pins
 are 1.1 mm apart.

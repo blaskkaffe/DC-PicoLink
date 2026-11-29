@@ -471,8 +471,8 @@ def wave(x, y0, y1, amp=0.4, lam=None, phase=1):
 # -- the card end ---------------------------------------------------------------------------------
 # Ground: both ground contacts drop through a via to the label face, where a ground pour fills the
 # card end and reaches the ribbon's GND hole. The five other lines get the contact face to themselves,
-# with the plane right under them. Each eases into its ribbon hole in one smooth bow; the bows differ
-# just enough that all five lines have the same length.
+# with the plane right under them. Each runs straight down from its contact and eases into its ribbon
+# hole with one short S just before the row.
 def card_strand(x0, x1, bow, y0=6.0, y1=YH, ya=8.6, yb=21.8, step=0.5):
     pts = [(x0, y0)]
     nseg = int((yb - ya) / step)
@@ -489,16 +489,10 @@ def plen(pts):
 
 
 CARD_MAP = (("7", 0), ("5", 1), ("4", 2), ("2", 5), ("1", 6))
-BOW0 = 0.9
-target = max(plen(card_strand(CX[n], X(k), BOW0)) for n, k in CARD_MAP)
 CARD_PTS = {}
 for n, k in CARD_MAP:
-    lo, hi = 0.0, 4.0
-    for _ in range(40):                                 # the bow that gives the common length
-        mid = (lo + hi) / 2
-        (lo, hi) = (mid, hi) if plen(card_strand(CX[n], X(k), mid)) < target else (lo, mid)
-    CARD_PTS[n] = card_strand(CX[n], X(k), lo)
-    print(f"card line {n}: bow {lo:.3f} mm, length {plen(CARD_PTS[n]):.3f} mm")
+    CARD_PTS[n] = card_strand(CX[n], X(k), 0.0, ya=15.0, yb=21.8)
+    print(f"card line {n}: length {plen(CARD_PTS[n]):.2f} mm")
 for (n, _), (m, _) in zip(CARD_MAP, CARD_MAP[1:]):     # neighbours keep their distance
     d = min(math.dist(a, b) for a in CARD_PTS[n][1:-1] for b in CARD_PTS[m][1:-1])
     assert d > 0.6, (n, m, d)
