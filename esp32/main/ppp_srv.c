@@ -37,6 +37,13 @@
 #include "ipplan_model.h"
 #include "app.h"
 
+/* TEST BUILD (branch test/serial-no-queue): the serial line takes the simple path of the UART/USB builds
+   (a packet goes out only if the link has room, no packet queues, no pacing) to find out whether the
+   SPI link's serial queue (serq_model.h) is what keeps Quake III's master list from loading over serial.
+   Set to 0 to bring the queue back. */
+#define DCL_NO_SERQ 1
+#define DCL_SERQ (CONFIG_DCL_LINK_SPI && !DCL_NO_SERQ)
+
 static const char *TAG = "ppp";
 
 
@@ -124,7 +131,7 @@ static err_t ppp_output_to_dc(struct netif *nif, struct pbuf *p, const ip4_addr_
 
 /* ---- the serial line's queue (serq_model.h): whole packets wait here, UDP before TCP, and
    the cable gets one at a time. Only touched in lwIP's context (its thread or the core lock). */
-#if CONFIG_DCL_LINK_SPI
+#if DCL_SERQ
 static serq_t sq;
 static serq_pace_t pace;                       /* what waits on the cable for the line (estimate) */
 static volatile bool feed_posted;
@@ -176,7 +183,7 @@ static err_t ppp_output_to_dc(struct netif *nif, struct pbuf *p, const ip4_addr_
         if (p->len == p->tot_len) ipf_to_dc(&ipf_in, (uint8_t *)p->payload, p->len);
         return ppp_output_orig(nif, p, dst);
     }
-#if CONFIG_DCL_LINK_SPI
+#if DCL_SERQ
     struct pbuf *c = pbuf_clone(PBUF_RAW, PBUF_RAM, p);       /* own copy: a Wi-Fi buffer must not wait here */
     if (!c) { cnt.q_drop++; return ERR_OK; }
     ipf_to_dc(&ipf_in, (uint8_t *)c->payload, c->len);
