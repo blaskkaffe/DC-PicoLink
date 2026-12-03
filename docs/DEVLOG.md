@@ -64,6 +64,9 @@ after our "MISO right after the rising edge" is thin; widening it is the next PI
   The status line ends in `SD allowed (loader)` / `SD off (a game opened the W5500 socket)`.
   `dcsd-mode sd` still forces SD. (net7r's RuneScape run still had 5 false SD switches:
   this removes them for good.)
+  2026-12: the lock now ends when the program closes its socket (not only at the next
+  session), so the openMenu fork can pause its network around SD access; a game keeps
+  its socket open, so the RuneScape case stays covered.
 * **RX resync on a bad RECV** (`w5_command`, w5500_model.h): an RX_RD beyond the data, or
   one that doesn't land on a sane 2-byte length header, drops the buffered frames and
   restarts at rx_wr (always a frame boundary). net7 put the old read position back; if

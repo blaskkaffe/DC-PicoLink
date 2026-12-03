@@ -44,9 +44,9 @@ at a time.
 * **SD or W5500 within SPI:** both share one chip select, which no real hardware
   combination does; only the emulation makes it possible, so the rule is simple:
   * SD is recognised (a frame starting with ≥ 2 × 0xFF and a command with a valid CRC7)
-    until a program opens the W5500 socket. From then on the session is network only,
-    until the next program (a new SPI session) or power-off. Games don't use the SD
-    card, and W5500 traffic only starts long after boot.
+    while the W5500 socket is closed. While it is open the session is network only.
+    A program that wants both (the openMenu fork) closes the socket around its SD
+    access and opens it again afterwards; games keep it open, so they never see SD.
   * A manual override (`dcsd-mode sd|w5500|spi|serial|auto`) forces a mode.
 
 Every Dreamcast-facing pin stays high-impedance until the Dreamcast is up (some

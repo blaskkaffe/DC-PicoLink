@@ -82,7 +82,7 @@ typedef struct {
     volatile uint32_t underruns;        /* read bursts where a MISO byte went out as ff */
     volatile uint32_t book_lost;        /* frame records dropped (queue full): counts above too low */
     volatile uint32_t last_t;           /* time of the last frame end (any kind) */
-    volatile uint8_t sd_locked;         /* W5500 socket opened this session: SD detection off */
+    volatile uint8_t sd_locked;         /* W5500 socket open: SD detection off (on again when it closes) */
 #if DC_DIAG
     volatile uint32_t common_seq;       /* W5500 common-block accesses (capture trigger) */
     /* first frames of each SPI session: header bytes, data words, first data */
