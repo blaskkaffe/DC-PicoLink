@@ -99,8 +99,9 @@ static inline bool dnc__question(const uint8_t *p, size_t n, dns_q_t *q) {
     return dns_parse(h, n, q);
 }
 
-/* a question from the Dreamcast: the kept answer into out (its ID, TTLs counted down); 0 = ask upstream */
-static inline size_t dnc_lookup(dnc_t *c, const dns_q_t *q, uint32_t now_ms, uint8_t *out, size_t cap) {
+/* a question from the Dreamcast (req: its packet): the kept answer into out (its ID, its question
+   spelled as asked, TTLs counted down); 0 = ask upstream */
+static inline size_t dnc_lookup(dnc_t *c, const dns_q_t *q, const uint8_t *req, uint32_t now_ms, uint8_t *out, size_t cap) {
     uint32_t h = dnc__hash(q->name, q->qtype);
     for (int i = 0; i < DNC_SLOTS; i++) {
         dnc_ent_t *e = &c->e[i];
@@ -111,6 +112,7 @@ static inline size_t dnc_lookup(dnc_t *c, const dns_q_t *q, uint32_t now_ms, uin
         if (e->len > cap) continue;
         memcpy(out, e->pkt, e->len);
         out[0] = (uint8_t)(q->id >> 8); out[1] = (uint8_t)q->id;
+        if (k.qend == q->qend) memcpy(out + 12, req + 12, q->qend - 12);   /* the question as asked (letter case) */
         out[2] = (uint8_t)((out[2] & ~0x01) | ((q->flags >> 8) & 0x01));   /* RD as asked */
         dnc__walk(out, e->len, k.qend, NULL, (now_ms - e->born_ms) / 1000u);
         c->hits++;

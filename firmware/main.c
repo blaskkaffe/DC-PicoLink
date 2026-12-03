@@ -675,8 +675,9 @@ static void net_task(void) {
     bool was_usb = usbnet.to_usb && usb_pc();
     if (un_step(&usbnet, usb_pc(), dc_mode == MODE_W5500 && w5.sock_open, link_up, now_ms)) {
         static uint8_t q[UN_FRAME_LEN];
-        if (link_up && tud_network_can_xmit(UN_FRAME_LEN)) { un_discover(&usbnet, q); tud_network_xmit(q, UN_FRAME_LEN); }   /* only asked when there is a choice */
-        un_sent(&usbnet, now_ms);
+        /* only asked when there is a choice (an ESP32 linked); counted as asked only once it went
+           out, so a link that comes up later asks at once */
+        if (link_up && tud_network_can_xmit(UN_FRAME_LEN)) { un_discover(&usbnet, q); tud_network_xmit(q, UN_FRAME_LEN); un_sent(&usbnet, now_ms); }
     }
     if (eth_to_usb() != was_usb && link_up)
         status(eth_to_usb() ? "W5500 network: the computer on USB answers DHCP, W5500 traffic goes to USB"

@@ -155,7 +155,7 @@ static void on_client(int via, int ls, int us) {
     size_t k = 0;
     if (ovr) k = q.qtype == DNS_A ? dns_reply_a(buf, &q, ip, 0, out, sizeof out) : dns_reply_rcode(buf, &q, DNS_NOERROR, out, sizeof out);
     else if (local) k = dns_reply_rcode(buf, &q, DNS_NXDOMAIN, out, sizeof out);
-    if (!k && (k = dnc_lookup(&cache, &q, now_ms(), out, sizeof out))) { cnt.cached++; cnt.fwd--; }   /* asked before: at once */
+    if (!k && (k = dnc_lookup(&cache, &q, buf, now_ms(), out, sizeof out))) { cnt.cached++; cnt.fwd--; }   /* asked before: at once */
     if (k) { sendto(ls, out, k, 0, (struct sockaddr *)&from, fl); return; }
 
     int slot = -1;

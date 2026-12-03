@@ -38,22 +38,23 @@ static uint32_t ttl_at(const uint8_t *p, size_t qend, int rec) { const uint8_t *
 int main(void) {
     static dnc_t c; uint8_t q[512], a[512], o[512]; dns_q_t dq;
     size_t qn = question(q, 0x1111, "Master.ID-Q3A.games.sega.net", 1); dns_parse(q, qn, &dq);
-    CHECK(dnc_lookup(&c, &dq, 0, o, sizeof o) == 0, "empty: miss");
+    CHECK(dnc_lookup(&c, &dq, q, 0, o, sizeof o) == 0, "empty: miss");
     size_t an = answer(a, 0x9999, "master.id-q3a.games.sega.net", 1, 0, 2, 300, false);
     CHECK(dnc_store(&c, a, an, 1000), "a normal answer is kept");
-    size_t k = dnc_lookup(&c, &dq, 61000, o, sizeof o);
+    size_t k = dnc_lookup(&c, &dq, q, 61000, o, sizeof o);
     CHECK(k == an, "hit, same length");
     CHECK(o[0] == 0x11 && o[1] == 0x11, "the Dreamcast's own ID");
+    CHECK(!memcmp(o + 12, "\x06Master\x06ID-Q3A", 14), "the question spelled as the Dreamcast asked");
     CHECK(ttl_at(o, dq.qend, 0) == 240 && ttl_at(o, dq.qend, 1) == 240, "TTLs counted down by 60 s");
     CHECK(k > 6 && o[k - 5] == 0x80, "the OPT record's flags untouched");
     CHECK(!memcmp(o + 2, a + 2, 2) || (o[2] & 0x80), "still an answer");
-    CHECK(dnc_lookup(&c, &dq, 301000, o, sizeof o) == 0, "after its TTL: asked again");
+    CHECK(dnc_lookup(&c, &dq, q, 301000, o, sizeof o) == 0, "after its TTL: asked again");
     /* other type, other name */
     dnc_store(&c, a, an, 1000);
     size_t q2 = question(q, 1, "master.id-q3a.games.sega.net", 28); dns_parse(q, q2, &dq);
-    CHECK(dnc_lookup(&c, &dq, 2000, o, sizeof o) == 0, "AAAA is another question");
+    CHECK(dnc_lookup(&c, &dq, q, 2000, o, sizeof o) == 0, "AAAA is another question");
     q2 = question(q, 1, "master.id-q3a.games.sega.nev", 1); dns_parse(q, q2, &dq);
-    CHECK(dnc_lookup(&c, &dq, 2000, o, sizeof o) == 0, "another name: miss");
+    CHECK(dnc_lookup(&c, &dq, q, 2000, o, sizeof o) == 0, "another name: miss");
     /* what must not be kept */
     CHECK(!dnc_store(&c, a, answer(a, 1, "x.example", 1, 2, 0, 0, false), 0), "SERVFAIL not kept");
     CHECK(!dnc_store(&c, a, answer(a, 1, "x.example", 1, 0, 1, 300, true), 0), "truncated not kept");
@@ -67,12 +68,12 @@ int main(void) {
     an = answer(a, 1, "nope.example", 1, 3, 1, 3600, false);
     CHECK(dnc_store(&c, a, an, 0), "NXDOMAIN with an SOA-like record kept");
     q2 = question(q, 7, "nope.example", 1); dns_parse(q, q2, &dq);
-    CHECK(dnc_lookup(&c, &dq, 59000, o, sizeof o) > 0, "NXDOMAIN answered from the cache within 60 s");
-    CHECK(dnc_lookup(&c, &dq, 61000, o, sizeof o) == 0, "and asked again after 60 s");
+    CHECK(dnc_lookup(&c, &dq, q, 59000, o, sizeof o) > 0, "NXDOMAIN answered from the cache within 60 s");
+    CHECK(dnc_lookup(&c, &dq, q, 61000, o, sizeof o) == 0, "and asked again after 60 s");
     /* long TTL capped at 10 min */
     an = answer(a, 1, "long.example", 1, 0, 1, 86400, false); dnc_store(&c, a, an, 0);
     q2 = question(q, 7, "long.example", 1); dns_parse(q, q2, &dq);
-    CHECK(dnc_lookup(&c, &dq, 599000, o, sizeof o) > 0 && dnc_lookup(&c, &dq, 601000, o, sizeof o) == 0, "at most 10 min");
+    CHECK(dnc_lookup(&c, &dq, q, 599000, o, sizeof o) > 0 && dnc_lookup(&c, &dq, q, 601000, o, sizeof o) == 0, "at most 10 min");
     /* full: never over the byte budget, the soonest-ending goes */
     dnc_flush(&c);
     char nm[40];
@@ -80,9 +81,9 @@ int main(void) {
     int used = 0; for (int i = 0; i < DNC_SLOTS; i++) used += c.e[i].pkt != NULL;
     CHECK(c.bytes <= DNC_BYTES && used <= DNC_SLOTS && used > 0, "within RAM budget");
     snprintf(nm, sizeof nm, "host%d.example.com", 199); q2 = question(q, 1, nm, 1); dns_parse(q, q2, &dq);
-    CHECK(dnc_lookup(&c, &dq, 1000, o, sizeof o) > 0, "the newest (longest TTL) is still there");
+    CHECK(dnc_lookup(&c, &dq, q, 1000, o, sizeof o) > 0, "the newest (longest TTL) is still there");
     snprintf(nm, sizeof nm, "host%d.example.com", 0); q2 = question(q, 1, nm, 1); dns_parse(q, q2, &dq);
-    CHECK(dnc_lookup(&c, &dq, 1000, o, sizeof o) == 0, "the oldest (shortest TTL) went");
+    CHECK(dnc_lookup(&c, &dq, q, 1000, o, sizeof o) == 0, "the oldest (shortest TTL) went");
     /* a broken answer is not kept and never crashes */
     an = answer(a, 1, "b.example", 1, 0, 1, 300, false); a[7] = 9;
     CHECK(!dnc_store(&c, a, an, 0), "record count beyond the packet: not kept");
