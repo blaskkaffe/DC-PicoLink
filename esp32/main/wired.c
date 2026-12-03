@@ -332,7 +332,7 @@ void wired_start(void) {
         return;
     }
     uint8_t addr[6];
-    esp_read_mac(addr, ESP_MAC_ETH);
+    dcside_mac(addr, 2);
     addr[0] |= 0x02;                                /* locally administered: not the cable network's address */
     addr[5] ^= 0x55;
     esp_eth_ioctl(eth, ETH_CMD_S_MAC_ADDR, addr);

@@ -105,6 +105,17 @@ bool dcside_is_dc(uint32_t h) {
     uint32_t a = lwip_htonl(h);
     return h && (a == dc_eth_dc_ip() || a == wired_dc_ip());
 }
+/* this box's MAC on a Ethernet interface (1 the cable's network, 2 the W5500 module). The chip's
+   own Ethernet MAC is not there on the ESP32-S3 (two universal MACs: Wi-Fi and Bluetooth), so
+   esp_read_mac(ESP_MAC_ETH) left 00:00:00:00:00:00, which the field log showed in every ARP answer:
+   a locally administered one from the Wi-Fi MAC instead, different per interface. */
+void dcside_mac(uint8_t mac[6], int which) {
+    if (esp_read_mac(mac, ESP_MAC_ETH) == ESP_OK && (mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5]) && !(mac[0] & 1)) return;
+    uint8_t b[6] = { 0 };
+    esp_read_mac(b, ESP_MAC_WIFI_STA);
+    esp_derive_local_mac(mac, b);                /* 0x02 bit set: never a vendor's address */
+    mac[5] = (uint8_t)(mac[5] + 0x10 * which);
+}
 /* NAT out for one interface, leaving the others as they are: ESP-IDF's esp_netif_napt_enable()
    switches NAT off on every other interface (with the BBA socket up, the cable's network lost its
    way out). lwIP's own call, under its lock. */
@@ -206,7 +217,7 @@ void dc_eth_start(void) {
         .if_key = "DC_ETH", .if_desc = "dcl_eth",
         .route_prio = 5,                       /* below Wi-Fi: never the way out */
     };
-    esp_read_mac(base.mac, ESP_MAC_ETH);
+    dcside_mac(base.mac, 1);
     esp_netif_config_t cfg = { .base = &base, .driver = &drv, .stack = ESP_NETIF_NETSTACK_DEFAULT_ETH };
     eth_if = esp_netif_new(&cfg);
     if (!eth_if) { ESP_LOGE(TAG, "no memory for the interface"); return; }
