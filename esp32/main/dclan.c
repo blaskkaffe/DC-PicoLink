@@ -444,4 +444,4 @@ size_t dclan_info_json(char *o, size_t cap) {
         (unsigned long)cnt.arp_answered, (unsigned long)cnt.arp_seen, (unsigned long)cnt.from_dc, (unsigned long)cnt.to_home, (unsigned long)cnt.rewritten_out, (unsigned long)cnt.rewritten_in, conflict ? "true" : "false");
 }
 
-void dclan_start(void) { xTaskCreate(task, "dclan", 3072, NULL, 4, NULL); }
+void dclan_start(void) { xTaskCreate(task, "dclan", 4096, NULL, 4, NULL);   /* 3 KB left 616 bytes (field log 2026-12-03) */ }
