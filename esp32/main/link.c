@@ -222,6 +222,10 @@ uint32_t link_wire_baud(void) { return wire_baud; }
 #define STR(x) STR_(x)
 static volatile uint32_t cable_host_baud;    /* link.serial.baud the cable reports */
 static volatile bool cable_ser_here;          /* link.route serial=esp32 */
+static volatile bool cable_route_known;       /* the cable reported link.route at least once */
+static volatile int cable_mode = -1;          /* link.mode: 0 serial, 1 spi, 2 offline, -1 not reported (older cable) */
+int link_cable_mode(void) { return cable_mode; }
+bool link_ser_here(void) { return !cable_route_known || cable_ser_here; }
 
 /* an answer from the cable: keep it; "ok hello.* / ok link.*" lines also go to cable_info */
 static void on_api(const char *p, size_t n) {
@@ -240,7 +244,11 @@ static void on_api(const char *p, size_t n) {
             size_t rl = len - (size_t)(rest - line);
             if (rl > 17 && strncmp(rest, "link.serial.wire ", 17) == 0) wire_baud = (uint32_t)strtoul(rest + 17, NULL, 10);
             if (rl > 17 && strncmp(rest, "link.serial.baud ", 17) == 0) cable_host_baud = (uint32_t)strtoul(rest + 17, NULL, 10);
-            if (rl > 11 && strncmp(rest, "link.route ", 11) == 0) cable_ser_here = memmem(rest, rl, "serial=esp32", 12) != NULL;
+            if (rl > 11 && strncmp(rest, "link.route ", 11) == 0) { cable_ser_here = memmem(rest, rl, "serial=esp32", 12) != NULL; cable_route_known = true; }
+            if (rl > 10 && strncmp(rest, "link.mode ", 10) == 0) {
+                const char *m = rest + 10; size_t ml = rl - 10;
+                cable_mode = (ml >= 6 && !strncmp(m, "serial", 6)) ? 0 : (ml >= 3 && !strncmp(m, "spi", 3)) ? 1 : (ml >= 7 && !strncmp(m, "offline", 7)) ? 2 : -1;
+            }
             if (o + rl + 2 < sizeof info) { memcpy(info + o, rest, rl); o += rl; info[o++] = '\n'; }
         }
     }
@@ -354,6 +362,7 @@ static void hello_task(void *arg) {
                          set ? "set link.serial.baud " STR(SER_HOST_BAUD) "\n" : "");
         link_send(LINK_CH_API, m, (size_t)k);
         vTaskDelay(pdMS_TO_TICKS(1000));
+        ppp_cable_check();                    /* a serial call ends when the Dreamcast is gone (callend_model.h) */
     }
 }
 

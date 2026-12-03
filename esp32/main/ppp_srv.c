@@ -33,6 +33,7 @@
 #include "hayes_model.h"
 #include "dcnet_model.h"
 #include "hdlc_model.h"
+#include "callend_model.h"
 #include "serq_model.h"
 #include "ipplan_model.h"
 #include "app.h"
@@ -321,6 +322,26 @@ void ppp_modem_call_end(void) {
 }
 
 bool ppp_srv_up(void) { return up; }
+
+/* a serial call ends like a modem call when its Dreamcast is gone: off, a W5500/SD program, a
+   computer took the serial port, or no cable (callend_model.h). From the link's hello task. */
+void ppp_cable_check(void) {
+    static ce_t ce;
+    xSemaphoreTake(lk, portMAX_DELAY);
+    bool call = carrier == 0 && (st == ST_DCNET || (st == ST_PPP && pcb));
+    int why = ce_step(&ce, call, link_cable_mode(), link_ser_here(), link_is_up(), (uint32_t)(esp_timer_get_time() / 1000));
+    if (why) {
+        say("serial call over: %s", ce_why_text[why]);
+        if (st == ST_DCNET) dcnet_hangup();          /* dcnet_done puts the modem back in command mode */
+        else {
+            teardown_locked();
+            hayes_init(&hay);
+            char o[32]; size_t k = hayes_no_carrier(&hay, o, sizeof o);
+            if (k) ser_out(o, k);
+        }
+    }
+    xSemaphoreGive(lk);
+}
 
 void ppp_srv_set_enabled(bool on) {
     xSemaphoreTake(lk, portMAX_DELAY);

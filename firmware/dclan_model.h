@@ -91,6 +91,29 @@ static inline bool dcl_rewrite(const dcl_pkt_t *p, int which, uint32_t neu) {
     return true;
 }
 
+/* ---- which address to change on a packet (the 1:1 map, DreamPi's SNAT/DNAT on eth0 and tun0) ----
+ * in   the Dreamcast's address where it is connected now (PPP's tun+1 or home address, or its
+ *      192.168.98.x on the cable's W5500 / the BBA port)
+ * lan  its home address; vpn its tunnel address (tun+1, 0 = no tunnel)
+ * Into the tunnel it must be tun+1 (the VPN server routes only that address to this box), out of
+ * the tunnel tun+1 goes back to `in`; everything else leaves as the home address and comes back
+ * to `in`. Over PPP with the VPN up at dial time in == tun+1 and nothing changes in the tunnel;
+ * the W5500 and BBA paths, and a call dialled before the tunnel came up, need both rewrites.
+ * Returns DCL_SRC / DCL_DST and the new address in *neu, or 0 for "leave it". */
+typedef enum { DCL_FROM_DC, DCL_FROM_UPLINK, DCL_FROM_TUNNEL, DCL_FROM_OTHER } dcl_from_t;
+typedef enum { DCL_TO_TUNNEL, DCL_TO_OUTSIDE, DCL_TO_LOCAL } dcl_to_t;   /* routed into the tunnel, out another interface, to this box/broadcast */
+static inline int dcl_map(dcl_from_t from, dcl_to_t to, uint32_t dst, uint32_t in, uint32_t lan, uint32_t vpn, uint32_t *neu) {
+    if (!in) return 0;
+    if (from == DCL_FROM_DC) {
+        if (to == DCL_TO_TUNNEL) { if (vpn && in != vpn) { *neu = vpn; return DCL_SRC; } return 0; }
+        if (to == DCL_TO_OUTSIDE && lan && in != lan) { *neu = lan; return DCL_SRC; }
+        return 0;
+    }
+    if (from == DCL_FROM_TUNNEL && vpn && dst == vpn && in != vpn) { *neu = in; return DCL_DST; }
+    if (from == DCL_FROM_UPLINK && lan && dst == lan && in != lan) { *neu = in; return DCL_DST; }
+    return 0;
+}
+
 /* ---- ARP (the 28-byte ARP payload after the Ethernet header) ---- */
 /* an ARP request asking for `target`? fills the asker's MAC and address */
 static inline bool dcl_arp_asks_for(const uint8_t *a, size_t n, uint32_t target, uint8_t asker_mac[6], uint32_t *asker_ip) {

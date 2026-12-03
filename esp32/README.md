@@ -59,8 +59,8 @@ profile upload.
 
 | Path | How |
 |---|---|
-| serial cable | modem emulation (`../firmware/hayes_model.h`), lwIP's PPP server. As on DreamPi: the Dreamcast gets its own home address (usually .98, this box .99 = its DNS and gateway), this box answers ARP for it, no NAT (`dclan.c`); tun+1 with the VPN up, mapped 1:1 to the home address. Without a free home address: 192.168.98.2 behind NAT |
-| the cable's W5500 emulation | second interface 192.168.98.1/24, DHCP, DNS (`dc_eth.c`); mapped 1:1 to the Dreamcast's home address (NAT only without one) |
+| serial cable | modem emulation (`../firmware/hayes_model.h`), lwIP's PPP server. As on DreamPi: the Dreamcast gets its own home address (usually .98, this box .99 = its DNS and gateway), this box answers ARP for it, no NAT (`dclan.c`); tun+1 with the VPN up, mapped 1:1 to the home address. Without a free home address: 192.168.98.2 behind NAT. The call ends like a modem call when the Dreamcast is gone: the cable reports it off, in SPI mode (a W5500/SD program), or a computer took the serial port, for 2 s (`../firmware/callend_model.h`) |
+| the cable's W5500 emulation | second interface 192.168.98.1/24, DHCP, DNS (`dc_eth.c`); mapped 1:1 to the Dreamcast's home address (NAT only without one), and to tun+1 for what goes into the VPN, as over PPP (`dcl_map` in `../firmware/dclan_model.h`; the BBA port the same) |
 | USB modem | a USB voice modem on this board's USB socket; the Dreamcast's own modem calls it over a phone cord (`usbmodem.c`) |
 | BBA | a W5500 module on GPIO9-13 (`wired.c`): with a cable from the Dreamcast's BBA it serves 192.168.98.x; with a cable to a router it is the uplink instead |
 
