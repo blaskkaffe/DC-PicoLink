@@ -19,7 +19,8 @@ static int fails;
 #define BLOCKS (300u * 2048u)                 /* 300 MB: FAT32 with 4 KB clusters (pages untouched cost nothing) */
 static uint8_t *img;
 static bool card_in = true, dc_has_it = true;
-static uint32_t now_us, dc_last, card_reads, card_writes;
+static uint32_t now_us, dc_last, card_reads, card_writes, dc_writes;
+static bool dc_waiting;
 static int fail_lba = -1;
 
 static bool rd(uint32_t lba, bool run, uint8_t *d) { (void)run; if (!card_in || lba >= BLOCKS || (int)lba == fail_lba) return false; memcpy(d, img + 512u * lba, 512); card_reads++; return true; }
@@ -39,6 +40,8 @@ static bool send(const uint8_t *p, size_t n) { if (qn == 3) { send_refused++; re
 #define SDLK_DC_LAST_US()    dc_last
 #define SDLK_TAKE()          (dc_has_it = false)
 #define SDLK_GIVE()          (dc_has_it = true)
+#define SDLK_DC_WAITING()    dc_waiting
+#define SDLK_DC_WRITES()     dc_writes
 #include "sdlink_model.h"
 
 static sdlk_cable_t zc;
@@ -72,7 +75,7 @@ static bool take(bool on) {
 }
 
 /* ---- FatFs disk on the ESP32 side: as esp32/main/sdfs.c ---- */
-DSTATUS disk_status(BYTE pd) { (void)pd; return (ze.state & SDLK_TAKEN) ? 0 : STA_NOINIT; }
+DSTATUS disk_status(BYTE pd) { (void)pd; return (ze.state & SDLK_CARD) && (ze.state & (SDLK_TAKEN | SDLK_SHARE)) ? 0 : STA_NOINIT; }
 DSTATUS disk_initialize(BYTE pd) { return disk_status(pd); }
 DRESULT disk_read(BYTE pd, BYTE *buf, LBA_t lba, UINT count) {
     (void)pd;
@@ -123,8 +126,10 @@ int main(void) {
     now_us = 10000000; dc_last = now_us - 1000000;
     CHECK(!take(true) && strstr(ze.why, "Dreamcast is using") && dc_has_it);
     CHECK(ze.blocks == BLOCKS && (ze.state & SDLK_CARD) && (ze.state & SDLK_DC_BUSY));
-    /* blocks before the take: answered as failed, nothing read */
-    { uint8_t b[512]; CHECK(disk_read(0, b, 0, 1) == RES_ERROR && card_reads == 0); }
+    /* shared: blocks read without taking; a write without the card is refused */
+    CHECK(ze.state & SDLK_SHARE);
+    { uint8_t b[512]; CHECK(disk_read(0, b, 0, 1) == RES_OK && card_reads == 1 && dc_has_it); }
+    { uint8_t b[512] = { 0 }; CHECK(disk_write(0, b, 5, 1) == RES_ERROR && card_writes == 0); }
     /* quiet for 3 s: taken; the Dreamcast loses the card */
     now_us += SDLK_DC_QUIET_US;
     CHECK(take(true) && !dc_has_it);
@@ -172,6 +177,51 @@ int main(void) {
 
     /* give back: the Dreamcast has its card again */
     CHECK(!take(false) && dc_has_it);
+
+    /* ---- shared: a file written while taken, read later without taking ---- */
+    now_us += SDLK_DC_QUIET_US;
+    CHECK(take(true));
+    CHECK(f_mount(&fs, "0:", 1) == FR_OK);
+    CHECK(f_open(&f, "0:/VMU/shared.bin", FA_WRITE | FA_CREATE_ALWAYS) == FR_OK && f_write(&f, data, 20000, &bw) == FR_OK && f_close(&f) == FR_OK);
+    f_unmount("0:");
+    CHECK(!take(false) && dc_has_it);
+    CHECK(f_mount(&fs, "0:", 1) == FR_OK);                                   /* not taken: reads only */
+    CHECK(f_open(&f, "0:/VMU/shared.bin", FA_READ) == FR_OK && f_read(&f, back, 20000, &br) == FR_OK && br == 20000 && !memcmp(back, data, 20000));
+    f_close(&f);
+    {   /* writing without the card fails cleanly (FatFs may only notice when it flushes) */
+        uint32_t w0 = card_writes;
+        FRESULT o = f_open(&f, "0:/VMU/nope.bin", FA_WRITE | FA_CREATE_ALWAYS);
+        if (o == FR_OK) CHECK(f_close(&f) != FR_OK);
+        CHECK(card_writes == w0);
+    }
+    f_unmount("0:");
+    /* the Dreamcast waits for a block: the ESP32's read waits behind it, then goes on */
+    {
+        uint32_t r0 = card_reads; dc_waiting = true;
+        uint8_t m[8] = { 'R', 0x77, 0, 0, 0, 0, 0, 1 };
+        ze.tag = 0x77; ze.lba0 = 0; ze.n = 1; ze.got = 0; static uint8_t b[512]; ze.dst = b; ze.failed = false;
+        to_cable(m, 8);
+        for (int i = 0; i < 2000; i++) { now_us += 50; sdlk_cable_poll(&zc, now_us); }
+        CHECK(card_reads == r0 && zc.op == 'R');                              /* nothing read while the Dreamcast waits */
+        dc_waiting = false;
+        pump(got_all);
+        CHECK(ze.got == 1 && card_reads == r0 + 1);
+        ze.dst = NULL;
+    }
+    /* the Dreamcast's write count reaches the ESP32 (it reads the FAT again after one) */
+    dc_writes = 0x1234;
+    { uint8_t m[2] = { '?', ++ask }; to_cable(m, 2); pump(got_state); CHECK(ze.dcw == 0x1234 && (ze.state & SDLK_SHARE)); }
+    /* the Dreamcast wants the card while the ESP32 writes: told at once; the ESP32 silent: back after 5 s */
+    now_us += SDLK_DC_QUIET_US;
+    CHECK(take(true) && !(ze.state & SDLK_DC_WANTS));
+    dc_last = now_us;                                                         /* a Dreamcast request */
+    { uint32_t s0 = ze.state_seq; for (int i = 0; i < 100 && ze.state_seq == s0; i++) pump(got_state), sdlk_cable_poll(&zc, now_us);
+      while (qn) { sdlk_esp_rx(&ze, q[0], ql[0]); memmove(q[0], q[1], sizeof q[0] * 2); memmove(ql, ql + 1, sizeof ql[0] * 2); qn--; } }
+    CHECK((ze.state & SDLK_DC_WANTS) && zc.taken);
+    now_us += SDLK_WANT_IDLE_US + 1000;
+    sdlk_cable_poll(&zc, now_us);
+    CHECK(!zc.taken && dc_has_it);
+    dc_last = 0;
     /* taken and then forgotten: back to the Dreamcast after SDLK_IDLE_US */
     now_us += SDLK_DC_QUIET_US; dc_last = 0;
     CHECK(take(true) && !dc_has_it);
@@ -195,6 +245,6 @@ int main(void) {
     take(false);
 
     free(img);
-    printf(fails ? "sdlink: %d FAILED\n" : "sdlink: all ok (take/give, Dreamcast busy, FAT32 write/read/list/delete over the link, read error, idle give-back, card pulled)\n", fails);
+    printf(fails ? "sdlink: %d FAILED\n" : "sdlink: all ok (shared reads with the Dreamcast first, writes only when taken, Dreamcast waits told, write count; take/give, Dreamcast busy, FAT32 write/read/list/delete over the link, read error, idle give-back, card pulled)\n", fails);
     return fails != 0;
 }

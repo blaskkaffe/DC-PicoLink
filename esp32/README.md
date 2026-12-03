@@ -105,7 +105,7 @@ Next: USB Ethernet adapters (CDC-ECM/NCM) on the same socket.
 The page's *SD card* section copies files (VMU saves, openMenu's folders) between the card in the
 cable's slot and a computer or phone over Wi-Fi: browse, download, upload, new folder, delete.
 The cable lends the card block by block (`firmware/sdlink_model.h`); FatFs runs on the ESP32
-(`main/sdfs.c`). While the page has the card the Dreamcast sees none; details in
+(`main/sdfs.c`). The card is shared with the Dreamcast first: the page reads between its requests at any time; to write it takes the card once the Dreamcast has left it alone for 3 s (waiting up to 20 s), the Dreamcast's requests wait meanwhile, and the card goes back as soon as the file is done (at once if the Dreamcast is waiting, else after 2 s). After the Dreamcast wrote, the page reads the FAT again. Details in
 [../hardware/SD-SLOT.md](../hardware/SD-SLOT.md).
 
 ### DCNow! ID

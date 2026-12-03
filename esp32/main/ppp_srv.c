@@ -215,6 +215,11 @@ bool ppp_dc_lanmode(void) { return call_lan; }
    vj:  Van Jacobson TCP header compression towards the Dreamcast, when it asks (DreamPi runs pppd
         with novj) */
 static volatile bool exp_mss, exp_vj;
+#if VJ_SUPPORT
+#define VJ_BUILT 1
+#else
+#define VJ_BUILT 0
+#endif
 static void exp_save(const char *k, bool on) {
     nvs_handle_t h;
     if (nvs_open("dcl", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, k, on); nvs_commit(h); nvs_close(h); }
@@ -451,13 +456,13 @@ size_t net_info_json(char *out, size_t cap) {
         (unsigned long)flt.fcs_bad, (unsigned long)cnt.lwip_drop, (unsigned long)cnt.q_drop,
         dnsd_tcp() ? "true" : "false", (unsigned long)q, (unsigned long)fwd, (unsigned long)dnsd_cached(), (unsigned long)ovr, (unsigned long)nx, n_ovr, n_up, le,
         dcnow_enabled() ? "true" : "false", (unsigned long)ok, (unsigned long)fail, idj,
-        exp_mss ? "true" : "false", exp_vj ? "true" : "false", VJ_SUPPORT ? "true" : "false", (unsigned long)(flt.ipf.mss_clamped + ipf_in.mss_clamped));
+        exp_mss ? "true" : "false", exp_vj ? "true" : "false", VJ_BUILT ? "true" : "false", (unsigned long)(flt.ipf.mss_clamped + ipf_in.mss_clamped));
 }
 
 void ppp_srv_start(void) {
     {   nvs_handle_t h; uint8_t a = 0, b = 0;
         if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "ppp_mss", &a); nvs_get_u8(h, "ppp_vj", &b); nvs_close(h); }
-        exp_mss = a; exp_vj = b && VJ_SUPPORT; }
+        exp_mss = a; exp_vj = b && VJ_BUILT; }
     lk = xSemaphoreCreateMutex();
     ctl_q = xQueueCreate(8, sizeof(ctl_t));
     hayes_init(&hay);
