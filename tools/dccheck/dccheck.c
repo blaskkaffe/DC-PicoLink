@@ -59,7 +59,7 @@ static char con[ROWS][COLS + 1];
 static uint16_t conc[ROWS];
 static char title[COLS + 1];
 static void draw_row(int y, uint16_t col, const char *s) {
-    char b[COLS + 1]; snprintf(b, sizeof b, "%-*s", COLS, s);
+    char b[COLS + 1]; snprintf(b, sizeof b, "%-*.*s", COLS, COLS, s);
     bfont_draw_str_ex(vram_s + (Y0 + y * BFONT_HEIGHT) * 640 + X0, 640, col, 0x0000, 16, true, b);
 }
 static void redraw(void) {
@@ -70,7 +70,7 @@ static void show(uint16_t col, const char *fmt, ...) {
     char t[160]; va_list a; va_start(a, fmt); vsnprintf(t, sizeof t, fmt, a); va_end(a);
     rep_log(&rep, "%s", t);
     memmove(con[0], con[1], sizeof con[0] * (ROWS - 1)); memmove(conc, conc + 1, sizeof conc[0] * (ROWS - 1));
-    snprintf(con[ROWS - 1], COLS + 1, "%s", t); conc[ROWS - 1] = col;
+    snprintf(con[ROWS - 1], COLS + 1, "%.*s", COLS, t); conc[ROWS - 1] = col;
     redraw();
 }
 #define C_TXT  0xFFFF
@@ -83,7 +83,7 @@ static void result(const char *name, char st, const char *fmt, ...) {
     rep_add(&rep, name, st, "%s", v);
     char t[160]; snprintf(t, sizeof t, "%s %s %s", st == 'P' ? "ok  " : st == 'F' ? "FAIL" : st == 'S' ? "skip" : "    ", name, v);
     memmove(con[0], con[1], sizeof con[0] * (ROWS - 1)); memmove(conc, conc + 1, sizeof conc[0] * (ROWS - 1));
-    snprintf(con[ROWS - 1], COLS + 1, "%s", t);
+    snprintf(con[ROWS - 1], COLS + 1, "%.*s", COLS, t);
     conc[ROWS - 1] = st == 'P' ? C_OK : st == 'F' ? C_BAD : st == 'S' ? C_WARN : C_TXT;
     redraw();
 }
