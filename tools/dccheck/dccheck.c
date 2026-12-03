@@ -142,7 +142,7 @@ static void sd_checks(void) {
             uint64_t tr = ms(); int bad = 0;
             f = fopen("/sd/DCCHECK.BIN", "rb");
             for (int k = 0; f && k < 16; k++) {
-                if (fread(rb, 1, sizeof rb, f) != sizeof rb) { bad += 32 * (16 - k); break; }
+                if (fread(rb, 1, sizeof rb, f) != sizeof rb) { bad += 32 * (16 - k); if (pass == 0 && first < 0) { first = (long)k * 16384; got = -2; } break; }
                 for (int i = 0; i < (int)sizeof wb; i++) wb[i] = (uint8_t)(i * 7 + k * 13 + (i >> 8));
                 for (int s = 0; s < 32; s++) {               /* 512-byte sectors */
                     if (!memcmp(rb + s * 512, wb + s * 512, 512)) continue;
@@ -155,11 +155,12 @@ static void sd_checks(void) {
             if (f) fclose(f); else bad = 512;
             if (pass == 0) { bad1 = bad; dtr = ms() - tr; }
             else if (bad1) result("sd.readback2", bad ? 'F' : 'I', "read again: %d of 512 sectors wrong (%s)", bad,
-                                  !bad ? "the card has the right data: the first read was stale" : bad == bad1 ? "the same: written wrong" : "a different number");
+                                  !bad ? "the card has the right data: the first read failed or was stale" : bad == bad1 ? "the same" : "a different number: reads fail at random");
             if (!bad1) break;
             thd_sleep(1000);
         }
-        if (bad1) result("sd.readback", 'F', "%d of 512 sectors differ, first at byte %ld (%02X, wanted %02X), %lu ms", bad1, first, got & 255, want & 255, (unsigned long)dtr);
+        if (bad1 && got == -2) result("sd.readback", 'F', "%d of 512 sectors not read: the file read stopped at byte %ld (a read error), %lu ms", bad1, first, (unsigned long)dtr);
+        else if (bad1) result("sd.readback", 'F', "%d of 512 sectors differ, first at byte %ld (%02X, wanted %02X), %lu ms", bad1, first, got & 255, want & 255, (unsigned long)dtr);
         else result("sd.readback", 'P', "same data, %lu ms = %lu KB/s", (unsigned long)dtr, (unsigned long)(dtr ? 262144 / dtr : 0));
     }
     result("sd.delete", unlink("/sd/DCCHECK.BIN") == 0 ? 'P' : 'F', "test file removed");
@@ -539,11 +540,11 @@ int main(int argc, char **argv) {
     show(C_TXT, " B  W5500 over the cable");
     show(C_TXT, " X  Dreamcast modem -> USB modem on the box");
     show(C_TXT, " Y  broadband adapter -> the box's wired port");
-    show(C_DIM, " Start  exit.  One network path per run:");
+    show(C_DIM, " Start  back to the Dreamcast menu.  One network path per run:");
     show(C_DIM, " reset the Dreamcast between paths.");
     if (loaded_serial()) show(C_WARN, "loaded through dcload-serial: serial, W5500 and SD need a disc/SD start");
     uint32_t b = wait_button(CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START);
-    if (b & CONT_START) return 0;
+    if (b & CONT_START) arch_menu();                  /* the Dreamcast's own menu (returning from main left some loaders on a black screen) */
     path_name = b & CONT_A ? "serial" : b & CONT_B ? "w5500" : b & CONT_X ? "modem" : "bba";
     rep_init(&rep, DCC_BUILD, path_name);
     show(C_TXT, "testing: %s", path_name);
@@ -566,5 +567,6 @@ int main(int argc, char **argv) {
         qr_view = !qr_view;
         if (qr_view) show_qr(); else { vid_clear(0, 0, 0); redraw(); }
     }
+    arch_menu();                                      /* back to the Dreamcast's menu: the next path wants a fresh start anyway */
     return 0;
 }

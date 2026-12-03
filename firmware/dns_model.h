@@ -63,6 +63,48 @@ static inline bool dns_parse(const uint8_t *p, size_t n, dns_q_t *q) {
     return true;
 }
 
+/* ---- an answer in a few words, for the log: "rcode 0, 2 answers: CNAME a.example, A 1.2.3.4" ---- */
+static inline size_t dns__name(const uint8_t *p, size_t n, size_t o, char *out, size_t cap, size_t *end) {
+    size_t k = 0, jumps = 0; bool jumped = false;
+    if (cap) out[0] = 0;
+    while (o < n) {
+        uint8_t c = p[o];
+        if (c == 0) { if (!jumped) *end = o + 1; break; }
+        if ((c & 0xC0) == 0xC0) {
+            if (o + 1 >= n || ++jumps > 16) return 0;
+            if (!jumped) *end = o + 2;
+            jumped = true;
+            o = (size_t)((c & 0x3F) << 8 | p[o + 1]);
+            continue;
+        }
+        if (o + 1 + c > n) return 0;
+        for (size_t i = 0; i < c && k + 2 < cap; i++) out[k++] = (char)p[o + 1 + i];
+        if (k + 1 < cap) out[k++] = '.';
+        o += 1 + (size_t)c;
+    }
+    if (k && out[k - 1] == '.') k--;
+    if (cap) out[k < cap ? k : cap - 1] = 0;
+    return o < n ? 1 : 0;
+}
+static inline size_t dns_answer_text(const uint8_t *p, size_t n, char *out, size_t cap) {
+    if (n < 12 || !cap) return 0;
+    unsigned qd = (unsigned)(p[4] << 8 | p[5]), an = (unsigned)(p[6] << 8 | p[7]);
+    int k = snprintf(out, cap, "rcode %u%s, %u answer%s", p[3] & 15u, (p[2] & 2) ? " TRUNCATED" : "", an, an == 1 ? "" : "s");
+    size_t o = 12, e = 0; char nm[64];
+    for (unsigned i = 0; i < qd; i++) { if (!dns__name(p, n, o, nm, sizeof nm, &e)) return (size_t)k; o = e + 4; }
+    for (unsigned i = 0; i < an && i < 4 && (size_t)k < cap; i++) {
+        if (!dns__name(p, n, o, nm, sizeof nm, &e) || e + 10 > n) { k += snprintf(out + k, cap - (size_t)k, ", BROKEN RECORD"); break; }
+        unsigned type = (unsigned)(p[e] << 8 | p[e + 1]), len = (unsigned)(p[e + 8] << 8 | p[e + 9]);
+        size_t d = e + 10;
+        if (d + len > n) { k += snprintf(out + k, cap - (size_t)k, ", BROKEN RECORD"); break; }
+        if (type == 1 && len == 4) k += snprintf(out + k, cap - (size_t)k, "%s A %u.%u.%u.%u", i ? "," : ":", p[d], p[d + 1], p[d + 2], p[d + 3]);
+        else if (type == 5) { size_t e2; dns__name(p, n, d, nm, sizeof nm, &e2); k += snprintf(out + k, cap - (size_t)k, "%s CNAME %s", i ? "," : ":", nm); }
+        else k += snprintf(out + k, cap - (size_t)k, "%s type %u", i ? "," : ":", type);
+        o = d + len;
+    }
+    return (size_t)k < cap ? (size_t)k : cap - 1;
+}
+
 /* answer with an rcode and no records (also "name exists, but no such type") */
 static inline size_t dns_reply_rcode(const uint8_t *req, const dns_q_t *q, int rcode, uint8_t *out, size_t cap) {
     if (cap < q->qend) return 0;
