@@ -35,6 +35,7 @@
 #include "esp_mac.h"
 #include "ovpn.h"
 #include "vpnpick_model.h"
+#include "ipplan_model.h"
 #include "app.h"
 
 static const char *TAG = "vpn";
@@ -640,6 +641,33 @@ void vpn_set_enabled(bool on) {
     if (nvs_open("dcl", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "vpn", on); nvs_commit(h); nvs_close(h); }
 }
 bool vpn_enabled(void) { return enabled; }
+
+/* the page's "everything from the Dreamcast through the VPN": off (default) = as DreamPi, only the
+   networks the server pushes go into the tunnel; on = all the Dreamcast's traffic to the outside
+   does, as its tunnel address (dclan.c maps it to tun+1 whichever way it is connected). This
+   box's own traffic (DNS questions, DCNow!, the VPN itself) still goes out directly. */
+static volatile bool all_dc;
+bool vpn_all(void) { return all_dc; }
+void vpn_set_all(bool on) {
+    all_dc = on;
+    nvs_handle_t h;
+    if (nvs_open("dcl", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "vpn_all", on); nvs_commit(h); nvs_close(h); }
+    say_line(on ? "VPN: everything from the Dreamcast goes through the tunnel (while it is up)"
+                : "VPN: only Dreamcast Live's game networks go through the tunnel (as DreamPi)");
+}
+/* lwIP's routing hook, by source: a Dreamcast's packet to the outside goes into the tunnel */
+struct netif *vpn_route_dc(const ip4_addr_t *src, const ip4_addr_t *dest) {
+    if (!all_dc || !tun_ip || !src || !dest || !netif_is_up(&vif)) return NULL;
+    uint32_t s = lwip_ntohl(ip4_addr_get_u32(src)), d = lwip_ntohl(ip4_addr_get_u32(dest));
+    if (!(s == tun_ip + 1 || ipp_dc_host(s) || (s && s == dclan_dc_ip()))) return NULL;
+    if (ip4_addr_ismulticast(dest) || d == 0xffffffffu || ipp_in_dcnet(d)) return NULL;
+    struct netif *n;
+    NETIF_FOREACH(n) {                                   /* the home network, the setup network, the Dreamcast's own: stay local */
+        if (n == &vif || !netif_is_up(n) || ip4_addr_isany_val(*netif_ip4_addr(n))) continue;
+        if (ip4_addr_netcmp(dest, netif_ip4_addr(n), netif_ip4_netmask(n))) return NULL;
+    }
+    return &vif;
+}
 void vpn_set_pick(const char *host) {
     char h[64]; snprintf(h, sizeof h, "%s", host ? host : "");
     if (!strcmp(h, "auto")) h[0] = 0;
@@ -659,10 +687,10 @@ size_t vpn_info_json(char *out, size_t cap) {
     if (vpn_dc_addr()) fmt_ip(dcip, sizeof dcip, vpn_dc_addr());
     return (size_t)snprintf(out, cap,
         "{\"profiles\":%d,\"source\":\"%s\",\"dc_ip\":\"%s\",\"blocked\":%lu,\"on\":%s,\"up\":%s,\"server\":\"%s\",\"ip\":\"%s\",\"gateway\":\"%s\",\"ping_ms\":%d,"
-        "\"connects\":%lu,\"fails\":%lu,\"error\":\"%s\",\"up_s\":%lu,\"pick\":\"%s\",\"hosts\":\"%s\",\"dc_in\":%lu,\"dc_out\":%lu,\"routes\":\"%s\"}",
+        "\"connects\":%lu,\"fails\":%lu,\"error\":\"%s\",\"up_s\":%lu,\"pick\":\"%s\",\"hosts\":\"%s\",\"dc_in\":%lu,\"dc_out\":%lu,\"routes\":\"%s\",\"all\":%s}",
         nprof, src_name, dcip, (unsigned long)st.blocked, enabled ? "true" : "false", up ? "true" : "false", st.server, st.ip, st.gw, st.ping_ms,
         (unsigned long)st.connects, (unsigned long)st.fails, st.err,
-        up ? (unsigned long)((esp_timer_get_time() - up_since_us) / 1000000) : 0UL, pick_host[0] ? pick_host : "auto", hosts_csv, (unsigned long)dc_bytes_in, (unsigned long)dc_bytes_out, routes_txt);
+        up ? (unsigned long)((esp_timer_get_time() - up_since_us) / 1000000) : 0UL, pick_host[0] ? pick_host : "auto", hosts_csv, (unsigned long)dc_bytes_in, (unsigned long)dc_bytes_out, routes_txt, all_dc ? "true" : "false");
 }
 
 void vpn_start(void) {
@@ -680,7 +708,8 @@ void vpn_start(void) {
     nvs_handle_t h; uint8_t v = 2;                       /* 2 = never chosen on the page */
     if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "vpn", &v); nvs_close(h); }
     chosen_off = v == 0;
-    enabled = nprof && v != 0;                           /* on by default when there are profiles, as on DreamPi 2.1 */
+    enabled = nprof && v != 0;
+    { uint8_t va = 0; if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "vpn_all", &va); nvs_close(h); } all_dc = va != 0; }                           /* on by default when there are profiles, as on DreamPi 2.1 */
     if (nprof && v == 2) { const char *m = "VPN: on (the default with profiles; switch it off on the page if you do not want it)"; log_add("esp32", m, strlen(m)); }
     ESP_LOGI(TAG, "%d VPN profile(s) in this firmware, VPN %s", nprof, enabled ? "on" : "off");
     if (nprof) xTaskCreate(vpn_task, "vpn", 9216, NULL, 5, NULL);   /* 9 KB of stack (5.5 KB of 12 were never used) only when there is a VPN */

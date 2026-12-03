@@ -143,7 +143,7 @@ server: "auto" on the page does as DreamPi: one ping to every server (1 s to ans
 fastest first (status line `VPN: ping ...`). Servers that do not answer follow in `server.list`
 order (shumania first), so with ping blocked everywhere it is the list order. After a lost
 tunnel it pings again; on a slower fallback server it pings again and moves to the fastest every
-15 minutes while no Dreamcast is online. The page can also pin one server.
+15 minutes while no Dreamcast is online. The page can also pin one server. The switch *everything from the Dreamcast through the VPN* (off by default) sends all of the Dreamcast's traffic to the outside into the tunnel as its tunnel address, on every path; off, only the networks the server pushes go there, as on DreamPi. This box's own traffic (DNS questions, DCNow!) still goes out directly.
 
 ### The serial line's queue
 
