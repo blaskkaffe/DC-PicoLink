@@ -28,6 +28,9 @@ target_link_libraries(dc_usb_serial PRIVATE pico_stdlib pico_unique_id pico_mult
 if(DC_SYS_KHZ)   # optional overclock: cmake -DDC_SYS_KHZ=250000 ..
     target_compile_definitions(dc_usb_serial PRIVATE DC_SYS_KHZ=${DC_SYS_KHZ})
 endif()
+if(DEFINED DC_SD_WRITE_AHEAD)   # 0 = SD writes one block at a time (CMD24), as before the write ring (a comparison build)
+    target_compile_definitions(dc_usb_serial PRIVATE DC_SD_WRITE_AHEAD=${DC_SD_WRITE_AHEAD})
+endif()
 if(DEFINED DC_DIAG)   # 0 = leave out the heavy diagnostics (see dcmode.h)
     target_compile_definitions(dc_usb_serial PRIVATE DC_DIAG=${DC_DIAG})
 endif()

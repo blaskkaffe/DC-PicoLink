@@ -54,6 +54,7 @@ jobs:
           build 200mhz-debug -DDC_DIAG=1
           # RP2040-Zero + ESP32-S3 SuperMini stack (tried on a breadboard build; the soldered stack is not)
           build zero-stack-250mhz-debug        -DDC_SYS_KHZ=250000 -DDC_DIAG=1 -DDC_BOARD=zero-stack
+          build zero-stack-250mhz-debug-sd1    -DDC_SYS_KHZ=250000 -DDC_DIAG=1 -DDC_BOARD=zero-stack -DDC_SD_WRITE_AHEAD=0   # comparison: SD writes one block at a time
           tools/run-tests.sh "$PWD/build-250mhz"
           tools/run-tests.sh "$PWD/build-250mhz-debug"
           tools/make-dreampi-setup.sh dist/dc-picolink-dreampi-setup.sh

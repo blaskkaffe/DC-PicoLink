@@ -136,16 +136,31 @@ static void sd_checks(void) {
     uint64_t dtw = ms() - tw;
     result("sd.write", ok ? 'P' : 'F', "256 KB in %lu ms = %lu KB/s", (unsigned long)dtw, (unsigned long)(dtw ? 262144 / dtw : 0));
     if (ok) {
-        uint64_t tr = ms(); int wrong = 0;
-        f = fopen("/sd/DCCHECK.BIN", "rb");
-        for (int k = 0; f && k < 16; k++) {
-            if (fread(rb, 1, sizeof rb, f) != sizeof rb) { wrong++; break; }
-            for (int i = 0; i < (int)sizeof wb; i++) wb[i] = (uint8_t)(i * 7 + k * 13 + (i >> 8));
-            if (memcmp(rb, wb, sizeof rb)) wrong++;
+        /* twice: a block wrong both times was written wrong; wrong only the first time was read stale */
+        int bad1 = 0; long first = -1; int got = -1, want = -1; uint64_t dtr = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            uint64_t tr = ms(); int bad = 0;
+            f = fopen("/sd/DCCHECK.BIN", "rb");
+            for (int k = 0; f && k < 16; k++) {
+                if (fread(rb, 1, sizeof rb, f) != sizeof rb) { bad += 32 * (16 - k); break; }
+                for (int i = 0; i < (int)sizeof wb; i++) wb[i] = (uint8_t)(i * 7 + k * 13 + (i >> 8));
+                for (int s = 0; s < 32; s++) {               /* 512-byte sectors */
+                    if (!memcmp(rb + s * 512, wb + s * 512, 512)) continue;
+                    bad++;
+                    if (pass == 0 && first < 0) {
+                        for (int i = s * 512; i < s * 512 + 512; i++) if (rb[i] != wb[i]) { first = (long)k * 16384 + i; got = rb[i]; want = wb[i]; break; }
+                    }
+                }
+            }
+            if (f) fclose(f); else bad = 512;
+            if (pass == 0) { bad1 = bad; dtr = ms() - tr; }
+            else if (bad1) result("sd.readback2", bad ? 'F' : 'I', "read again: %d of 512 sectors wrong (%s)", bad,
+                                  !bad ? "the card has the right data: the first read was stale" : bad == bad1 ? "the same: written wrong" : "a different number");
+            if (!bad1) break;
+            thd_sleep(1000);
         }
-        if (f) fclose(f); else wrong = 99;
-        uint64_t dtr = ms() - tr;
-        result("sd.readback", wrong ? 'F' : 'P', "%s, %lu ms = %lu KB/s", wrong ? "data differs" : "same data", (unsigned long)dtr, (unsigned long)(dtr ? 262144 / dtr : 0));
+        if (bad1) result("sd.readback", 'F', "%d of 512 sectors differ, first at byte %ld (%02X, wanted %02X), %lu ms", bad1, first, got & 255, want & 255, (unsigned long)dtr);
+        else result("sd.readback", 'P', "same data, %lu ms = %lu KB/s", (unsigned long)dtr, (unsigned long)(dtr ? 262144 / dtr : 0));
     }
     result("sd.delete", unlink("/sd/DCCHECK.BIN") == 0 ? 'P' : 'F', "test file removed");
 
