@@ -43,6 +43,15 @@ void __real_panic_print_hex(int h);
 void __real_panic_print_dec(int d);
 void IRAM_ATTR __wrap_panic_print_str(const char *s) { for (const char *p = s; *p; p++) pt_put(*p); __real_panic_print_str(s); }
 void IRAM_ATTR __wrap_panic_print_hex(int h) { for (int i = 0; i < 8; i++) { int c = (h >> (28 - 4 * i)) & 15; pt_put((char)(c < 10 ? '0' + c : 'a' + c - 10)); } __real_panic_print_hex(h); }
+/* the reason ESP-IDF prints from panic.c itself (not wrapped there): an abort's message, a stack overflow's task */
+void __real_esp_system_abort(const char *details) __attribute__((noreturn));
+void IRAM_ATTR __attribute__((noreturn)) __wrap_esp_system_abort(const char *details) {
+    static const char a[] = "abort: ";
+    for (const char *p = a; *p; p++) pt_put(*p);
+    for (const char *p = details ? details : "?"; *p; p++) pt_put(*p);
+    pt_put('\n');
+    __real_esp_system_abort(details);
+}
 void IRAM_ATTR __wrap_panic_print_dec(int d) { pt_put(d / 10 ? (char)('0' + d / 10 % 10) : ' '); pt_put((char)('0' + d % 10)); __real_panic_print_dec(d); }
 
 /* ---- JSON helper ---- */

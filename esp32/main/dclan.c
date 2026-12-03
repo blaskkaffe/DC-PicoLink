@@ -363,12 +363,27 @@ static void track(void) {
     else if (n) say("home network: the Dreamcast (%s here) is %s at home; this box answers for it (proxy ARP, announced)", ips(a, x), ips(lan_dc, y));
 }
 
+/* the tasks' stacks: a line when one has less than 768 bytes left at its deepest so far (an overflow
+   restarts the box: better to see it coming) */
+static void stack_watch(void) {
+    static const char *const names[] = { "tiT", "link_rx", "link_hello", "ppp_ctl", "dnsd", "dclan", "dc_eth", "vpn", "wired", "usb_port", "usb_lib", "usbmodem", "dcnet", "httpd", "leds", "portfwd", "pubip", "dcnow", "nl_cfg" };
+    static uint32_t warned;
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+        if (warned & (1u << i)) continue;
+        TaskHandle_t t = xTaskGetHandle(names[i]);
+        if (!t) continue;
+        UBaseType_t left = uxTaskGetStackHighWaterMark(t);            /* bytes on ESP-IDF */
+        if (left < 768) { warned |= 1u << i; say("stack: task %s has had only %u bytes of stack left (please send this line)", names[i], (unsigned)left); }
+    }
+}
+
 static void task(void *arg) {
     (void)arg;
     struct netif *for_n = NULL; uint32_t for_ip = 0, for_gw = 0;   /* what the last pick was for */
     int64_t failed_at = 0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(1000));
+        { static int sw; if (++sw % 5 == 0) stack_watch(); }
         esp_netif_t *en = esp_netif_get_default_netif();
         esp_netif_ip_info_t ii;
         bool have = inet_up() && en && esp_netif_get_ip_info(en, &ii) == ESP_OK && ii.ip.addr;

@@ -408,7 +408,7 @@ void link_start(void) {
     ESP_LOGI(TAG, "SPI slave (cable is master), %u-byte chunks: MOSI %d MISO %d SCLK %d CS %d HS %d DR %d",
              (unsigned)LINK_SPI_CHUNK, CONFIG_DCL_LSPI_MOSI, CONFIG_DCL_LSPI_MISO, CONFIG_DCL_LSPI_SCLK,
              CONFIG_DCL_LSPI_CS, CONFIG_DCL_LSPI_HS, CONFIG_DCL_LSPI_DR);
-    xTaskCreate(rx_task, "link_rx", 4096, NULL, 10, NULL);
+    xTaskCreate(rx_task, "link_rx", 6144, NULL, 10, NULL);   /* serial bytes -> the modem emulation -> starting PPP (lwIP calls): deep */
     xTaskCreate(hello_task, "link_hello", 3072, NULL, 5, NULL);
 }
 #else
@@ -434,7 +434,7 @@ void link_start(void) {
     gpio_pullup_en(CONFIG_DCL_LINK_CTS);
     ESP_LOGI(TAG, "UART1 %u baud, TX %d RX %d RTS %d CTS %d", (unsigned)LINK_BAUD,
              CONFIG_DCL_LINK_TX, CONFIG_DCL_LINK_RX, CONFIG_DCL_LINK_RTS, CONFIG_DCL_LINK_CTS);
-    xTaskCreate(rx_task, "link_rx", 4096, NULL, 10, NULL);
+    xTaskCreate(rx_task, "link_rx", 6144, NULL, 10, NULL);   /* serial bytes -> the modem emulation -> starting PPP (lwIP calls): deep */
     xTaskCreate(hello_task, "link_hello", 3072, NULL, 5, NULL);
 }
 #endif
