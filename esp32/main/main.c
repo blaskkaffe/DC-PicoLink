@@ -228,9 +228,11 @@ static void mem_report(void *arg) {
                                          "dclan", "dc_eth", "usbmodem", "usb_lib", "wired", "dcnet", "tiT", "mdns", "httpd",
                                          "esp_timer", "sys_evt", "wifi" };
     char m[LOG_LEN];
-    int k = snprintf(m, sizeof m, "memory: free %u, largest block %u, lowest ever %u",
-                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
-                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT));
+    int k = snprintf(m, sizeof m, "memory: internal free %u, largest block %u, lowest ever %u; PSRAM free %u of %u, lowest ever %u",
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_total_size(MALLOC_CAP_SPIRAM),
+                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
     log_add("esp32", m, (size_t)k);
     k = snprintf(m, sizeof m, "unused stack (bytes):");
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
@@ -279,6 +281,9 @@ void app_main(void) {
     const char *why = (unsigned)rr < sizeof rr_txt / sizeof rr_txt[0] && rr_txt[rr] ? rr_txt[rr] : "other";
     say_line("DC-PicoLink ESP32 side %s starting; reset: %s",
              esp_app_get_description()->version, why);
+    size_t ps = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
+    if (ps) say_line("memory: PSRAM %u KB found: big buffers (Wi-Fi, network, VPN, secure connections) go there", (unsigned)(ps / 1024));
+    else say_line("memory: no PSRAM on this board (an ESP32-S3 with 2 MB, e.g. the ESP32-S3FH4R2 SuperMini, has room for more): only the internal 512 KB");
     bool crash = rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT || rr == ESP_RST_BROWNOUT;
     if (crash && panic_txt.magic == PANIC_MAGIC && panic_txt.n) {     /* the crash report, a line at a time (the backtrace is one long line: in pieces) */
         uint32_t n = panic_txt.n < sizeof panic_txt.t ? panic_txt.n : sizeof panic_txt.t;
