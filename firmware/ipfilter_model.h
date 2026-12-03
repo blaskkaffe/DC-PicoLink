@@ -40,6 +40,8 @@ typedef struct {
     uint32_t ip_packets, ttl_fixed, syn_dropped;
     uint32_t public_ip;                       /* our address on the Internet (dcvoip -p); 0 = unknown */
     uint32_t gamespy_fixed, voip_fixed, k2_fixed, daytona_fixed;
+    uint16_t mss_max;                         /* clamp TCP's MSS in SYNs to this (0 = off; the slow lines' switch) */
+    uint32_t mss_clamped;
 } ipf_t;
 
 static inline uint16_t ipf__sum(const uint8_t *p, size_t n) {
@@ -66,6 +68,35 @@ static inline void ipf__fix_sums(uint8_t *ip, size_t ihl, uint8_t *l4, size_t le
     uint16_t r = (uint16_t)~s;
     if (ip[9] == 17 && r == 0) r = 0xFFFF;
     l4[csum_off] = (uint8_t)(r >> 8); l4[csum_off + 1] = (uint8_t)r;
+}
+
+/* TCP's MSS in a SYN, at most max (RFC 879/1122's 536 is the size every stack must take without
+   being told). Over the serial line at 115200 a game packet can wait behind one whole TCP
+   segment: 1460 bytes are ~130 ms, 536 ~50 ms. The checksums are recomputed. */
+static inline bool ipf__mss(ipf_t *h, uint8_t *ip, size_t ihl, size_t n) {
+    if (!h->mss_max || ip[9] != 6 || ((ip[6] & 0x1F) | ip[7]) != 0 || n < ihl + 20) return false;
+    uint8_t *t = ip + ihl;
+    if (!(t[13] & 0x02)) return false;                                     /* SYN (and SYN-ACK) only */
+    size_t thl = (size_t)(t[12] >> 4) * 4;
+    if (thl < 20 || ihl + thl > n) return false;
+    for (size_t o = 20; o < thl; ) {
+        uint8_t k = t[o];
+        if (k == 0) break;
+        if (k == 1) { o++; continue; }
+        if (o + 1 >= thl || t[o + 1] < 2 || o + t[o + 1] > thl) break;
+        if (k == 2 && t[o + 1] == 4) {
+            uint16_t m = (uint16_t)(t[o + 2] << 8 | t[o + 3]);
+            if (m <= h->mss_max) return false;
+            size_t tot = (size_t)(ip[2] << 8 | ip[3]);
+            if (tot > n || tot < ihl + thl) return false;
+            t[o + 2] = (uint8_t)(h->mss_max >> 8); t[o + 3] = (uint8_t)h->mss_max;
+            ipf__fix_sums(ip, ihl, t, tot - ihl, 16);                   /* a SYN is short: the whole sum (the field may sit at an odd offset) */
+            h->mss_clamped++;
+            return true;
+        }
+        o += t[o + 1];
+    }
+    return false;
 }
 
 /* dcvoip: true if changed. from_dc: write public_ip, else the source address */
@@ -195,6 +226,7 @@ static inline bool ipf_packet(ipf_t *h, uint8_t *ip, size_t n, uint32_t now_ms) 
         }
     }
     if (((ip[6] & 0x1F) | ip[7]) == 0) ipf__voip(h, ip, ihl, n, true);
+    ipf__mss(h, ip, ihl, n);
     ipf__dnat(h, ip, ihl, n, true);
     if (ip[8] != IPF_TTL_OUT) {
         ip[8] = IPF_TTL_OUT;
@@ -264,6 +296,7 @@ static inline void ipf_to_dc(ipf_t *h, uint8_t *ip, size_t n) {
     if (((ip[6] & 0x1F) | ip[7]) != 0) return;
     size_t tot = (size_t)(ip[2] << 8 | ip[3]);
     if (tot > n || tot < ihl) return;
+    ipf__mss(h, ip, ihl, tot);
     if (ipf__voip(h, ip, ihl, tot, false)) return;
     if (ipf__daytona(h, ip, ihl, tot)) return;
     if (ip[9] != 6 || tot < ihl + 20) return;

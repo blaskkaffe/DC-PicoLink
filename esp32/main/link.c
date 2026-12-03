@@ -344,7 +344,16 @@ static void rx_task(void *arg) {
             note_up_down(&was_up);
             continue;
         }
-        int n = uart_read_bytes(LINK_PORT, buf, sizeof buf, pdMS_TO_TICKS(20));
+        /* wait for the first byte only, then take what is already there: uart_read_bytes()
+           waits until the whole length has come or the line has been quiet for the timeout,
+           which held every small packet from the cable back by up to 20 ms */
+        int n = uart_read_bytes(LINK_PORT, buf, 1, pdMS_TO_TICKS(20));
+        if (n == 1) {
+            size_t more = 0;
+            uart_get_buffered_data_len(LINK_PORT, &more);
+            if (more > sizeof buf - 1) more = sizeof buf - 1;
+            if (more) { int k = uart_read_bytes(LINK_PORT, buf + 1, more, 0); if (k > 0) n += k; }
+        }
         for (int i = 0; i < n; i++)
             if (!usb_on && link_rx_byte(&rx, buf[i])) { last_rx_us = esp_timer_get_time(); deliver(&rx); }
         note_up_down(&was_up);

@@ -19,6 +19,7 @@
 #include "esp_crt_bundle.h"
 #include "lwip/sockets.h"
 #include "dns_model.h"
+#include "dnscache_model.h"
 #include "app.h"
 
 static const char *TAG = "dnsd";
@@ -35,7 +36,9 @@ static SemaphoreHandle_t conf_lk;
 #define LISTEN_N 3                              /* 0: the PPP call, 1: the Ethernet side (E-4), 2: the wired port (BBA) */
 static volatile bool online[LISTEN_N];
 static volatile uint32_t bind_ip[LISTEN_N];
-static struct { uint32_t q, fwd, ovr, nx, tcp; } cnt;
+static struct { uint32_t q, fwd, ovr, nx, tcp, cached; } cnt;
+static dnc_t cache;                              /* answers and server speeds (dnscache_model.h); the DNS task only */
+static volatile bool cache_flush;                 /* the table changed: forget the answers */
 static volatile bool use_tcp;                    /* the router answers UDP DNS itself: ask over TCP */
 static int *g_ls;                                /* the listening sockets (dns_task) */
 
@@ -71,6 +74,7 @@ int dns_tcp_ask(uint32_t server_host_order, const uint8_t *q, size_t qn, uint8_t
 }
 
 void dnsd_use_tcp(bool on) { use_tcp = on; }
+uint32_t dnsd_cached(void) { return cnt.cached; }
 bool dnsd_tcp(void) { return use_tcp; }
 static char last_name[DNS_NAME_MAX];
 
@@ -80,7 +84,8 @@ static struct {
     int via;                                     /* which listening socket the Dreamcast asked on */
     uint16_t cid, uid;
     uint32_t ms;
-    uint8_t tries;
+    uint8_t tries, first;                        /* first: which upstream is asked first (the fastest) */
+    uint32_t up;                                 /* the upstream asked last (for its answer time) */
     uint8_t pkt[Q_MAX];
     size_t plen;
     char name[DNS_NAME_MAX];
@@ -104,13 +109,18 @@ static void send_up(int us, int i) {
     memcpy(pkt, pend[i].pkt, pend[i].plen);
     pkt[0] = (uint8_t)(pend[i].uid >> 8); pkt[1] = (uint8_t)pend[i].uid;
     xSemaphoreTake(conf_lk, portMAX_DELAY);
-    uint32_t up = conf ? dns_upstream(conf, pend[i].name, pend[i].tries) : def_up[pend[i].tries & 1];
+    int t = pend[i].tries + pend[i].first;
+    uint32_t up = conf ? dns_upstream(conf, pend[i].name, t) : def_up[t & 1];
     xSemaphoreGive(conf_lk);
     if (!up) return;
+    pend[i].up = up;
     if (use_tcp && g_ls && g_ls[pend[i].via] >= 0) {
         static uint8_t a[PKT_MAX];
+        uint32_t t0 = now_ms();
         int k = dns_tcp_ask(up, pkt, pend[i].plen, a, sizeof a, 2500);
+        dnc_rtt(&cache, up, k >= 12 ? now_ms() - t0 : DNC_SLOW_MS);
         if (k >= 12) {
+            dnc_store(&cache, a, (size_t)k, now_ms());
             if (k == (int)sizeof a) a[2] |= 2;                          /* longer than fits in UDP: truncated */
             a[0] = (uint8_t)(pend[i].cid >> 8); a[1] = (uint8_t)pend[i].cid;
             sendto(g_ls[pend[i].via], a, (size_t)k, 0, (struct sockaddr *)&pend[i].client, sizeof pend[i].client);
@@ -145,6 +155,7 @@ static void on_client(int via, int ls, int us) {
     size_t k = 0;
     if (ovr) k = q.qtype == DNS_A ? dns_reply_a(buf, &q, ip, 0, out, sizeof out) : dns_reply_rcode(buf, &q, DNS_NOERROR, out, sizeof out);
     else if (local) k = dns_reply_rcode(buf, &q, DNS_NXDOMAIN, out, sizeof out);
+    if (!k && (k = dnc_lookup(&cache, &q, now_ms(), out, sizeof out))) { cnt.cached++; cnt.fwd--; }   /* asked before: at once */
     if (k) { sendto(ls, out, k, 0, (struct sockaddr *)&from, fl); return; }
 
     int slot = -1;
@@ -154,6 +165,9 @@ static void on_client(int via, int ls, int us) {
         for (int i = 1; i < PENDING; i++) if (now_ms() - pend[i].ms > now_ms() - pend[slot].ms) slot = i;
     }
     pend[slot].used = true; pend[slot].client = from; pend[slot].via = via; pend[slot].cid = q.id; pend[slot].uid = next_uid++;
+    xSemaphoreTake(conf_lk, portMAX_DELAY);
+    pend[slot].first = (uint8_t)(conf ? dnc_first(&cache, conf->up, conf->n_up) : dnc_first(&cache, def_up, 2));
+    xSemaphoreGive(conf_lk);
     pend[slot].tries = 0; pend[slot].plen = (size_t)n; memcpy(pend[slot].pkt, buf, (size_t)n);
     strlcpy(pend[slot].name, q.name, sizeof pend[slot].name);
     send_up(us, slot);
@@ -167,6 +181,8 @@ static void on_upstream(const int *ls, int us) {
     uint16_t uid = (uint16_t)(buf[0] << 8 | buf[1]);
     for (int i = 0; i < PENDING; i++)
         if (pend[i].used && pend[i].uid == uid) {
+            dnc_rtt(&cache, ntohl(from.sin_addr.s_addr), now_ms() - pend[i].ms);
+            dnc_store(&cache, buf, (size_t)n, now_ms());
             buf[0] = (uint8_t)(pend[i].cid >> 8); buf[1] = (uint8_t)pend[i].cid;
             if (ls[pend[i].via] >= 0)
                 sendto(ls[pend[i].via], buf, (size_t)n, 0, (struct sockaddr *)&pend[i].client, sizeof pend[i].client);
@@ -216,6 +232,7 @@ static void dns_task(void *arg) {
         int mx = us;
         for (int i = 0; i < LISTEN_N; i++) if (ls[i] >= 0) { FD_SET(ls[i], &rs); if (ls[i] > mx) mx = ls[i]; }
         struct timeval tv = { .tv_sec = 0, .tv_usec = 250000 };
+        if (cache_flush) { cache_flush = false; dnc_flush(&cache); }
         int r = select(mx + 1, &rs, NULL, NULL, &tv);
         if (r > 0) {
             for (int i = 0; i < LISTEN_N; i++) if (ls[i] >= 0 && FD_ISSET(ls[i], &rs)) on_client(i, ls[i], us);
@@ -225,7 +242,7 @@ static void dns_task(void *arg) {
         for (int i = 0; i < PENDING; i++) {
             if (!pend[i].used) continue;
             uint32_t age = t - pend[i].ms;
-            if (pend[i].tries == 1 && age > 1500) send_up(us, i);       /* the second server */
+            if (pend[i].tries == 1 && age > 1500) { dnc_rtt(&cache, pend[i].up, DNC_SLOW_MS); send_up(us, i); }   /* the second server; the first counts as slow */
             else if (age > 3500) pend[i].used = false;                   /* the Dreamcast asks again */
         }
     }
@@ -257,7 +274,7 @@ static bool fetch_file(void) {
     if (er == ESP_OK && code == 200 && got) {
         if (fln) take_line();
         xSemaphoreTake(conf_lk, portMAX_DELAY);
-        dns_conf_t *old = conf; conf = nc;                     /* the new table stays (no second 8 KB copy) */
+        dns_conf_t *old = conf; conf = nc; cache_flush = true;                     /* the new table stays (no second 8 KB copy) */
         xSemaphoreGive(conf_lk);
         free(old);
         say_line("DNS: %d overrides and %d extra servers from dreamcast.online (%d lines)", conf->n_ovr, conf->n_up - 2, took);

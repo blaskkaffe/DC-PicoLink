@@ -19,6 +19,12 @@ int main(void) {
        first byte is the lowest */
     uint32_t e = IPP_ESP(IPP_BOX);
     CHECK((e & 0xFF) == 192 && ((e >> 8) & 0xFF) == 168 && ((e >> 16) & 0xFF) == 98 && (e >> 24) == 1);
+    {   /* the BBA's MAC */
+        const uint8_t bba[6] = { 0x00, 0xD0, 0xF1, 0x03, 0x12, 0x34 }, lan[6] = { 0x00, 0xD0, 0xF1, 0x02, 0x00, 0x01 };
+        const uint8_t rtr[6] = { 0x00, 0x1A, 0x2B, 0x3C, 0x4D, 0x5E }, near[6] = { 0x00, 0xD0, 0xF2, 0x03, 0, 0 };
+        CHECK(ipp_sega_mac(bba) && ipp_sega_mac(lan));
+        CHECK(!ipp_sega_mac(rtr) && !ipp_sega_mac(near));
+    }
     printf("%s: %d failures\n", bad ? "FAIL" : "ok", bad);
     return bad != 0;
 }
