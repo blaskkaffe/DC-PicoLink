@@ -74,7 +74,7 @@ const char *link_via(void) { return usb_on ? "usb" : WIRE_NAME; }
 #define LSPI_NBUF   3                  /* transactions kept loaded/queued */
 #define RING_BITS   13                 /* 8 KiB of wire bytes for the cable: send_full stayed 0 at 16 KiB, and RAM is tight (the VPN) */
 #define RING_SIZE   (1u << RING_BITS)
-static uint8_t ring[RING_SIZE];
+static uint8_t *ring;                  /* RING_SIZE bytes, ext_alloc (PSRAM when there is some; the ISR only reads the counters) */
 static uint32_t ring_wr, ring_rd;      /* free-running; guarded by tx_lock */
 static uint8_t *lspi_txb[LSPI_NBUF], *lspi_rxb[LSPI_NBUF];
 static spi_slave_transaction_t lspi_tr[LSPI_NBUF];
@@ -400,6 +400,8 @@ void link_start(void) {
     gpio_set_pull_mode(CONFIG_DCL_LSPI_CS, GPIO_PULLUP_ONLY);
     gpio_set_pull_mode(CONFIG_DCL_LSPI_SCLK, GPIO_PULLDOWN_ONLY);
     gpio_set_pull_mode(CONFIG_DCL_LSPI_MOSI, GPIO_PULLUP_ONLY);
+    ring = ext_alloc(RING_SIZE);
+    assert(ring);
     for (int i = 0; i < LSPI_NBUF; i++) {
         lspi_txb[i] = heap_caps_malloc(LINK_SPI_CHUNK, MALLOC_CAP_DMA);
         lspi_rxb[i] = heap_caps_malloc(LINK_SPI_CHUNK, MALLOC_CAP_DMA);

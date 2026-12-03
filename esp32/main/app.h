@@ -57,6 +57,7 @@ size_t link_last_answer(char *out, size_t cap, uint32_t *seq);
 
 /* ---- logs kept for the web page (main.c) ---- */
 /* status lines from the cable and the ESP32's own notes; each has a running number */
+void *ext_alloc(size_t n);                                /* main.c: zeroed memory, in PSRAM when the board has it (buffers that need no speed) */
 void log_add(const char *src, const char *text, size_t n);
 void say_line(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   /* a status line */
 #include "esp_http_client.h"

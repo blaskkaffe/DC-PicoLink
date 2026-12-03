@@ -125,12 +125,13 @@ static uint32_t query_u32(httpd_req_t *r, const char *key) {
    once a second while the page was open, and that big block was what the VPN and DCNow!
    needed for TLS: their "out of memory" during calls.) The page catches up on log lines over
    several polls when there are many. */
-static char sb[4096];
+#define SB_SIZE 4096u
+static char *sb;                                 /* SB_SIZE bytes, ext_alloc (PSRAM when there is some) */
 static size_t sn;
 static void sflush(httpd_req_t *r) { if (sn) httpd_resp_send_chunk(r, sb, (ssize_t)sn); sn = 0; }
-static void sroom(httpd_req_t *r, size_t need) { if (sizeof sb - sn < need) sflush(r); }
-#define SPUT(...) (sn += (size_t)snprintf(sb + sn, sizeof sb - sn, __VA_ARGS__))
-#define SPART(r, key, fn) do { sroom(r, 1400); SPUT(",\"" key "\":"); sn += fn(sb + sn, sizeof sb - sn); } while (0)
+static void sroom(httpd_req_t *r, size_t need) { if (SB_SIZE - sn < need) sflush(r); }
+#define SPUT(...) (sn += (size_t)snprintf(sb + sn, SB_SIZE - sn, __VA_ARGS__))
+#define SPART(r, key, fn) do { sroom(r, 1400); SPUT(",\"" key "\":"); sn += fn(sb + sn, SB_SIZE - sn); } while (0)
 
 static esp_err_t status(httpd_req_t *r) {
     httpd_resp_set_type(r, "application/json");
@@ -145,7 +146,7 @@ static esp_err_t status(httpd_req_t *r) {
     static char t[1024];
     size_t k = link_cable_info(t, sizeof t);
     sroom(r, k * 6 + 8);
-    sn += json_escape(sb + sn, sizeof sb - sn, t, k);
+    sn += json_escape(sb + sn, SB_SIZE - sn, t, k);
     SPUT("\"");
     SPART(r, "wifi", wifi_info_json);
     SPART(r, "net", net_info_json);
@@ -165,14 +166,14 @@ static esp_err_t status(httpd_req_t *r) {
     k = link_last_answer(t, sizeof t, &aseq);
     sroom(r, k * 6 + 64);
     SPUT(",\"answer\":{\"seq\":%lu,\"text\":\"", (unsigned long)aseq);
-    sn += json_escape(sb + sn, sizeof sb - sn, t, k);
+    sn += json_escape(sb + sn, SB_SIZE - sn, t, k);
     uint32_t next;
     SPUT("\"},\"ser\":");
     sflush(r);
-    sn += ser_mon_since(query_u32(r, "ser"), sb, sizeof sb - 64, &next);
+    sn += ser_mon_since(query_u32(r, "ser"), sb, SB_SIZE - 64, &next);
     SPUT(",\"sernext\":%lu,\"sermon\":%s,\"log\":", (unsigned long)next, ser_mon_on() ? "true" : "false");
     sflush(r);
-    sn += log_since(query_u32(r, "log"), sb, sizeof sb - 32, &next);
+    sn += log_since(query_u32(r, "log"), sb, SB_SIZE - 32, &next);
     SPUT(",\"lognext\":%lu}", (unsigned long)next);
     sflush(r);
     return httpd_resp_send_chunk(r, NULL, 0);
@@ -289,7 +290,8 @@ static esp_err_t post_cable_update(httpd_req_t *r, uint8_t *b, int k) {
 }
 
 static esp_err_t post_update(httpd_req_t *r) {
-    static uint8_t b[2048];
+    static uint8_t *b;                      /* 2 KB, only once an update has been sent (PSRAM when there is some) */
+    if (!b && !(b = ext_alloc(2048))) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
     {   /* the first piece says which: a .uf2 (the cable) or an ESP32 image */
         int k = httpd_req_recv(r, (char *)b, r->content_len < 512 ? r->content_len : 512);
         while (k > 0 && k < 512 && (size_t)k < r->content_len) {
@@ -366,9 +368,10 @@ esp_err_t dclog_get(httpd_req_t *r);
 
 void web_start(void) {
     httpd_handle_t h = NULL;
+    sb = ext_alloc(SB_SIZE);
     httpd_config_t c = HTTPD_DEFAULT_CONFIG();
     c.stack_size = 8192;
-    c.max_open_sockets = 4;                 /* browsers keep connections open: at most 4, the oldest closed first */
+    c.max_open_sockets = 2;                 /* browsers keep connections open: at most 2 (RAM: each holds lwIP buffers), the oldest closed first */
     c.lru_purge_enable = true;
     c.max_uri_handlers = 22;           /* these 13 + the DC API's 6 (dcapi.c) */
     if (httpd_start(&h, &c) != ESP_OK) return;
