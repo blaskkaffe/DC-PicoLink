@@ -29,6 +29,22 @@ typedef struct { uint32_t magic, next; char line[CRUMB_N][112]; } crumbs_t;
 static RTC_NOINIT_ATTR crumbs_t crumbs;
 static crumbs_t before;                           /* what was there at start */
 
+/* the crash report (ESP-IDF's panic text: reason, registers, backtrace), kept in RTC memory too: the
+   panic handler's print functions are wrapped (CMakeLists.txt, -Wl,--wrap), so the next start can
+   put it on the page. IRAM and RTC memory only here: the flash cache may be off in a panic. */
+#define PANIC_MAGIC 0xDC1CDEADu
+static RTC_NOINIT_ATTR struct { uint32_t magic, n; char t[900]; } panic_txt;
+static void IRAM_ATTR pt_put(char c) {
+    if (panic_txt.magic != PANIC_MAGIC) { panic_txt.magic = PANIC_MAGIC; panic_txt.n = 0; }
+    if (panic_txt.n < sizeof panic_txt.t) panic_txt.t[panic_txt.n++] = c;
+}
+void __real_panic_print_str(const char *s);
+void __real_panic_print_hex(int h);
+void __real_panic_print_dec(int d);
+void IRAM_ATTR __wrap_panic_print_str(const char *s) { for (const char *p = s; *p; p++) pt_put(*p); __real_panic_print_str(s); }
+void IRAM_ATTR __wrap_panic_print_hex(int h) { for (int i = 0; i < 8; i++) { int c = (h >> (28 - 4 * i)) & 15; pt_put((char)(c < 10 ? '0' + c : 'a' + c - 10)); } __real_panic_print_hex(h); }
+void IRAM_ATTR __wrap_panic_print_dec(int d) { pt_put(d / 10 ? (char)('0' + d / 10 % 10) : ' '); pt_put((char)('0' + d % 10)); __real_panic_print_dec(d); }
+
 /* ---- JSON helper ---- */
 size_t json_escape(char *out, size_t cap, const char *s, size_t n) {
     size_t o = 0;
@@ -255,6 +271,18 @@ void app_main(void) {
     say_line("DC-PicoLink ESP32 side %s starting; reset: %s",
              esp_app_get_description()->version, why);
     bool crash = rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT || rr == ESP_RST_BROWNOUT;
+    if (crash && panic_txt.magic == PANIC_MAGIC && panic_txt.n) {     /* the crash report, a line at a time (the backtrace is one long line: in pieces) */
+        uint32_t n = panic_txt.n < sizeof panic_txt.t ? panic_txt.n : sizeof panic_txt.t;
+        char l[150]; size_t k = 0;
+        for (uint32_t i = 0; i <= n; i++) {
+            char c = i < n ? panic_txt.t[i] : '\n';
+            if (c == '\r') continue;
+            if (c == '\n' || k == sizeof l - 1) { l[k] = 0; if (k) say_line("crash: %s", l); k = 0; if (c != '\n') l[k++] = c; continue; }
+            l[k++] = c;
+        }
+        say_line("crash: firmware %s (send these lines: the addresses say where it stopped)", esp_app_get_description()->version);
+    }
+    panic_txt.magic = 0;
     if (crash && had) {
         uint32_t k = before.next < CRUMB_N ? before.next : CRUMB_N;
         say_line("the last %lu status lines before the restart:", (unsigned long)k);
