@@ -174,6 +174,8 @@ void portfwd_start(void);
 void portfwd_set_enabled(bool on);
 size_t portfwd_info_json(char *out, size_t cap);
 bool vpn_enabled(void);
+bool vpn_all(void);                                     /* everything from the Dreamcast through the tunnel (page switch) */
+void vpn_set_all(bool on);
 void vpn_set_pick(const char *host);                    /* "auto" or a server from the profiles */
 size_t vpn_info_json(char *out, size_t cap);
 

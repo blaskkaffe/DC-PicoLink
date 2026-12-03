@@ -30,6 +30,7 @@
 #include <math.h>
 #include "pico/stdlib.h"
 #include "pico/bootrom.h"
+#include "pico/unique_id.h"
 #include "hardware/pio.h"
 #include "hardware/dma.h"
 #include "hardware/clocks.h"
@@ -178,7 +179,10 @@ static bool usb_link;                            /* the USB host is an ESP32 usi
 /* a computer or Pi on USB (it gets the traffic): mounted, and not an ESP32 using the link */
 static inline bool usb_pc(void) { return tud_mounted() && !usb_link; }
 static inline bool ser_to_link(void) { return link_up && !tud_cdc_connected(); }
-static inline bool eth_to_link(void) { return link_up && !usb_pc(); }
+#include "usbnet_model.h"
+static un_t usbnet;                              /* does the computer on USB serve the Dreamcast's network (usbnet_model.h) */
+static inline bool eth_to_usb(void) { return usb_pc() && usbnet.to_usb; }
+static inline bool eth_to_link(void) { return link_up && !eth_to_usb(); }
 /* No Dreamcast (cable offline), ESP32 linked, computer on USB: the computer takes the Dreamcast's
    place, so the modem/PPP and the Dreamcast network on the ESP32 can be tested from a terminal
    or the computer's network interface. As soon as a Dreamcast is on, the normal routes apply. */
@@ -616,6 +620,11 @@ static bool net_rx_retry;
 static uint32_t net_in, net_in_drop, net_out, net_in_full;
 
 bool tud_network_recv_cb(const uint8_t *src, uint16_t size) {
+    if (un_is_answer(&usbnet, src, size)) {       /* the computer answered our DHCP question: it serves the Dreamcast */
+        un_answer(&usbnet, time_us_32() / 1000u);
+        net_rx_retry = true;
+        return true;
+    }
     if (eth_bridge()) {
     net_rx_retry = true;
     if (!link_up || size > 1514) { net_in_drop++; return true; }
@@ -624,7 +633,7 @@ bool tud_network_recv_cb(const uint8_t *src, uint16_t size) {
     net_in++;
     return true;
     }
-    if (dc_mode != MODE_W5500 || !w5.sock_open) {
+    if (dc_mode != MODE_W5500 || !w5.sock_open || !eth_to_usb()) {
         net_in_drop++;
         net_rx_retry = true;
         return true;
@@ -657,6 +666,21 @@ uint16_t tud_network_xmit_cb(uint8_t *dst, void *ref, uint16_t arg) {
 void tud_network_init_cb(void) { }
 
 static void net_task(void) {
+    uint32_t now_ms = time_us_32() / 1000u;
+    if (!usbnet.mac[0]) {                          /* our own MAC for the question: not the computer's (02:DC:..) nor the Dreamcast's */
+        uint8_t m[6]; pico_unique_board_id_t id; pico_get_unique_board_id(&id);
+        m[0] = 0x02; m[1] = 0xDD; for (int i = 0; i < 4; i++) m[2 + i] = id.id[4 + i];
+        un_init(&usbnet, m, ((uint32_t)id.id[0] << 24 | (uint32_t)id.id[1] << 16 | (uint32_t)id.id[2] << 8 | id.id[3]) ^ time_us_32());
+    }
+    bool was_usb = usbnet.to_usb && usb_pc();
+    if (un_step(&usbnet, usb_pc(), dc_mode == MODE_W5500 && w5.sock_open, link_up, now_ms)) {
+        static uint8_t q[UN_FRAME_LEN];
+        if (link_up && tud_network_can_xmit(UN_FRAME_LEN)) { un_discover(&usbnet, q); tud_network_xmit(q, UN_FRAME_LEN); }   /* only asked when there is a choice */
+        un_sent(&usbnet, now_ms);
+    }
+    if (eth_to_usb() != was_usb && link_up)
+        status(eth_to_usb() ? "W5500 network: the computer on USB answers DHCP, W5500 traffic goes to USB"
+                            : "W5500 network: goes to the ESP32 (the computer on USB does not serve the Dreamcast)");
     w5.link_up = usb_pc() || link_up;
     w5_txd_t *d = w5_net_tx_peek();
     if (eth_bridge()) {
@@ -675,7 +699,7 @@ static void net_task(void) {
                 net_out++;
             }
         }
-        else if (!usb_pc()) w5_net_tx_pop();          /* nobody to send to */
+        else if (!eth_to_usb()) w5_net_tx_pop();      /* nobody to send to */
         else if (tud_network_can_xmit(d->len)) tud_network_xmit(d, 0);
     }
     if (net_rx_retry) {
@@ -1605,7 +1629,7 @@ xport_done:
                usb_link ? 12000000ul : (unsigned long)LINK_BAUD,
 #endif
                ser_to_link() ? "the ESP32" : "USB (a program has the port open)",
-               eth_bridge() ? "the ESP32 (no Dreamcast: USB network <-> ESP32)" : eth_to_link() ? "the ESP32" : "USB (mounted)");
+               eth_bridge() ? "the ESP32 (no Dreamcast: USB network <-> ESP32)" : eth_to_link() ? "the ESP32" : "USB (the computer answers DHCP)");
     }
     said_up = link_up;
     static uint32_t rep_t, rep_sig;
