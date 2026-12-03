@@ -240,6 +240,7 @@ void app_main(void) {
     dc_eth_start();
     wired_start();
     vpn_start();
+    dpbba_start();                   /* DC99-patched games ask whether a DreamPi is in the path */
     pubip_start();
     netlink_start();
     dclan_start();
