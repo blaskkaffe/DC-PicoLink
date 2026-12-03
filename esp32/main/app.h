@@ -160,6 +160,8 @@ struct netif *ppp_dc_netif(void);                        /* the PPP call's inter
 bool ppp_dc_lanmode(void);                               /* this call gives the Dreamcast its home address (dclan.c) */
 struct netif *dc_eth_netif(void);
 struct netif *wired_dc_netif(void);
+void dpbba_start(void);                                  /* dpbba.c: answers DreamPi BBA Link's "DPBBA?" (UDP 9998) on the Dreamcast side */
+uint32_t dpbba_asked(void);
 struct netif *vpn_netif(void);                           /* the tunnel, NULL when down */
 /* dclan.c: the Dreamcast's own address on the home network, as on a DreamPi */
 void dclan_start(void);

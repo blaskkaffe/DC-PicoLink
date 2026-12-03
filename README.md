@@ -225,7 +225,13 @@ Which address where (the ESP32 box):
 
 The W5500 module picks its role by itself: if a router answers DHCP on its cable it is the way to
 the Internet (the router's address, ahead of Wi-Fi), if nothing answers in 10 s it is the BBA
-socket. A USB Ethernet adapter is not supported yet.
+socket (a Dreamcast adapter, SEGA MAC 00:D0:F1, switches it at once). A USB Ethernet adapter is not supported yet.
+
+Games patched by DC99 for the BBA (Power Smash, Sega Tetris and others whose patch knows
+[DreamPi BBA Link](https://dc99.net/bbalink/)) ask on UDP 9998 whether a DreamPi is in their path.
+This box answers that question on the BBA socket and the cable's W5500, so those games go through
+it and the Dreamcast Live VPN as they would through a DreamPi. Unlike BBA Link, a fixed Dreamcast
+address must be on the Dreamcast network (192.168.98.x, gateway and DNS .1).
 
 ## Quick start (DreamPi)
 
