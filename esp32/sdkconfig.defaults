@@ -80,3 +80,10 @@ CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+
+# Internal RAM: on the ESP32-S3, code kept in IRAM comes out of the same 512 KB as the heap. Wi-Fi's
+# speed-ups there cost ~27 KB (ESP-IDF: >10 KB and >17 KB); the box moves at most a few MB/s, which
+# Wi-Fi from flash handles. More free RAM for the VPN and secure connections instead.
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_LWIP_IRAM_OPTIMIZATION=n

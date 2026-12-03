@@ -163,8 +163,9 @@ static void op_ip(void *c, const uint8_t *ip, size_t n) {
 static QueueHandle_t outq;                  /* struct pbuf * (own copies) */
 static err_t vif_out(struct netif *nif, struct pbuf *p, const ip4_addr_t *dst) {
     (void)nif; (void)dst;
-    static uint8_t buf[1500];               /* lwIP's own thread only: not on its 3 KB stack */
-    if (p->tot_len > sizeof buf) return ERR_BUF;
+    static uint8_t *buf;                    /* 1500 bytes, lwIP's own thread only (PSRAM when there is some) */
+    if (!buf && !(buf = ext_alloc(1500))) return ERR_MEM;
+    if (p->tot_len > 1500) return ERR_BUF;
     if (xSemaphoreTake(lk, 0)) {
         pbuf_copy_partial(p, buf, p->tot_len, 0);
         err_t r = ERR_RTE;
@@ -180,7 +181,8 @@ static err_t vif_out(struct netif *nif, struct pbuf *p, const ip4_addr_t *dst) {
 /* the VPN task: send what waited (after each time it held the session) */
 static void drain_out(void) {
     struct pbuf *c;
-    static uint8_t b2[1500];                 /* the VPN task only */
+    static uint8_t *b2;                      /* 1500 bytes, the VPN task only (PSRAM when there is some) */
+    if (!b2 && !(b2 = ext_alloc(1500))) return;
     while (outq && xQueueReceive(outq, &c, 0) == pdTRUE) {
         uint16_t n = c->tot_len;
         pbuf_copy_partial(c, b2, n, 0);
@@ -502,9 +504,10 @@ static void session_conf(int i, ovpn_conf_t *cf) {
         int r = select(vsock + 1, &rs, NULL, NULL, &tv);
         xSemaphoreTake(lk, portMAX_DELAY);
         if (r > 0 && FD_ISSET(vsock, &rs)) {
-            static uint8_t b[1700];
-            for (int k = 0; k < 8; k++) {
-                int n = recv(vsock, b, sizeof b, MSG_DONTWAIT);
+            static uint8_t *b;               /* 1700 bytes, the VPN task only (PSRAM when there is some) */
+            if (!b) b = ext_alloc(1700);
+            for (int k = 0; b && k < 8; k++) {
+                int n = recv(vsock, b, 1700, MSG_DONTWAIT);
                 if (n <= 0) break;
                 ovpn_input(vo, b, (size_t)n, now_ms());
             }

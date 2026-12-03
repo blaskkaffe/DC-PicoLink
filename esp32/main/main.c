@@ -73,8 +73,9 @@ size_t json_escape(char *out, size_t cap, const char *s, size_t n) {
 #define LOG_N   120
 #define LOG_LEN 200
 #define LOG_TXT 6144u
-static struct { uint32_t num, t_ms, pos; uint8_t len; char src[7]; } logi[LOG_N];
-static char logt[LOG_TXT];
+typedef struct { uint32_t num, t_ms, pos; uint8_t len; char src[7]; } log_ent_t;
+static log_ent_t *logi;                          /* LOG_N entries } both in PSRAM when there is some (ext_alloc) */
+static char *logt;                               /* LOG_TXT bytes  } */
 static uint32_t log_tw;                          /* text bytes written so far */
 static uint32_t log_next = 1;
 static SemaphoreHandle_t log_lock;
@@ -120,7 +121,14 @@ int https_req(const char *url, http_event_handle_cb ev, int timeout_ms, const ch
     return code;
 }
 
+/* zeroed memory for buffers that need no speed: PSRAM when the board has it, else internal RAM */
+void *ext_alloc(size_t n) {
+    void *p = heap_caps_calloc(1, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : calloc(1, n);
+}
+
 void log_add(const char *src, const char *text, size_t n) {
+    if (!logi || !logt) return;
     if (n >= LOG_LEN) n = LOG_LEN - 1;
     xSemaphoreTake(log_lock, portMAX_DELAY);
     typeof(logi[0]) *e = &logi[log_next % LOG_N];
@@ -138,6 +146,7 @@ void log_add(const char *src, const char *text, size_t n) {
 /* JSON array of the lines numbered >= since (oldest first); *next = number to ask for next time */
 size_t log_since(uint32_t since, char *out, size_t cap, uint32_t *next) {
     size_t o = 0;
+    if (!logi || !logt) { *next = since; return (size_t)snprintf(out, cap, "[]"); }
     out[o++] = '[';
     xSemaphoreTake(log_lock, portMAX_DELAY);
     uint32_t first = log_next > LOG_N ? log_next - LOG_N : 1;
@@ -263,6 +272,8 @@ static void ota_check(void *arg) {
 
 void app_main(void) {
     log_lock = xSemaphoreCreateMutex();
+    logi = ext_alloc(LOG_N * sizeof *logi);
+    logt = ext_alloc(LOG_TXT);
     tls_mx = xSemaphoreCreateMutex();
     mon_lock = xSemaphoreCreateMutex();
     esp_err_t e = nvs_flash_init();

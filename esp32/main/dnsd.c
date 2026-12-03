@@ -80,7 +80,7 @@ uint32_t dnsd_cached(void) { return cnt.cached; }
 bool dnsd_tcp(void) { return use_tcp; }
 static char last_name[DNS_NAME_MAX];
 
-static struct {
+typedef struct {
     bool used;
     struct sockaddr_in client;
     int via;                                     /* which listening socket the Dreamcast asked on */
@@ -91,7 +91,8 @@ static struct {
     uint8_t pkt[Q_MAX];
     size_t plen;
     char name[DNS_NAME_MAX];
-} pend[PENDING];
+} pend_t;
+static pend_t *pend;                             /* PENDING entries, ext_alloc (PSRAM when there is some) */
 static uint16_t next_uid = 1;
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
@@ -244,7 +245,7 @@ static void dns_task(void *arg) {
         }
         if (!any) {
             if (us >= 0) { close(us); us = -1; }
-            memset(pend, 0, sizeof pend);
+            memset(pend, 0, PENDING * sizeof *pend);
             vTaskDelay(pdMS_TO_TICKS(200));
             continue;
         }
@@ -336,6 +337,8 @@ void dnsd_fetch_poll(void) {
 
 void dnsd_start(void) {
     conf_lk = xSemaphoreCreateMutex();
+    pend = ext_alloc(PENDING * sizeof *pend);
+    if (!pend) { ESP_LOGE(TAG, "no memory"); return; }
     { uint8_t v = 1; nvs_handle_t h; if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "dns_redir", &v); nvs_close(h); } redir.on = v != 0; }
     dns_ip(DNS_REVIVAL_1, strlen(DNS_REVIVAL_1), &def_up[0]);
     dns_ip(DNS_REVIVAL_2, strlen(DNS_REVIVAL_2), &def_up[1]);
