@@ -22,7 +22,7 @@ Cross-repo plan, vocabulary, decisions and licenses of the DC- family: `docs/uni
 - Dreamcast pins: always via PIN_* / DC_PIN_BASE, never literal GPIO numbers; the PIO programs keep absolute `wait gpio` and are moved at load (dc_pio_reloc.h).
 - SPI link: the cable never clocks unless HS is high AND HS has fallen since its last transaction (edge latch); any change to that rule must pass tests/test_link_spi.c (it caught a probe that beat the ESP32's post_trans).
 - Host side for DreamPi stays an add-on: own files, services, iptables chains; never edit DreamPi's scripts.
-- The slot card has one owner: while the ESP32's page has it (sdlink_model.h), the Dreamcast sees no card. Never let both write the FAT.
+- The slot card has one writer: the ESP32 reads between the Dreamcast's requests (the Dreamcast first), and writes only while it holds the card; the Dreamcast's requests wait meanwhile (sdlink_model.h). Never let both write the FAT; read it again after the other side wrote.
 - The debug build (DC_DIAG=1) runs from RAM and is near full: big buffers are allocated at start (see the capture ring), not static with alignment.
 - The serial line to the Dreamcast keeps whole packets on the ESP32 (serq_model.h); never wait inside lwIP's thread for link room. tests/test_serq_sim.c must pass.
 

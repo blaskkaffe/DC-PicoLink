@@ -28,7 +28,8 @@ backup that is copied to the controller's VMU at launch and back afterwards).
   needed; the card can be read in any PC.
 * Written (not on hardware yet): with the ESP32, the slot card's files on the web page. The
   cable lends the card block by block over the link (`sdlink_model.h`), FatFs runs on the ESP32;
-  while the page has the card the Dreamcast sees none.
+  shared with the Dreamcast first: the page reads between its requests, and writes only while it
+  holds the card (the Dreamcast's requests wait meanwhile).
 * Planned: the board shows the card as a USB drive while the Dreamcast is off.
 
 ## Mode selection

@@ -1,10 +1,15 @@
 /*
  * The SD card in the cable's slot as files for the web page: saves to and from a computer
- * over Wi-Fi. The cable lends the card block by block (sdlink_model.h, LINK_CH_SD); FatFs
- * runs here. While the page has the card, the Dreamcast sees none.
+ * over Wi-Fi. The cable moves 512-byte blocks (sdlink_model.h, LINK_CH_SD); FatFs runs here.
  *
- * The card goes back to the Dreamcast when the page says so, after 10 min without a file
- * operation, or (on the cable's side) 60 s after the page stopped asking.
+ * Shared, the Dreamcast first: the card stays the Dreamcast's. The page reads (lists, downloads)
+ * between the Dreamcast's own requests, without taking anything. To write (upload, delete, new
+ * folder) the page takes the card: the cable allows it once the Dreamcast has left the card
+ * alone for 3 s (the page waits up to WAIT_OWN_MS for that), and while the page writes the
+ * Dreamcast's requests wait. The card goes back as soon as the file is done when the Dreamcast
+ * is waiting, else after GIVE_IDLE_US without a write. After the Dreamcast wrote, the FAT is
+ * read again before the next operation. A cable without shared reads: as before (take, then
+ * the Dreamcast sees no card until it is given back).
  * Only the web server's task calls in here (one request at a time); answers from the cable
  * arrive in the link task (sdfs_from_cable).
  */
@@ -22,7 +27,9 @@
 #include "app.h"
 
 #define ANSWER_MS     1500                /* per block, or per state question */
-#define IDLE_GIVE_US  (10LL * 60 * 1000000)
+#define IDLE_GIVE_US  (10LL * 60 * 1000000)  /* older cables: the page's whole loan */
+#define GIVE_IDLE_US  (2LL * 1000000)        /* shared: writing done, the card goes back */
+#define WAIT_OWN_MS   20000                  /* shared: how long a write waits for the Dreamcast to finish */
 
 static sdlk_esp_t e;
 static portMUX_TYPE mx = portMUX_INITIALIZER_UNLOCKED;
@@ -35,13 +42,17 @@ static char drv[4];                       /* "N:" */
 #define XFER_BUF 4096
 typedef struct { FIL f; uint8_t b[XFER_BUF]; } xfer_t;   /* one file transfer from or to the page */
 static int64_t last_op_us;
-static bool lost;                         /* the cable took the card back while mounted */
+static bool lost;                         /* the cable took the card back while we had it */
+static bool owning;                       /* we hold the card for writing (SDLK_TAKEN) */
+static uint16_t mount_dcw;                /* the Dreamcast's write count when the FAT was read */
+static int64_t last_write_us;
+static bool shared(void) { return (e.state & SDLK_SHARE) != 0; }
 
 /* link task: one packet from the cable */
 void sdfs_from_cable(const uint8_t *p, size_t n) {
     portENTER_CRITICAL(&mx);
     bool moved = sdlk_esp_rx(&e, p, n);
-    if (p[0] == 'S' && n > 1 && !(p[1] & SDLK_TAKEN) && fs) lost = true;
+    if (p[0] == 'S' && n > 1 && !(p[1] & SDLK_TAKEN) && (owning || (fs && !(p[1] & SDLK_SHARE)))) lost = true;
     portEXIT_CRITICAL(&mx);
     if (moved && wake) xSemaphoreGive(wake);
 }
@@ -73,7 +84,7 @@ static bool ask_state(uint8_t op, uint8_t on) {
 }
 
 /* ---- FatFs disk over the link ---- */
-static DSTATUS d_status(BYTE pd) { (void)pd; return (e.state & SDLK_TAKEN) ? 0 : STA_NOINIT; }
+static DSTATUS d_status(BYTE pd) { (void)pd; return (e.state & SDLK_CARD) && (e.state & (SDLK_TAKEN | SDLK_SHARE)) ? 0 : STA_NOINIT; }
 static DSTATUS d_init(BYTE pd) { return d_status(pd); }
 static DRESULT d_read(BYTE pd, BYTE *buf, DWORD lba, UINT count) {
     (void)pd;
@@ -139,11 +150,71 @@ static void unmount(void) {
     free(fs); fs = NULL;
 }
 
-/* take the card (and mount it) or give it back; NULL = done, else why not */
+static const char *mount(void) {
+    if (pdrv == 0xFF) {
+        if (ff_diskio_get_drive(&pdrv) != ESP_OK) return "no free FatFs drive";
+        ff_diskio_register(pdrv, &disk);
+        drv[0] = (char)('0' + pdrv % 10); drv[1] = ':'; drv[2] = 0;   /* FatFs drives 0..9 */
+    }
+    fs = calloc(1, sizeof *fs);
+    if (!fs) return "out of memory";
+    mount_dcw = e.dcw;
+    FRESULT r = f_mount(fs, drv, 1);
+    if (r != FR_OK) {
+        free(fs); fs = NULL;
+        return r == FR_NO_FILESYSTEM ? "no FAT32 file system on the card" : "the card could not be read";
+    }
+    return NULL;
+}
+
+/* shared: the card mounted for reading, with a FAT read after the Dreamcast's last write */
+static const char *refresh(void) {
+    if (!ask_state('?', 0)) return "the cable did not answer (is it up to date?)";
+    if (!(e.state & SDLK_CARD)) { unmount(); return e.state & SDLK_PI ? "the Pi's dcsd serves the SD card" : "no card in the slot"; }
+    if (fs && e.dcw != mount_dcw) unmount();              /* the Dreamcast wrote: its FAT is newer */
+    return fs ? NULL : mount();
+}
+
+static void give_back(const char *why) {
+    if (!owning) return;
+    owning = false;
+    ask_state('T', 0);
+    mount_dcw = e.dcw;                                     /* our own writes are in our FAT already */
+    say_line("SD card: the web page is done writing (%s); the Dreamcast has the card", why);
+}
+
+/* shared: hold the card for writing; waits while the Dreamcast uses it */
+static const char *own(void) {
+    if (owning && !lost && (e.state & SDLK_TAKEN)) return NULL;
+    owning = false; lost = false;
+    int64_t t0 = esp_timer_get_time();
+    bool told = false;
+    for (;;) {
+        if (!ask_state('T', 1)) return "the cable did not answer";
+        if (e.state & SDLK_TAKEN) break;
+        if (!(e.state & SDLK_DC_BUSY)) return e.why[0] ? e.why : "the cable said no";
+        if (esp_timer_get_time() - t0 > WAIT_OWN_MS * 1000LL) return "the Dreamcast keeps using the card; try again when it is done";
+        if (!told) { say_line("SD card: the Dreamcast is using the card; the page waits to write"); told = true; }
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+    owning = true;
+    if (fs && e.dcw != mount_dcw) unmount();              /* the Dreamcast wrote before we took it */
+    if (!fs) { const char *w = mount(); if (w) { give_back("the card could not be read"); return w; } }
+    return NULL;
+}
+
+/* after a write: straight back when the Dreamcast waits, else GIVE_IDLE_US later (sdfs_get "state") */
+static void wrote(void) {
+    last_write_us = esp_timer_get_time();
+    if (owning && (e.state & SDLK_DC_WANTS)) give_back("the Dreamcast was waiting");
+}
+
+/* older cables: take the card (and mount it) or give it back; NULL = done, else why not */
 static const char *take(bool on) {
     if (!on) {
         unmount();
         ask_state('T', 0);
+        owning = false;
         say_line("SD card: given back to the Dreamcast");
         return NULL;
     }
@@ -151,19 +222,8 @@ static const char *take(bool on) {
     unmount(); lost = false;
     if (!ask_state('T', 1)) return "the cable did not answer (is it up to date?)";
     if (!(e.state & SDLK_TAKEN)) return e.why[0] ? e.why : "the cable said no";
-    if (pdrv == 0xFF) {
-        if (ff_diskio_get_drive(&pdrv) != ESP_OK) return "no free FatFs drive";
-        ff_diskio_register(pdrv, &disk);
-        drv[0] = (char)('0' + pdrv % 10); drv[1] = ':'; drv[2] = 0;   /* FatFs drives 0..9 */
-    }
-    fs = calloc(1, sizeof *fs);
-    if (!fs) { ask_state('T', 0); return "out of memory"; }
-    FRESULT r = f_mount(fs, drv, 1);
-    if (r != FR_OK) {
-        free(fs); fs = NULL;
-        ask_state('T', 0);
-        return r == FR_NO_FILESYSTEM ? "no FAT32 file system on the card" : "the card could not be read";
-    }
+    const char *w = mount();
+    if (w) { ask_state('T', 0); return w; }
     say_line("SD card: the web page has the card (%lu MB); the Dreamcast sees none until it is given back", (unsigned long)(e.blocks / 2048u));
     return NULL;
 }
@@ -222,7 +282,14 @@ static const char *fr_text(FRESULT f) {
     }
 }
 /* the card is mounted and still ours; else why not */
-static const char *ready(void) {
+/* before a file operation: reading (write false) or writing */
+static const char *ready(bool write) {
+    if (!ask_state('?', 0)) return "the cable did not answer (is it up to date?)";
+    if (shared()) {
+        if (lost) { lost = false; owning = false; }       /* the cable took it back: we ask again */
+        if (write) return own();
+        return owning ? (fs ? NULL : mount()) : refresh();
+    }
     if (lost) { unmount(); lost = false; return "the cable gave the card back to the Dreamcast (take it again)"; }
     return fs ? NULL : "take the card first";
 }
@@ -234,20 +301,27 @@ esp_err_t sdfs_get(httpd_req_t *r) {
     if (!strcmp(op, "ls") || !strcmp(op, "get")) last_op_us = esp_timer_get_time();
     if (!strcmp(op, "state") || !op[0]) {
         bool ok = ask_state('?', 0);
-        if (fs && !lost && esp_timer_get_time() - last_op_us > IDLE_GIVE_US) { take(false); say_line("SD card: 10 min without a file operation; back to the Dreamcast"); }
-        if (lost) { unmount(); lost = false; }
-        char b[240];
-        snprintf(b, sizeof b, "{\"cable\":%s,\"card\":%s,\"taken\":%s,\"mounted\":%s,\"dc_busy\":%s,\"pi\":%s,\"mb\":%lu,\"why\":",
+        if (shared()) {
+            if (lost) { lost = false; owning = false; }
+            if (owning && (esp_timer_get_time() - last_write_us > GIVE_IDLE_US || (e.state & SDLK_DC_WANTS))) give_back("no more writes");
+        } else {
+            if (fs && !lost && esp_timer_get_time() - last_op_us > IDLE_GIVE_US) { take(false); say_line("SD card: 10 min without a file operation; back to the Dreamcast"); }
+            if (lost) { unmount(); lost = false; }
+        }
+        char b[300];
+        bool sh = shared();
+        snprintf(b, sizeof b, "{\"cable\":%s,\"card\":%s,\"taken\":%s,\"mounted\":%s,\"dc_busy\":%s,\"pi\":%s,\"mb\":%lu,"
+                 "\"shared\":%s,\"writing\":%s,\"dc_waits\":%s,\"why\":",
                  ok ? "true" : "false", (e.state & SDLK_CARD) ? "true" : "false", (e.state & SDLK_TAKEN) ? "true" : "false",
-                 fs ? "true" : "false", (e.state & SDLK_DC_BUSY) ? "true" : "false", (e.state & SDLK_PI) ? "true" : "false",
-                 (unsigned long)(e.blocks / 2048u));
+                 (fs || sh) ? "true" : "false", (e.state & SDLK_DC_BUSY) ? "true" : "false", (e.state & SDLK_PI) ? "true" : "false",
+                 (unsigned long)(e.blocks / 2048u), sh ? "true" : "false", owning ? "true" : "false", (e.state & SDLK_DC_WANTS) ? "true" : "false");
         httpd_resp_set_type(r, "application/json");
         httpd_resp_send_chunk(r, b, HTTPD_RESP_USE_STRLEN);
         json_str(r, e.why);
         httpd_resp_send_chunk(r, "}", 1);
         return httpd_resp_send_chunk(r, NULL, 0);
     }
-    const char *why = ready();
+    const char *why = ready(false);
     char path[310];
     if (!why && !full_path(r, path, sizeof path)) why = "bad path";
     if (why) return reply(r, why);
@@ -299,14 +373,18 @@ esp_err_t sdfs_post(httpd_req_t *r) {
     last_op_us = esp_timer_get_time();
     if (!strcmp(op, "take")) {
         arg(r, "on", v, sizeof v);
+        if (shared()) {                                    /* nothing to take: the page reads any time, takes only to write */
+            if (v[0] != '1') give_back("given back from the page");
+            return reply(r, NULL);
+        }
         return reply(r, take(v[0] == '1'));
     }
-    const char *why = ready();
+    const char *why = ready(true);
     char path[310];
     if (!why && !full_path(r, path, sizeof path)) why = "bad path";
     if (why) return reply(r, why);
-    if (!strcmp(op, "rm")) { FRESULT fr = f_unlink(path); return reply(r, fr == FR_OK ? NULL : fr_text(fr)); }
-    if (!strcmp(op, "mkdir")) { FRESULT fr = f_mkdir(path); return reply(r, fr == FR_OK ? NULL : fr_text(fr)); }
+    if (!strcmp(op, "rm")) { FRESULT fr = f_unlink(path); wrote(); return reply(r, fr == FR_OK ? NULL : fr_text(fr)); }
+    if (!strcmp(op, "mkdir")) { FRESULT fr = f_mkdir(path); wrote(); return reply(r, fr == FR_OK ? NULL : fr_text(fr)); }
     if (!strcmp(op, "put")) {
         xfer_t *x = malloc(sizeof *x);
         FIL *f = x ? &x->f : NULL;
@@ -325,7 +403,8 @@ esp_err_t sdfs_post(httpd_req_t *r) {
         }
         FRESULT fc = f_close(f); free(x);
         if (fr == FR_OK) fr = fc;
-        if (fr != FR_OK) { f_unlink(path); return reply(r, fr == FR_INT_ERR ? "the upload broke off" : fr_text(fr)); }
+        if (fr != FR_OK) { f_unlink(path); wrote(); return reply(r, fr == FR_INT_ERR ? "the upload broke off" : fr_text(fr)); }
+        wrote();
         say_line("SD card: %s written from the web page (%u bytes)", path + strlen(drv), (unsigned)r->content_len);
         return reply(r, NULL);
     }

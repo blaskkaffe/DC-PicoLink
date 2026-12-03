@@ -1141,20 +1141,31 @@ static void sdcard_init(void) {
     gpio_put(PIN_SDC_CS, 1);
     gpio_set_dir(PIN_SDC_CS, GPIO_OUT);
 }
-/* the slot card for the ESP32's web page (sdlink_model.h): while it has the card, the
-   Dreamcast sees none */
-static bool esp_owns;                                /* the ESP32 has the slot card */
+/* the slot card for the ESP32's web page (sdlink_model.h): shared, the Dreamcast first. The
+   page reads between the Dreamcast's requests; while it writes (esp_owns), the Dreamcast's
+   requests wait (the source below is not served) and the card stays in place. */
+static bool esp_owns;                                /* the ESP32 writes to the slot card */
 static uint32_t dc_sd_last;                          /* the Dreamcast's last SD read/write (time_us_32) */
 static int sdlk_bad;                                 /* failed block requests in a row */
 static void sdlk_take(void) {
-    sdl_src_detach(&sdsrc, &sdcard);
+    sdl_stream_stop(&sdcard);
     esp_owns = true;
-    status("SD card: the ESP32's web page has the card; the Dreamcast sees no card until it is given back");
+    status("SD card: the web page writes to the card; the Dreamcast's requests wait until it is done");
 }
 static void sdlk_give_back(void) {
     esp_owns = false;
-    if (sdc_attached) sdl_src_attach(&sdsrc, &sdcard);
-    status("SD card: back to the Dreamcast");
+    if (sdc_attached && !sd.present) sdl_src_attach(&sdsrc, &sdcard);
+    status("SD card: the web page is done writing; the Dreamcast goes on");
+}
+/* the Dreamcast waits for something from the slot card right now: its blocks come first */
+static bool sd_dc_waiting(void) {
+    if (!sdc_attached || esp_owns) return false;
+    if (sd.wr_seq != sdsrc.wr_sent || sdsrc.wr_out) return true;              /* a written block to put on the card */
+    if (sd.rd_gen != sdsrc.gen) return true;                                  /* a new read */
+    if (!sdsrc.count) return false;
+    uint32_t lim = sd.rd_consumed + SD_SLOTS;
+    if (sdsrc.count != 0xFFFFFFFFu && lim > sdsrc.count) lim = sdsrc.count;
+    return sdsrc.ready < lim && sdsrc.start + sdsrc.ready < sd.blocks;      /* blocks it will read next, not there yet */
 }
 static bool sdlk_did(bool ok) {
     if (ok) { sdlk_bad = 0; return true; }
@@ -1180,6 +1191,8 @@ static bool sdlk_write_block(uint32_t lba, const uint8_t *d) {
 #define SDLK_DC_LAST_US()    dc_sd_last
 #define SDLK_TAKE()          sdlk_take()
 #define SDLK_GIVE()          sdlk_give_back()
+#define SDLK_DC_WAITING()    sd_dc_waiting()
+#define SDLK_DC_WRITES()     sd.wr_seq
 #include "sdlink_model.h"
 static sdlk_cable_t sdlk;
 
