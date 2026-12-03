@@ -16,7 +16,18 @@
 #include "esp_heap_caps.h"
 #include "esp_ota_ops.h"
 #include "freertos/task.h"
+#include "esp_system.h"
+#include "esp_attr.h"
+#include "esp_app_desc.h"
 #include "app.h"
+
+/* the last status lines, kept through a restart that is not a power cut (RTC memory, not cleared at
+   start): after a crash or a watchdog the log says why the ESP32 restarted and what it was doing */
+#define CRUMB_N 8
+#define CRUMB_MAGIC 0xDC1C0DE5u
+typedef struct { uint32_t magic, next; char line[CRUMB_N][112]; } crumbs_t;
+static RTC_NOINIT_ATTR crumbs_t crumbs;
+static crumbs_t before;                           /* what was there at start */
 
 /* ---- JSON helper ---- */
 size_t json_escape(char *out, size_t cap, const char *s, size_t n) {
@@ -94,6 +105,7 @@ void log_add(const char *src, const char *text, size_t n) {
     e->pos = log_tw; e->len = (uint8_t)n;
     for (size_t i = 0; i < n; i++) logt[(log_tw + i) % LOG_TXT] = text[i];
     log_tw += (uint32_t)n;
+    if (crumbs.magic == CRUMB_MAGIC) snprintf(crumbs.line[crumbs.next++ % CRUMB_N], sizeof crumbs.line[0], "[%s] %.*s", src, (int)n, text);
     xSemaphoreGive(log_lock);
     ESP_LOGI(src, "%.*s", (int)n, text);
 }
@@ -231,8 +243,23 @@ void app_main(void) {
         nvs_flash_erase();
         nvs_flash_init();
     }
-    const char *hi = "DC-PicoLink ESP32 side starting (steps E-1..E-4: link, web page, Internet over serial and over the cable's network)";
-    log_add("esp32", hi, strlen(hi));
+    bool had = crumbs.magic == CRUMB_MAGIC && crumbs.next <= 1000000u;
+    if (had) before = crumbs;
+    memset(&crumbs, 0, sizeof crumbs); crumbs.magic = CRUMB_MAGIC;
+    esp_reset_reason_t rr = esp_reset_reason();
+    static const char *const rr_txt[] = { [ESP_RST_UNKNOWN] = "unknown", [ESP_RST_POWERON] = "power on", [ESP_RST_EXT] = "reset pin",
+        [ESP_RST_SW] = "restarted by the firmware (update, settings)", [ESP_RST_PANIC] = "a CRASH (panic)", [ESP_RST_INT_WDT] = "a CRASH (interrupt watchdog)",
+        [ESP_RST_TASK_WDT] = "a CRASH (task watchdog: something hung)", [ESP_RST_WDT] = "a CRASH (watchdog)", [ESP_RST_DEEPSLEEP] = "deep sleep",
+        [ESP_RST_BROWNOUT] = "BROWNOUT (the supply voltage dipped)" };
+    const char *why = (unsigned)rr < sizeof rr_txt / sizeof rr_txt[0] && rr_txt[rr] ? rr_txt[rr] : "other";
+    say_line("DC-PicoLink ESP32 side %s starting; reset: %s",
+             esp_app_get_description()->version, why);
+    bool crash = rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT || rr == ESP_RST_BROWNOUT;
+    if (crash && had) {
+        uint32_t k = before.next < CRUMB_N ? before.next : CRUMB_N;
+        say_line("the last %lu status lines before the restart:", (unsigned long)k);
+        for (uint32_t i = before.next - k; i < before.next; i++) say_line("  before: %s", before.line[i % CRUMB_N]);
+    }
     usbmodem_start();                /* first: the USB host needs internal DMA memory before Wi-Fi and the rest take it */
     wifi_start();
     link_start();
@@ -240,7 +267,8 @@ void app_main(void) {
     dc_eth_start();
     wired_start();
     vpn_start();
-    dpbba_start();                   /* DC99-patched games ask whether a DreamPi is in the path */
+    dpbba_start();
+    leds_start();                   /* DC99-patched games ask whether a DreamPi is in the path */
     pubip_start();
     netlink_start();
     dclan_start();

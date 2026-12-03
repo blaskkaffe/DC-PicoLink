@@ -68,7 +68,7 @@ static esp_err_t tx_cb(void *h, void *buf, size_t len) {
        link full the frame is dropped, as a real W5500 drops what does not fit its receive buffer
        and a network card with a full ring does; TCP sends it again, a game's next UDP packet is
        newer anyway. The link ring (8 KiB) and the cable's W5500 buffer still absorb bursts. */
-    if (link_send(LINK_CH_ETH, buf, len)) { cnt.tx++; return ESP_OK; }
+    if (link_send(LINK_CH_ETH, buf, len)) { cnt.tx++; leds_dc_data++; return ESP_OK; }
     cnt.tx_drop++;
     return ESP_OK;
 }
@@ -147,7 +147,7 @@ void eth_from_dc(const uint8_t *p, size_t n) {
             else say_line("Ethernet: the Dreamcast uses its fixed address " IPSTR " from another network: this box answers as its gateway and DNS (as DreamPi BBA Link)", IP2STR(&ip));
         }
     }
-    cnt.rx++;
+    cnt.rx++; leds_dc_data++;
     esp_netif_receive(eth_if, c, n, c);       /* lwIP frees it through free_cb */
 }
 

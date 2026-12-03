@@ -86,7 +86,7 @@ static esp_err_t eth_in(esp_eth_handle_t h, uint8_t *buf, uint32_t len, void *pr
         if (is_dhcp_server_frame(buf, len)) { foreign_dhcp = true; cnt.foreign++; free(buf); return ESP_OK; }
         ipf.public_ip = pubip_get(); ipf.dnat = dnat_rules();
         if (!ipf_ether(&ipf, buf, len, (uint32_t)(esp_timer_get_time() / 1000))) { free(buf); return ESP_OK; }
-        last_dc_us = esp_timer_get_time();
+        last_dc_us = esp_timer_get_time(); leds_dc_data++;
         uint32_t h = dcf_src_ip(buf, len, BBA_IP, IPP_MASK), a = lwip_htonl(h);   /* a fixed address never asks DHCP: learn it from its frames */
         if (h && a != lease_ip) {
             lease_ip = a;
@@ -105,6 +105,7 @@ static esp_err_t tx_cb(void *h, void *buf, size_t len) {
         if (role != R_BBA) { cnt.tx_drop++; return ESP_OK; }
         ipf_in.public_ip = pubip_get(); ipf_in.dnat = dnat_rules();
         ipf_ether_to_dc(&ipf_in, buf, len);
+        leds_dc_data++;
     }
     if (esp_eth_transmit(eth, buf, (uint32_t)len) != ESP_OK) { cnt.tx_drop++; return ESP_OK; }
     cnt.tx++;
@@ -120,6 +121,7 @@ static void on_eth(void *arg, esp_event_base_t base, int32_t id, void *data) {
     else if (id == ETHERNET_EVENT_DISCONNECTED || id == ETHERNET_EVENT_STOP) link_on = false;
 }
 
+bool wired_dc_active(void) { return role == R_BBA && esp_timer_get_time() - last_dc_us < QUIET_US; }
 uint32_t wired_dc_ip(void) { return role == R_BBA ? lease_ip : 0; }
 struct netif *wired_dc_netif(void) { return bba_if ? (struct netif *)esp_netif_get_netif_impl(bba_if) : NULL; }
 
