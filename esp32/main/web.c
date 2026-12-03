@@ -50,6 +50,7 @@ static const char PAGE[] =
 "<input id=wp type=password placeholder=password><button>Save</button><button type=button id=wsb>Search</button></form>"
 "<input id=wq placeholder='filter the list' style='display:none;margin-top:6px;width:100%;box-sizing:border-box'><div id=wl></div></div>"
 "<div class=c><h2>Cable</h2><pre id=cab class=m>waiting for the cable...</pre><pre id=st class=m></pre></div>"
+"<div class=c id=dcrc style='display:none'><h2>Dreamcast test reports</h2><p class=m>From the test program on the Dreamcast (dccheck). <button type=button id=dcrb>Copy reports</button></p><pre id=dcr></pre></div>"
 "<div class=c><h2>Status lines</h2><pre id=log></pre></div>"
 "<div class=c><h2>Serial port (orange: from the Dreamcast)</h2><label><input type=checkbox id=smo> record the serial bytes (for finding faults; off after a restart)</label><pre id=ser></pre>"
 "<form id=sf><input id=sv placeholder='text to the Dreamcast, e.g. AT' style='flex:1'><button>Send</button></form></div>"
@@ -102,9 +103,11 @@ static const char PAGE[] =
 "const a=document.createElement('textarea');a.value=t;a.readOnly=true;a.style.cssText='position:fixed;top:0;left:0;width:2em;height:2em;opacity:0';document.body.appendChild(a);a.focus();a.select();a.setSelectionRange(0,t.length);let ok=false;try{ok=document.execCommand('copy')}catch(e){}document.body.removeChild(a);return ok}"
 "async function cpgo(t){const ok=await cpy(t),x=$('cpx');clearTimeout(cpt);if(ok){x.style.display='none';$('cpm').textContent='copied '+t.length+' characters, paste them into the chat';cpt=setTimeout(()=>{$('cpm').textContent=''},4000)}"
 "else{x.value=t;x.style.display='';x.focus();x.select();$('cpm').textContent='the browser would not copy by itself: the text is selected below, touch and hold it and choose Copy'}}"
-"$('cpl').onclick=()=>cpgo(['CABLE',$('cab').innerText,$('st').innerText,'STATUS LINES',$('log').innerText].join('\\n')+($('smo').checked?'\\nSERIAL PORT (FROM THE DREAMCAST)\\n'+$('ser').innerText:''));"
+"$('cpl').onclick=()=>cpgo(['CABLE',$('cab').innerText,$('st').innerText,'STATUS LINES',$('log').innerText].join('\\n')+(dcrt?'\\nDREAMCAST TEST REPORTS\\n'+dcrt:'')+($('smo').checked?'\\nSERIAL PORT (FROM THE DREAMCAST)\\n'+$('ser').innerText:''));"
 "$('cpp').onclick=()=>{const b=$('cpb');b.style.display='none';const t=document.body.innerText.trim();b.style.display='';cpgo(t)};"
-"tick();sdst();</script></body></html>";
+"let dcrt='';async function dcrl(){try{const t=await (await fetch('/api/dclog')).text();dcrt=t;$('dcr').textContent=t;$('dcrc').style.display=t?'':'none'}catch(e){}setTimeout(dcrl,10000)}"
+"$('dcrb').onclick=()=>cpgo(dcrt);"
+"tick();sdst();dcrl();</script></body></html>";
 
 static esp_err_t page(httpd_req_t *r) {
     httpd_resp_set_type(r, "text/html");
@@ -357,6 +360,8 @@ static esp_err_t post_vpnprof(httpd_req_t *r) {
 
 esp_err_t sdfs_get(httpd_req_t *r);
 esp_err_t sdfs_post(httpd_req_t *r);
+esp_err_t dclog_post(httpd_req_t *r);
+esp_err_t dclog_get(httpd_req_t *r);
 
 void web_start(void) {
     httpd_handle_t h = NULL;
@@ -364,7 +369,7 @@ void web_start(void) {
     c.stack_size = 8192;
     c.max_open_sockets = 4;                 /* browsers keep connections open: at most 4, the oldest closed first */
     c.lru_purge_enable = true;
-    c.max_uri_handlers = 20;           /* these + the DC API's 6 (dcapi.c) */
+    c.max_uri_handlers = 22;           /* these 13 + the DC API's 6 (dcapi.c) */
     if (httpd_start(&h, &c) != ESP_OK) return;
     static const httpd_uri_t u[] = {
         { .uri = "/", .method = HTTP_GET, .handler = page },
@@ -378,6 +383,8 @@ void web_start(void) {
         { .uri = "/api/update", .method = HTTP_POST, .handler = post_update },
         { .uri = "/api/sd", .method = HTTP_GET, .handler = sdfs_get },
         { .uri = "/api/sd", .method = HTTP_POST, .handler = sdfs_post },
+        { .uri = "/api/dclog", .method = HTTP_GET, .handler = dclog_get },
+        { .uri = "/api/dclog", .method = HTTP_POST, .handler = dclog_post },
     };
     for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) httpd_register_uri_handler(h, &u[i]);
     dcapi_register(h);

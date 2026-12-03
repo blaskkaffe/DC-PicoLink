@@ -1,0 +1,65 @@
+# dccheck: test a DC-PicoLink from the Dreamcast, no computer needed
+
+A Dreamcast program (KallistiOS) that tests the cable and the ESP32 box by itself: the box on
+the other end is the test partner. At the end it shows a **QR code** of the results, sends the
+**full report to the box's web page** (card *Dreamcast test reports*, also in *Copy log*) and,
+when an SD card is in the slot, saves it as `/sd/DCCHECK.TXT`.
+
+Get `dccheck-<version>.cdi` (disc image, for an ODE / SD loader / burning) or `.elf` from the
+GitHub Actions run (workflow `build`, artifact `dctest`). Start it from a disc or SD loader, not
+through `dc-tool-ser` (that holds the serial port the tests need).
+
+## A run
+
+1. Pick the path with the controller:
+   **A** serial cable, **B** W5500 over the cable, **X** the Dreamcast's modem to a USB modem on
+   the box, **Y** a broadband adapter on the box's wired port.
+2. The SD card checks run first when a card answers in the cable's slot.
+3. Then that network path, then the network checks.
+4. The QR code: scan it with the phone and paste the text into the chat, or use *Copy reports* on
+   the page (has everything, also the log). **A** switches between the QR code and the log.
+
+KallistiOS starts its network stack once per boot, so test one path per run and **reset the
+Dreamcast between paths**. The page keeps the last report of every path until the box restarts.
+
+## What it checks
+
+| Name | What |
+|---|---|
+| `sd.init` / `sd.read0` / `sd.readspeed` | the slot card answers; block 0 (`55AA`); 1 MB read speed |
+| `sd.fat` / `sd.write` / `sd.readback` / `sd.delete` | FAT mounted read-write; 256 KB file written, read back and compared, removed |
+| `sd.shared` | by hand (press **X** when asked): 60 s of the Dreamcast reading the card (4 s on, 6 s quiet) while you list, download and upload on the page; errors and the slowest read. Writes from the page go in during the quiet parts. KallistiOS caches the folder, so "root changed" may stay 0 even when the page added a file: that is the Dreamcast's view, not an error |
+| `ser.at` | serial path: `AT` → `OK` from the box's modem stub at 115200, 57600, 230400 and 115200 again: the cable following the Dreamcast's rate, and how long it took |
+| `ser.dial` / `ppp.connect` | `ATDT555` → `CONNECT`, then a PPP call |
+| `modem.dial` | the Dreamcast's modem dialling the box's USB modem |
+| `w5500.found` / `bba.found` / `dhcp` | the adapter answers; an address from the box |
+| `net.addr` | the address, gateway and DNS the Dreamcast got (192.168.98.x = the Dreamcast network, which the box maps to a home address when it has one) |
+| `ping.box.56/512/1400` | ICMP to the box, three sizes: answered, min/avg/max |
+| `dns.first` / `dns.cached` / `dns.nxdomain` | Quake III's master name: first answer, the same question again (from the box's cache: much faster), a name that does not exist |
+| `q3.master` / `q3.servers` | the Quake III master's server list over UDP, and `getinfo` to four of the servers (times) |
+| `udp.ntp` | an NTP question to pool.ntp.org |
+| `tcp.box` / `tcp.internet` | the box's page over TCP twice (speed), and dreamcast.online |
+
+Comparing the reports of the four paths shows whether every path gets the same treatment
+(addresses, DNS, the master list).
+
+## By hand, with the page
+
+These need a person; the page shows the result as status lines (*Copy log*):
+
+* **A serial call ends when the Dreamcast does:** after a serial run (`A`), switch the
+  Dreamcast off or start a W5500 program: within ~2 s the page says `serial call over: ...`.
+* **W5500 traffic and a computer on USB:** with the stack powered from a laptop, a W5500 run (`B`)
+  must still get its address from the box; the page says `W5500 network: goes to the ESP32`.
+* **VPN:** run a path with the VPN on and with *everything from the Dreamcast through the VPN*
+  on and off: `net.addr` and the master list show the difference.
+
+## Build
+
+CI builds it with the KallistiOS toolchain image, next to `dctest` (`tools/dctest/ci-build.sh`).
+By hand in a KOS environment: `make` (needs KOS's `libppp` and `libkosfat` addons).
+`make test` (or `tools/run-tests.sh`) builds the report and QR code on the host and decodes the
+QR code again when `python3` has `zxingcpp` and `opencv`. The program itself is only
+syntax-checked against `stub/` (KOS's signatures); it has **not run on a Dreamcast yet**.
+
+`qrcodegen.c/h`: Project Nayuki's QR Code generator library, MIT license (notice in the files).

@@ -1,0 +1,1 @@
+int ppp_init(void); int ppp_scif_init(int bps); int ppp_modem_init(const char *number, int blind, int *conn_rate); int ppp_set_login(const char *u, const char *p); int ppp_connect(void); int ppp_shutdown(void);

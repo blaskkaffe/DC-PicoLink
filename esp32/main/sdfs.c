@@ -27,6 +27,7 @@
 #include "app.h"
 
 #define ANSWER_MS     1500                /* per block, or per state question */
+#define SHARED_READ_MS 5000               /* a block read between the Dreamcast's requests may wait longer */
 #define IDLE_GIVE_US  (10LL * 60 * 1000000)  /* older cables: the page's whole loan */
 #define GIVE_IDLE_US  (2LL * 1000000)        /* shared: writing done, the card goes back */
 #define WAIT_OWN_MS   20000                  /* shared: how long a write waits for the Dreamcast to finish */
@@ -99,7 +100,7 @@ static DRESULT d_read(BYTE pd, BYTE *buf, DWORD lba, UINT count) {
         xSemaphoreTake(wake, 0);
         bool sent = false;
         for (int i = 0; i < 50 && !(sent = link_send(LINK_CH_SD, m, 8)); i++) link_wait_room(20);
-        bool ok = sent && wait_for(got_all, ANSWER_MS);
+        bool ok = sent && wait_for(got_all, owning ? ANSWER_MS : SHARED_READ_MS);   /* shared: the Dreamcast's blocks go first */
         portENTER_CRITICAL(&mx);
         ok = ok && !e.failed && e.got == k;
         e.dst = NULL; e.tag = 0;                       /* late answers go nowhere */
@@ -400,6 +401,23 @@ esp_err_t sdfs_post(httpd_req_t *r) {
             fr = f_write(f, b, (UINT)k, &w);
             if (fr == FR_OK && w != (UINT)k) fr = FR_DENIED;      /* full */
             left -= (size_t)k;
+            if (fr == FR_OK && left && shared() && (e.state & SDLK_DC_WANTS)) {
+                /* the Dreamcast asked for the card: what is written so far goes on the card with its
+                   FAT (a consistent, shorter file), the card goes back within a few ms (KOS waits
+                   about 100 ms for a block), and the upload goes on when the Dreamcast is done;
+                   if the Dreamcast wrote meanwhile our FAT is old: stop, upload again */
+                fr = f_sync(f);
+                uint16_t before = e.dcw;
+                FATFS *fs_before = fs;                                  /* the open file belongs to this mount */
+                if (fr == FR_OK) give_back("the Dreamcast asked; the upload goes on after it");
+                const char *w2 = fr == FR_OK ? own() : "write failed";
+                bool same = fs && fs == fs_before && e.dcw == before;
+                if (w2 || !same) {
+                    if (fs && fs == fs_before) f_close(f);              /* synced: closing writes nothing */
+                    free(x);
+                    return reply(r, w2 ? w2 : "the Dreamcast wrote to the card meanwhile; the file is cut short: upload it again");
+                }
+            }
         }
         FRESULT fc = f_close(f); free(x);
         if (fr == FR_OK) fr = fc;

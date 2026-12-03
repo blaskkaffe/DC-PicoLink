@@ -1,0 +1,555 @@
+/*
+ * dccheck: a Dreamcast program that tests a DC-PicoLink (cable + ESP32) by itself, with no
+ * computer: the ESP32 on the other end is the test partner. Pick a path with the controller;
+ * every run does the SD card checks first (when a card answers), then that one network path,
+ * then shows a QR code of the results and sends the full report to the box's web page
+ * (POST /api/dclog, shown under "Dreamcast test reports", in "Copy log" too). KallistiOS starts
+ * its network stack once per boot, so each network path is one run (reset the console between).
+ *
+ *   A  serial cable: AT commands and the cable following the Dreamcast's rate, then a PPP call
+ *   B  W5500 over the cable: DHCP from the ESP32, then the same network checks
+ *   X  the Dreamcast's own modem to a USB modem on the ESP32: a PPP call
+ *   Y  a broadband adapter on the ESP32's wired port: DHCP, then the network checks
+ *   Start  exit
+ * Network checks: addresses, ping to the box (3 sizes), DNS (first answer, cached answer, a
+ * name that does not exist), the Quake III master server list and ping times of its servers,
+ * NTP, HTTP from the box and from the Internet.
+ * The report also goes to /sd/DCCHECK.TXT when a card is there (not after the W5500 path: once
+ * a program has opened the W5500 socket the cable serves no SD card until the next program).
+ */
+#include <kos.h>
+#include <dc/fs_dcload.h>
+#include <dc/scif.h>
+#include <dc/sd.h>
+#include <dc/net/w5500_adapter.h>
+#include <dc/net/broadband_adapter.h>
+#include <dc/modem/modem.h>
+#include <kos/net.h>
+#include <ppp/ppp.h>
+#include <fat/fs_fat.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <stdlib.h>
+#include "report.h"
+
+KOS_INIT_FLAGS(INIT_DEFAULT);         /* no INIT_NET: the path chosen decides which adapter starts */
+
+#define DCC_STR2(x) #x
+#define DCC_STR(x) DCC_STR2(x)
+#ifdef DCC_BUILD_ID
+#define DCC_BUILD DCC_STR(DCC_BUILD_ID)
+#else
+#define DCC_BUILD __DATE__
+#endif
+
+static rep_t rep;
+static uint64_t ms(void) { return timer_ms_gettime64(); }
+
+/* ---------- screen: a title, a scrolling log, a status line ---------- */
+#define COLS 50
+#define ROWS 17
+#define X0 20
+#define Y0 24
+static char con[ROWS][COLS + 1];
+static uint16_t conc[ROWS];
+static char title[COLS + 1];
+static void draw_row(int y, uint16_t col, const char *s) {
+    char b[COLS + 1]; snprintf(b, sizeof b, "%-*.*s", COLS, COLS, s);
+    bfont_draw_str_ex(vram_s + (Y0 + y * BFONT_HEIGHT) * 640 + X0, 640, col, 0x0000, 16, true, b);
+}
+static void redraw(void) {
+    draw_row(0, 0x07FF, title);
+    for (int i = 0; i < ROWS; i++) draw_row(i + 1, conc[i], con[i]);
+}
+static void show(uint16_t col, const char *fmt, ...) {
+    char t[160]; va_list a; va_start(a, fmt); vsnprintf(t, sizeof t, fmt, a); va_end(a);
+    rep_log(&rep, "%s", t);
+    memmove(con[0], con[1], sizeof con[0] * (ROWS - 1)); memmove(conc, conc + 1, sizeof conc[0] * (ROWS - 1));
+    snprintf(con[ROWS - 1], COLS + 1, "%.*s", COLS, t); conc[ROWS - 1] = col;
+    redraw();
+}
+#define C_TXT  0xFFFF
+#define C_DIM  0x7BEF
+#define C_OK   0x07E0
+#define C_BAD  0xF800
+#define C_WARN 0xFFE0
+static void result(const char *name, char st, const char *fmt, ...) {
+    char v[96]; va_list a; va_start(a, fmt); vsnprintf(v, sizeof v, fmt, a); va_end(a);
+    rep_add(&rep, name, st, "%s", v);
+    char t[160]; snprintf(t, sizeof t, "%s %s %s", st == 'P' ? "ok  " : st == 'F' ? "FAIL" : st == 'S' ? "skip" : "    ", name, v);
+    memmove(con[0], con[1], sizeof con[0] * (ROWS - 1)); memmove(conc, conc + 1, sizeof conc[0] * (ROWS - 1));
+    snprintf(con[ROWS - 1], COLS + 1, "%.*s", COLS, t);
+    conc[ROWS - 1] = st == 'P' ? C_OK : st == 'F' ? C_BAD : st == 'S' ? C_WARN : C_TXT;
+    redraw();
+}
+
+/* ---------- controller ---------- */
+static uint32_t buttons(void) {
+    maple_device_t *d = maple_enum_type(0, MAPLE_FUNC_CONTROLLER);
+    cont_state_t *s = d ? (cont_state_t *)maple_dev_status(d) : NULL;
+    return s ? s->buttons : 0;
+}
+static uint32_t wait_button(uint32_t mask) {
+    while (buttons() & mask) thd_sleep(20);
+    for (;;) { uint32_t b = buttons() & mask; if (b) return b; thd_sleep(20); }
+}
+
+/* ---------- SD card on the serial port (the cable's slot) ---------- */
+static bool sd_there, sd_saved;
+static void sd_checks(void) {
+    show(C_DIM, "SD card in the cable's slot...");
+    if (sd_init() != 0) { sd_there = false; result("sd.init", 'S', "no SD card answered (none in the slot, or the cable serves none)"); return; }
+    sd_there = true;
+    uint64_t size = sd_get_size();
+    result("sd.init", 'P', "%lu MB", (unsigned long)(size / (1024 * 1024)));
+    static uint8_t blk[64 * 512] __attribute__((aligned(32)));
+    if (sd_read_blocks(0, 1, blk) != 0) result("sd.read0", 'F', "block 0 could not be read");
+    else result("sd.read0", blk[510] == 0x55 && blk[511] == 0xAA ? 'P' : 'F', "block 0: signature %02X%02X", blk[510], blk[511]);
+    uint64_t t0 = ms(); int bad = 0, n = 0;
+    for (uint32_t b = 0; b < 2048; b += 64, n += 64) if (sd_read_blocks(b, 64, blk) != 0) bad++;
+    uint64_t dt = ms() - t0;
+    result("sd.readspeed", bad ? 'F' : 'P', "%d KB in %lu ms = %lu KB/s, %d failed reads", n / 2, (unsigned long)dt, (unsigned long)(dt ? (uint64_t)n * 512 / dt : 0), bad);
+
+    kos_blockdev_t dev; uint8_t pt = 0;
+    if (sd_blockdev_for_partition(0, &dev, &pt) != 0) { result("sd.fat", 'F', "no first partition"); return; }
+    fs_fat_init();
+    if (fs_fat_mount("/sd", &dev, FS_FAT_MOUNT_READWRITE) != 0) { result("sd.fat", 'F', "partition type %02X: not FAT", pt); return; }
+    int files = 0; file_t d = fs_open("/sd", O_RDONLY | O_DIR);
+    if (d >= 0) { while (fs_readdir(d)) files++; fs_close(d); }
+    result("sd.fat", 'P', "partition type %02X, %d entries in the root", pt, files);
+
+    /* write, read back, delete: 256 KB with a pattern */
+    static uint8_t wb[16384], rb[16384];
+    uint64_t tw = ms(); bool ok = true;
+    FILE *f = fopen("/sd/DCCHECK.BIN", "wb");
+    if (!f) ok = false;
+    for (int k = 0; ok && k < 16; k++) {
+        for (int i = 0; i < (int)sizeof wb; i++) wb[i] = (uint8_t)(i * 7 + k * 13 + (i >> 8));
+        if (fwrite(wb, 1, sizeof wb, f) != sizeof wb) ok = false;
+    }
+    if (f && fclose(f) != 0) ok = false;
+    uint64_t dtw = ms() - tw;
+    result("sd.write", ok ? 'P' : 'F', "256 KB in %lu ms = %lu KB/s", (unsigned long)dtw, (unsigned long)(dtw ? 262144 / dtw : 0));
+    if (ok) {
+        uint64_t tr = ms(); int wrong = 0;
+        f = fopen("/sd/DCCHECK.BIN", "rb");
+        for (int k = 0; f && k < 16; k++) {
+            if (fread(rb, 1, sizeof rb, f) != sizeof rb) { wrong++; break; }
+            for (int i = 0; i < (int)sizeof wb; i++) wb[i] = (uint8_t)(i * 7 + k * 13 + (i >> 8));
+            if (memcmp(rb, wb, sizeof rb)) wrong++;
+        }
+        if (f) fclose(f); else wrong = 99;
+        uint64_t dtr = ms() - tr;
+        result("sd.readback", wrong ? 'F' : 'P', "%s, %lu ms = %lu KB/s", wrong ? "data differs" : "same data", (unsigned long)dtr, (unsigned long)(dtr ? 262144 / dtr : 0));
+    }
+    result("sd.delete", unlink("/sd/DCCHECK.BIN") == 0 ? 'P' : 'F', "test file removed");
+
+    /* by hand: the card shared with the box's web page while the Dreamcast keeps reading it */
+    show(C_WARN, "Shared card check? Press X within 5 s, then on");
+    show(C_WARN, "the page: list, download and upload a file.");
+    uint64_t until = ms() + 5000; bool go = false;
+    while (ms() < until && !go) { go = (buttons() & CONT_X) != 0; thd_sleep(20); }
+    if (!go) result("sd.shared", 'S', "not run (X not pressed)");
+    else {
+        show(C_TXT, "60 s: 4 s reading, 6 s quiet (page writes go in the quiet parts)");
+        uint64_t end = ms() + 60000, slow = 0; int rounds = 0, errs = 0, seen_new = 0, base = files;
+        uint64_t start = ms();
+        while (ms() < end) {
+            if ((ms() - start) % 10000 >= 4000) { thd_sleep(100); continue; }   /* quiet: the page may take the card */
+            uint64_t t0 = ms(); int now = 0;
+            file_t dd = fs_open("/sd", O_RDONLY | O_DIR);
+            if (dd >= 0) { while (fs_readdir(dd)) now++; fs_close(dd); } else errs++;
+            if (sd_read_blocks(0, 64, blk) != 0) errs++;
+            if (ms() - t0 > slow) slow = ms() - t0;
+            if (now != base) { seen_new++; base = now; }
+            rounds++;
+            thd_sleep(200);
+        }
+        result("sd.shared", errs ? 'F' : 'P', "%d rounds, %d errors, slowest %lu ms, root changed %d times (the page's uploads)", rounds, errs, (unsigned long)slow, seen_new);
+    }
+    fs_fat_unmount("/sd");
+    sd_shutdown();
+}
+static void sd_save_report(const char *text, size_t n) {
+    if (!sd_there) return;
+    kos_blockdev_t dev; uint8_t pt;
+    if (sd_init() != 0 || sd_blockdev_for_partition(0, &dev, &pt) != 0 || fs_fat_mount("/sd", &dev, FS_FAT_MOUNT_READWRITE) != 0) return;
+    FILE *f = fopen("/sd/DCCHECK.TXT", "w");
+    if (f) { sd_saved = fwrite(text, 1, n, f) == n; fclose(f); }
+    fs_fat_unmount("/sd");
+    sd_shutdown();
+}
+
+/* ---------- serial: AT commands to the ESP32's modem stub through the cable ---------- */
+static void ser_open(int baud) {
+    scif_set_parameters(baud, 1);
+    scif_init();
+    scif_set_irq_usage(1);
+    while (scif_read() != -1) {}
+}
+/* send cmd, wait for want; 1 = seen, 0 = timeout, -1 = ERROR / NO CARRIER */
+static int at(const char *cmd, const char *want, int tmo_ms, char *got, size_t cap) {
+    size_t n = 0; got[0] = 0;
+    for (const char *c = cmd; *c; c++) scif_write(*c);
+    scif_write('\r'); scif_flush();
+    uint64_t end = ms() + (uint64_t)tmo_ms;
+    while (ms() < end) {
+        int c = scif_read();
+        if (c < 0) { thd_sleep(2); continue; }
+        if (n < cap - 1 && c >= 32 && c < 127) { got[n++] = (char)c; got[n] = 0; }
+        else if (n < cap - 1 && c == '\n') { got[n++] = ' '; got[n] = 0; }
+        if (strstr(got, want)) return 1;
+        if (strstr(got, "ERROR") || strstr(got, "NO CARRIER")) return -1;
+    }
+    return 0;
+}
+/* the cable follows the Dreamcast's rate: how long until the stub answers at this rate */
+static bool at_rate(int baud) {
+    char got[96];
+    ser_open(baud);
+    uint64_t t0 = ms(); int tries = 0;
+    while (ms() - t0 < 8000) {
+        tries++;
+        if (at("AT", "OK", 400, got, sizeof got) == 1) {
+            result("ser.at", 'P', "%d baud: OK after %lu ms (%d tries)", baud, (unsigned long)(ms() - t0), tries);
+            return true;
+        }
+    }
+    result("ser.at", 'F', "%d baud: no OK in 8 s (last: %.40s)", baud, got);
+    return false;
+}
+
+/* ---------- network helpers ---------- */
+static uint8_t box_ip[4];
+static volatile int ping_want = -1, ping_got;
+static volatile uint64_t ping_us;
+static void echo_cb(const uint8_t *ip, uint16_t seq, uint64_t delta_us, uint8_t ttl, const uint8_t *d, size_t len) {
+    (void)ip; (void)ttl; (void)d; (void)len;
+    if (seq == ping_want) { ping_us = delta_us; ping_got = 1; }
+}
+static void ping_test(const char *name, int size, int count) {
+    static uint8_t data[1472];
+    for (int i = 0; i < size; i++) data[i] = (uint8_t)i;
+    net_icmp_echo_cb = echo_cb;
+    int got = 0; uint64_t mn = ~0ull, mx = 0, sum = 0;
+    for (int i = 0; i < count; i++) {
+        ping_got = 0; ping_want = 1000 + i;
+        net_icmp_send_echo(net_default_dev, box_ip, 0xDCC, (uint16_t)(1000 + i), data, (size_t)size);
+        uint64_t end = ms() + 2000;
+        while (!ping_got && ms() < end) thd_sleep(2);
+        if (ping_got) { got++; sum += ping_us; if (ping_us < mn) mn = ping_us; if (ping_us > mx) mx = ping_us; }
+        thd_sleep(100);
+    }
+    if (!got) { result(name, 'F', "%d bytes: no answer from the box (%d sent)", size, count); return; }
+    result(name, got == count ? 'P' : 'F', "%d bytes: %d/%d answered, %lu/%lu/%lu ms min/avg/max", size, got, count,
+           (unsigned long)(mn / 1000), (unsigned long)(sum / got / 1000), (unsigned long)(mx / 1000));
+}
+
+static bool resolve(const char *name, struct in_addr *out, uint32_t *took_ms) {
+    struct addrinfo hints, *ai = NULL;
+    memset(&hints, 0, sizeof hints); hints.ai_family = AF_INET;
+    uint64_t t0 = ms();
+    int e = getaddrinfo(name, NULL, &hints, &ai);
+    *took_ms = (uint32_t)(ms() - t0);
+    if (e != 0 || !ai) return false;
+    *out = ((struct sockaddr_in *)ai->ai_addr)->sin_addr;
+    freeaddrinfo(ai);
+    return true;
+}
+
+/* UDP: send once, collect what comes back for tmo_ms (several packets: appended) */
+static int udp_ask(struct in_addr to, int port, const void *q, size_t qn, uint8_t *a, size_t cap, int tmo_ms, uint32_t *first_ms, int *pkts) {
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) return -1;
+    struct sockaddr_in sa; memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET; sa.sin_port = htons((uint16_t)port); sa.sin_addr = to;
+    uint64_t t0 = ms();
+    if (sendto(s, q, qn, 0, (struct sockaddr *)&sa, sizeof sa) < 0) { close(s); return -1; }
+    size_t have = 0; *pkts = 0; *first_ms = 0;
+    while (ms() - t0 < (uint64_t)tmo_ms) {
+        int k = recvfrom(s, a + have, cap - have, MSG_DONTWAIT, NULL, NULL);
+        if (k > 0) { if (!*pkts) *first_ms = (uint32_t)(ms() - t0); (*pkts)++; have += (size_t)k; if (have >= cap) break; }
+        else thd_sleep(5);
+    }
+    close(s);
+    return (int)have;
+}
+
+/* TCP: an HTTP request; returns the status code, *bytes = everything received */
+static int http(struct in_addr ip, const char *host, const char *method, const char *path, const char *body, size_t bn,
+                size_t *bytes, uint32_t *took_ms, int tmo_ms) {
+    *bytes = 0; *took_ms = 0;
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) return -1;
+    struct sockaddr_in sa; memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET; sa.sin_port = htons(80); sa.sin_addr = ip;
+    uint64_t t0 = ms();
+    if (connect(s, (struct sockaddr *)&sa, sizeof sa) < 0) { close(s); return -2; }
+    char h[320];
+    int hn = body ? snprintf(h, sizeof h, "%s %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: dccheck\r\nConnection: close\r\n"
+                                      "Content-Type: text/plain\r\nContent-Length: %u\r\n\r\n", method, path, host, (unsigned)bn)
+                  : snprintf(h, sizeof h, "%s %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: dccheck\r\nConnection: close\r\n\r\n", method, path, host);
+    if (send(s, h, (size_t)hn, 0) != hn) { close(s); return -3; }
+    for (size_t o = 0; body && o < bn; ) {
+        int k = send(s, body + o, bn - o < 1024 ? bn - o : 1024, 0);
+        if (k <= 0) { close(s); return -3; }
+        o += (size_t)k;
+    }
+    static char b[2048]; int code = 0; char first[64] = "";
+    while (ms() - t0 < (uint64_t)tmo_ms) {
+        int k = recv(s, b, sizeof b, MSG_DONTWAIT);
+        if (k > 0) {
+            if (!*bytes) { int m = k < 63 ? k : 63; memcpy(first, b, (size_t)m); first[m] = 0; }
+            *bytes += (size_t)k;
+        } else if (k == 0) break;
+        else if (errno == EAGAIN || errno == EWOULDBLOCK) thd_sleep(5);
+        else break;
+    }
+    *took_ms = (uint32_t)(ms() - t0);
+    close(s);
+    if (sscanf(first, "HTTP/%*d.%*d %d", &code) != 1) code = 0;
+    return code;
+}
+
+/* the Quake III master's list: "\xff\xff\xff\xffgetserversResponse" then "\\" + 4 address + 2 port
+   bytes per server, "\\EOT" at the end of the last packet; read packet by packet */
+static void q3_master(struct in_addr m, int *pk, uint32_t *first, int *servers, uint8_t sv[8][6], int *nsv) {
+    *pk = 0; *first = 0; *servers = 0; *nsv = 0;
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) return;
+    struct sockaddr_in sa; memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET; sa.sin_port = htons(27950); sa.sin_addr = m;
+    static const char gs[] = "\xff\xff\xff\xffgetservers 68 empty full";
+    uint64_t t0 = ms();
+    if (sendto(s, gs, sizeof gs - 1, 0, (struct sockaddr *)&sa, sizeof sa) < 0) { close(s); return; }
+    static uint8_t a[1500];
+    static const char hdr[] = "\xff\xff\xff\xffgetserversResponse";
+    bool eot = false;
+    while (!eot && ms() - t0 < 4000) {
+        int k = recvfrom(s, a, sizeof a, MSG_DONTWAIT, NULL, NULL);
+        if (k <= 0) { thd_sleep(5); continue; }
+        if (!*pk) *first = (uint32_t)(ms() - t0);
+        (*pk)++;
+        if (k < (int)sizeof hdr - 1 || memcmp(a, hdr, sizeof hdr - 1)) continue;
+        for (int p = (int)sizeof hdr - 1; p < k && a[p] == '\\'; p += 7) {
+            if (p + 3 < k && !memcmp(a + p + 1, "EOT", 3)) { eot = true; break; }
+            if (p + 7 > k) break;
+            if (*nsv < 8) memcpy(sv[(*nsv)++], a + p + 1, 6);
+            (*servers)++;
+        }
+    }
+    close(s);
+}
+
+/* ---------- the network checks (the same for every path) ---------- */
+static const char *path_name = "?";
+static void net_checks(void) {
+    netif_t *n = net_default_dev;
+    if (!n || !n->ip_addr[0]) { result("net.addr", 'F', "no address"); return; }
+    memcpy(box_ip, n->dns[0] ? n->dns : n->gateway, 4);
+    bool dcnet = n->ip_addr[0] == 192 && n->ip_addr[1] == 168 && n->ip_addr[2] == 98;
+    result("net.addr", 'P', "%d.%d.%d.%d gw %d.%d.%d.%d dns %d.%d.%d.%d (%s)", n->ip_addr[0], n->ip_addr[1], n->ip_addr[2], n->ip_addr[3],
+           n->gateway[0], n->gateway[1], n->gateway[2], n->gateway[3], n->dns[0], n->dns[1], n->dns[2], n->dns[3],
+           dcnet ? "the Dreamcast network: the box maps it to a home address if it has one" : "a home or VPN address");
+    ping_test("ping.box.56", 56, 10);
+    ping_test("ping.box.512", 512, 5);
+    ping_test("ping.box.1400", 1400, 3);
+
+    /* DNS: the first answer goes upstream, the second comes from the box's cache */
+    static const char *MASTER = "master.id-q3a.games.sega.net";
+    struct in_addr m; uint32_t t1 = 0, t2 = 0;
+    bool r1 = resolve(MASTER, &m, &t1);
+    result("dns.first", r1 ? 'P' : 'F', "%s: %s in %lu ms", MASTER, r1 ? inet_ntoa(m) : "no answer", (unsigned long)t1);
+    struct in_addr m2; bool r2 = r1 && resolve(MASTER, &m2, &t2);
+    if (r1) result("dns.cached", r2 ? (t2 <= t1 ? 'P' : 'I') : 'F', "again: %s in %lu ms%s", r2 ? inet_ntoa(m2) : "no answer", (unsigned long)t2,
+                   r2 && t2 * 2 < t1 ? " (from the cache)" : "");
+    struct in_addr x; uint32_t t3 = 0;
+    bool r3 = resolve("dccheck-does-not-exist.dreamcast.online", &x, &t3);
+    result("dns.nxdomain", r3 ? 'F' : 'P', "%s in %lu ms", r3 ? "got an address for a name that does not exist" : "no such name, as it should", (unsigned long)t3);
+
+    /* Quake III: the master's server list over UDP, then each server's ping (getinfo) */
+    if (r1) {
+        int servers = 0, pk = 0; uint8_t sv[8][6]; int nsv = 0; uint32_t first = 0;
+        q3_master(m, &pk, &first, &servers, sv, &nsv);
+        if (!pk) result("q3.master", 'F', "no answer from the master in 4 s");
+        else result("q3.master", 'P', "%d packets, first after %lu ms, %d servers listed", pk, (unsigned long)first, servers);
+        int answered = 0; uint32_t best = 0, worst = 0;
+        for (int i = 0; i < nsv && i < 4; i++) {
+            struct in_addr s; memcpy(&s.s_addr, sv[i], 4);
+            int port = sv[i][4] << 8 | sv[i][5];
+            static const char gi[] = "\xff\xff\xff\xffgetinfo dccheck";
+            uint8_t b[1400]; uint32_t f2 = 0; int p2 = 0;
+            if (udp_ask(s, port, gi, sizeof gi - 1, b, sizeof b, 1500, &f2, &p2) > 0) {
+                answered++; if (!best || f2 < best) best = f2; if (f2 > worst) worst = f2;
+            }
+        }
+        if (nsv) result("q3.servers", answered ? 'P' : 'F', "%d of %d answered getinfo, %lu..%lu ms", answered, nsv < 4 ? nsv : 4, (unsigned long)best, (unsigned long)worst);
+        else result("q3.servers", 'S', "no servers listed to ask");
+    } else result("q3.master", 'S', "no address for the master");
+
+    /* NTP: UDP to the Internet */
+    struct in_addr ntp; uint32_t tn = 0;
+    if (resolve("pool.ntp.org", &ntp, &tn)) {
+        uint8_t q[48] = { 0x1b }, a[96]; uint32_t f = 0; int pk = 0;
+        int k = udp_ask(ntp, 123, q, sizeof q, a, sizeof a, 3000, &f, &pk);
+        result("udp.ntp", k >= 48 ? 'P' : 'F', k >= 48 ? "answer in %lu ms" : "no answer from %s", k >= 48 ? (unsigned long)f : 0ul, inet_ntoa(ntp));
+    } else result("udp.ntp", 'F', "pool.ntp.org: no address");
+
+    /* HTTP: the box's own page (TCP through the link), then the Internet */
+    struct in_addr box; memcpy(&box.s_addr, box_ip, 4);
+    for (int i = 0; i < 2; i++) {
+        size_t by = 0; uint32_t tk = 0;
+        int c = http(box, "box", "GET", "/", NULL, 0, &by, &tk, 20000);
+        result("tcp.box", c == 200 ? 'P' : 'F', "page: HTTP %d, %u bytes in %lu ms = %lu KB/s", c, (unsigned)by, (unsigned long)tk,
+               (unsigned long)(tk ? by / tk : 0));
+    }
+    struct in_addr web; uint32_t tw = 0;
+    if (resolve("dreamcast.online", &web, &tw)) {
+        size_t by = 0; uint32_t tk = 0;
+        int c = http(web, "dreamcast.online", "GET", "/", NULL, 0, &by, &tk, 20000);
+        result("tcp.internet", c > 0 ? 'P' : 'F', "dreamcast.online: HTTP %d, %u bytes in %lu ms", c, (unsigned)by, (unsigned long)tk);
+    } else result("tcp.internet", 'F', "dreamcast.online: no address");
+}
+
+/* ---------- the paths ---------- */
+static bool loaded_serial(void) { return dcload_type == DCLOAD_TYPE_SER; }
+
+static bool path_serial(void) {
+    if (loaded_serial()) { result("ser", 'S', "started through dcload-serial: the serial port is taken; start from a disc or SD"); return false; }
+    show(C_DIM, "serial: AT to the box at several rates...");
+    bool any = false;
+    static const int rates[] = { 115200, 57600, 230400, 115200 };
+    for (unsigned i = 0; i < sizeof rates / sizeof rates[0]; i++) any |= at_rate(rates[i]);
+    if (!any) { result("ser.dial", 'S', "the box never answered AT: is PPP over the cable on (page), the cable linked?"); return false; }
+    char got[96];
+    int d = at("ATDT555", "CONNECT", 10000, got, sizeof got);
+    result("ser.dial", d == 1 ? 'P' : 'F', "%.60s", got[0] ? got : "no answer");
+    if (d != 1) return false;
+    ppp_init();
+    if (ppp_scif_init(115200) < 0) { result("ppp", 'F', "ppp_scif_init failed"); return false; }
+    ppp_set_login("dream", "cast");
+    uint64_t t0 = ms();
+    int c = ppp_connect();
+    result("ppp.connect", c == 0 ? 'P' : 'F', "%s after %lu ms", c == 0 ? "up" : "failed", (unsigned long)(ms() - t0));
+    if (c != 0) return false;
+    net_init(0);                          /* after the call: the PPP interface has its address (no DHCP) */
+    return true;
+}
+static bool path_modem(void) {
+    show(C_DIM, "modem: dialling the box's USB modem...");
+    if (!modem_init()) { result("modem", 'S', "no modem in this Dreamcast"); return false; }
+    ppp_init();
+    int rate = 0; uint64_t t0 = ms();
+    int e = ppp_modem_init("111", 0, &rate);
+    result("modem.dial", e == 0 ? 'P' : 'F', e == 0 ? "connected at %d bps after %lu ms" : "no connection (%d) after %lu ms", e == 0 ? rate : e, (unsigned long)(ms() - t0));
+    if (e != 0) return false;
+    ppp_set_login("dream", "cast");
+    t0 = ms();
+    int c = ppp_connect();
+    result("ppp.connect", c == 0 ? 'P' : 'F', "%s after %lu ms", c == 0 ? "up" : "failed", (unsigned long)(ms() - t0));
+    if (c != 0) return false;
+    net_init(0);
+    return true;
+}
+static bool path_dhcp(const char *what) {
+    uint64_t t0 = ms();
+    int r = net_init(0);                  /* DHCP from the box, up to 60 s */
+    netif_t *n = net_default_dev;
+    bool ok = r == 0 && n && n->ip_addr[0];
+    result("dhcp", ok ? 'P' : 'F', "%s: %s after %lu ms", what, ok ? "address" : "no address", (unsigned long)(ms() - t0));
+    return ok;
+}
+static bool path_w5500(void) {
+    if (loaded_serial()) { result("w5500", 'S', "started through dcload-serial: the serial port is taken"); return false; }
+    show(C_DIM, "W5500 over the cable: looking...");
+    if (w5500_adapter_init(NULL, true) < 0) { result("w5500.found", 'F', "no W5500 answered on the serial port"); return false; }
+    result("w5500.found", 'P', "the cable answers as a W5500");
+    return path_dhcp("W5500");
+}
+static bool path_bba(void) {
+    if (dcload_type == DCLOAD_TYPE_IP) { result("bba", 'S', "started through dcload-ip: the adapter is taken"); return false; }
+    show(C_DIM, "broadband adapter: looking...");
+    if (bba_init() < 0) { result("bba.found", 'S', "no broadband adapter"); return false; }
+    result("bba.found", 'P', "broadband adapter found");
+    return path_dhcp("BBA");
+}
+
+/* ---------- the report ---------- */
+static char full[REP_LOG_MAX + 4096];
+static bool report_sent;
+static void send_report(const char *sec) {
+    if (!net_default_dev || !net_default_dev->ip_addr[0]) return;
+    size_t n = rep_full(&rep, full, sizeof full);
+    struct in_addr box; memcpy(&box.s_addr, box_ip, 4);
+    char p[48]; snprintf(p, sizeof p, "/api/dclog?sec=%s", sec);
+    size_t by = 0; uint32_t tk = 0;
+    int c = http(box, "box", "POST", p, full, n, &by, &tk, 15000);
+    report_sent = c == 200;
+    show(report_sent ? C_OK : C_BAD, report_sent ? "report on the box's page (Dreamcast test reports)" : "report could not be sent to the box (HTTP %d)", c);
+}
+
+static uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(REP_QR_MAXVER)], qtmp[qrcodegen_BUFFER_LEN_FOR_VERSION(REP_QR_MAXVER)];
+static char qtext[4096];
+static void show_qr(void) {
+    vid_clear(255, 255, 255);
+    if (!rep_qr(&rep, qr, qtmp, qtext, sizeof qtext)) { vid_clear(0, 0, 0); show(C_BAD, "the summary does not fit a QR code"); return; }
+    int n = qrcodegen_getSize(qr), scale = 456 / (n + 8);
+    if (scale > 6) scale = 6;
+    if (scale < 1) scale = 1;
+    int w = rep_qr_draw(qr, vram_s, 640, 12, (480 - (n + 8) * scale) / 2, scale);
+    int x = 12 + w + 8, y = 40;
+    char t[40];
+    snprintf(t, sizeof t, "%d passed", rep.pass); bfont_draw_str_ex(vram_s + y * 640 + x, 640, 0x0000, 0xFFFF, 16, true, t); y += 26;
+    snprintf(t, sizeof t, "%d failed", rep.fail); bfont_draw_str_ex(vram_s + y * 640 + x, 640, rep.fail ? C_BAD : 0x0000, 0xFFFF, 16, true, t); y += 26;
+    snprintf(t, sizeof t, "%d skipped", rep.skip); bfont_draw_str_ex(vram_s + y * 640 + x, 640, 0x0000, 0xFFFF, 16, true, t); y += 40;
+    bfont_draw_str_ex(vram_s + y * 640 + x, 640, 0x0000, 0xFFFF, 16, true, report_sent ? "page: yes" : "page: no"); y += 26;
+    bfont_draw_str_ex(vram_s + y * 640 + x, 640, 0x0000, 0xFFFF, 16, true, sd_saved ? "SD: yes" : "SD: no"); y += 40;
+    bfont_draw_str_ex(vram_s + y * 640 + x, 640, 0x7BEF, 0xFFFF, 16, true, "A: log"); y += 26;
+    bfont_draw_str_ex(vram_s + y * 640 + x, 640, 0x7BEF, 0xFFFF, 16, true, "Start: exit");
+}
+
+int main(int argc, char **argv) {
+    (void)argc; (void)argv;
+    dbgio_dev_select("null");            /* KOS's own messages must not go out of the serial port (PPP) */
+    vid_set_mode(DM_640x480, PM_RGB565);
+    vid_clear(0, 0, 0);
+    snprintf(title, sizeof title, "dccheck %s - DC-PicoLink test", DCC_BUILD);
+    show(C_TXT, "Pick what to test (SD card checks run first):");
+    show(C_TXT, " A  serial cable: AT, rates, PPP call");
+    show(C_TXT, " B  W5500 over the cable");
+    show(C_TXT, " X  Dreamcast modem -> USB modem on the box");
+    show(C_TXT, " Y  broadband adapter -> the box's wired port");
+    show(C_DIM, " Start  exit.  One network path per run:");
+    show(C_DIM, " reset the Dreamcast between paths.");
+    if (loaded_serial()) show(C_WARN, "loaded through dcload-serial: serial, W5500 and SD need a disc/SD start");
+    uint32_t b = wait_button(CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START);
+    if (b & CONT_START) return 0;
+    path_name = b & CONT_A ? "serial" : b & CONT_B ? "w5500" : b & CONT_X ? "modem" : "bba";
+    rep_init(&rep, DCC_BUILD, path_name);
+    show(C_TXT, "testing: %s", path_name);
+
+    if (!loaded_serial()) sd_checks(); else result("sd.init", 'S', "dcload-serial holds the serial port");
+    bool up = b & CONT_A ? path_serial() : b & CONT_B ? path_w5500() : b & CONT_X ? path_modem() : path_bba();
+    if (up) { net_checks(); send_report(path_name); }
+    else result("net", 'S', "the network path did not come up: no network checks, no report on the page");
+
+    /* hang up, then the report on the SD card where the serial port is free again */
+    if (b & (CONT_A | CONT_X)) ppp_shutdown();
+    if (!(b & CONT_B)) { size_t n = rep_full(&rep, full, sizeof full); sd_save_report(full, n); }
+    if (sd_saved) show(C_OK, "report saved: /sd/DCCHECK.TXT");
+
+    bool qr_view = true;
+    show_qr();
+    for (;;) {
+        uint32_t k = wait_button(CONT_A | CONT_START);
+        if (k & CONT_START) break;
+        qr_view = !qr_view;
+        if (qr_view) show_qr(); else { vid_clear(0, 0, 0); redraw(); }
+    }
+    return 0;
+}

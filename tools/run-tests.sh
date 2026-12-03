@@ -14,6 +14,19 @@ for t in test_w5500 test_w5500_recv test_sd test_sd_detect test_sense test_pubip
         echo "FAIL $t"; tail -20 "$out/$t.log" 2>/dev/null; fail=1
     fi
 done
+# dccheck: the stand-alone Dreamcast test of a DC-PicoLink: syntax check of the program against stub
+# headers, then the report and QR code on the host (decoded again when python3 has zxingcpp)
+if [ -z "${1:-}" ]; then
+dcc=../tools/dccheck
+if gcc -fsyntax-only -Wall -Wextra -std=gnu11 -I$dcc/stub -I$dcc $dcc/dccheck.c 2> "$out/dcc.log"; then echo "PASS dccheck KOS-path syntax"; else echo "FAIL dccheck syntax"; cat "$out/dcc.log"; fail=1; fi
+if gcc -O1 -Wall -I$dcc $dcc/test_report.c $dcc/qrcodegen.c -o "$out/test_report" && (cd "$out" && ./test_report qr.pgm > rep.log); then
+    msg=$(tail -1 "$out/rep.log")
+    if python3 -c "import zxingcpp, cv2" 2>/dev/null; then
+        if python3 -c "import zxingcpp,cv2,sys; i=cv2.imread('$out/qr.pgm',0); t=open('$out/qr.txt').read(); r=zxingcpp.read_barcodes(i); sys.exit(0 if r and r[0].text==t else 1)"; then msg="$msg; decoded back"; else echo "FAIL dccheck QR does not decode"; fail=1; fi
+    fi
+    echo "PASS dccheck report: $msg"
+else echo "FAIL dccheck report"; cat "$out/rep.log" 2>/dev/null; fail=1; fi
+fi
 # dctest: Dreamcast test tool: syntax check of the KOS path against stub headers, then the Python
 # host tool against the host build of the DC program (serial, baud switching, UDP, TCP; ~1 min)
 if [ -z "${1:-}" ]; then   # once per CI run: the first call has no build dir

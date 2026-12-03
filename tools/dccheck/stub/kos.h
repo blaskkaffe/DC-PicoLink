@@ -1,0 +1,37 @@
+/* Stand-ins for the KallistiOS declarations dccheck uses (signatures copied from KallistiOS at the commit the CI pins): a syntax check without KOS. */
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include <string.h>
+#include <stddef.h>
+#define KOS_INIT_FLAGS(x) int kos_init_flags_dummy
+#define INIT_DEFAULT 0
+uint64_t timer_ms_gettime64(void);
+void thd_sleep(int ms);
+extern uint16_t *vram_s;
+#define BFONT_HEIGHT 24
+void bfont_draw_str_ex(void *b, uint32_t width, uint32_t fg, uint32_t bg, uint8_t bpp, bool opaque, const char *str);
+typedef struct maple_device maple_device_t;
+typedef struct { uint32_t buttons; } cont_state_t;
+#define MAPLE_FUNC_CONTROLLER 1
+maple_device_t *maple_enum_type(int n, uint32_t func);
+void *maple_dev_status(maple_device_t *d);
+#define CONT_A 4
+#define CONT_B 2
+#define CONT_X 0x400
+#define CONT_Y 0x200
+#define CONT_START 8
+typedef int file_t;
+#define O_DIR 0x1000
+file_t fs_open(const char *fn, int mode);
+void *fs_readdir(file_t f);
+int fs_close(file_t f);
+typedef struct kos_blockdev kos_blockdev_t;
+struct kos_blockdev { int x; };
+void vid_set_mode(int dm, int pm);
+void vid_clear(uint8_t r, uint8_t g, uint8_t b);
+#define DM_640x480 1
+#define PM_RGB565 1
+int dbgio_dev_select(const char *name);
