@@ -185,6 +185,14 @@ static void on_client(int via, int ls, int us) {
     if (!k && (k = dnc_lookup(&cache, &q, buf, now_ms(), out, sizeof out))) { cnt.cached++; cnt.fwd--; }   /* asked before: at once */
     if (k) { sendto(ls, out, k, 0, (struct sockaddr *)&from, fl); return; }
 
+    /* the same question again (KallistiOS asks every 500 ms, four times): still waiting for the
+       first server, so ask the second one now instead of starting over */
+    for (int i = 0; i < PENDING; i++) {
+        if (!pend[i].used || pend[i].cid != q.id || pend[i].via != via || pend[i].client.sin_port != from.sin_port ||
+            pend[i].client.sin_addr.s_addr != from.sin_addr.s_addr) continue;
+        if (pend[i].tries == 1) { dnc_rtt(&cache, pend[i].up, DNC_SLOW_MS); send_up(us, i); }
+        return;
+    }
     int slot = -1;
     for (int i = 0; i < PENDING && slot < 0; i++) if (!pend[i].used) slot = i;
     if (slot < 0) {                                         /* full: reuse the oldest */
@@ -270,7 +278,7 @@ static void dns_task(void *arg) {
         for (int i = 0; i < PENDING; i++) {
             if (!pend[i].used) continue;
             uint32_t age = t - pend[i].ms;
-            if (pend[i].tries == 1 && age > 1500) { dnc_rtt(&cache, pend[i].up, DNC_SLOW_MS); send_up(us, i); }   /* the second server; the first counts as slow */
+            if (pend[i].tries == 1 && age > 800) { dnc_rtt(&cache, pend[i].up, DNC_SLOW_MS); send_up(us, i); }   /* the second server; the first counts as slow */
             else if (age > 3500) pend[i].used = false;                   /* the Dreamcast asks again */
         }
     }

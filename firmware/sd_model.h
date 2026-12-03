@@ -32,7 +32,11 @@
 #define SD_SLOT_HDR  3                       /* FF FF FE */
 #define SD_SLOT_LEN  (SD_SLOT_HDR + 512 + 2) /* + data + CRC16 */
 #ifndef SD_WR_SLOTS
+#if defined(DC_SD_WRITE_AHEAD) && !DC_SD_WRITE_AHEAD
+#define SD_WR_SLOTS  1                       /* test build (-DDC_SD_WRITE_AHEAD=0): one block at a time, as before the ring */
+#else
 #define SD_WR_SLOTS  4                       /* written blocks the Dreamcast may be ahead of the card (2 KB) */
+#endif
 #endif
 
 typedef struct {

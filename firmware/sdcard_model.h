@@ -346,7 +346,12 @@ static inline bool sdl_src_poll(sdl_src_t *s, sdl_card_t *c, int max_blocks) {
         uint32_t lba = sd_wr_lba(seq);
         const uint8_t *d = sd_wr_data(seq);
         s->wr_sent = seq;
-        if (lba >= sd.blocks || (!sdl_wstream_write(c, lba, d) && !sdl_write(c, lba, d))) { sd.wr_ack = seq; return lba >= sd.blocks; }
+#if SD_WR_SLOTS > 1
+        bool wrote = sdl_wstream_write(c, lba, d) || sdl_write(c, lba, d);
+#else
+        bool wrote = sdl_write(c, lba, d) || sdl_write(c, lba, d);      /* no write-ahead: CMD24 per block, as before the ring */
+#endif
+        if (lba >= sd.blocks || !wrote) { sd.wr_ack = seq; return lba >= sd.blocks; }
         s->wr_out = true;
         return true;
     }
