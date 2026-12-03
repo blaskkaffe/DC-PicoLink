@@ -58,6 +58,8 @@ typedef struct {
        last one core0 has put on the card (or the Pi) */
     volatile uint32_t wr_seq;
     volatile uint32_t wr_ack;
+    volatile uint32_t wr_flush;     /* core1: the Dreamcast finished writing (stop token, or a CMD24 block): it waits busy until settled */
+    volatile uint8_t  src_busy;     /* core0's card source: a write run open or the card programming (0 = settled; the Pi path never sets it) */
     uint32_t wr_lbas[SD_WR_SLOTS];
     uint8_t wr_ring[SD_WR_SLOTS][514];  /* data + CRC as received */
 } sd_shared_t;
@@ -95,6 +97,7 @@ enum { SDS_CMD, SDS_WR_TOKEN, SDS_WR_DATA };
 
 typedef struct {
     uint8_t  state, n, idle, app, multi, busy, rd_active, rd_dma;
+    uint8_t  hold;                  /* busy until every written block is on the card and the card settled (not just room in the ring) */
     uint8_t  cmd[6];
     uint32_t wr_lba, rd_sent, rd_count;
     uint16_t wr_idx;
@@ -240,7 +243,11 @@ static inline void sd_rx(uint8_t b) {
                 sd.wr_lbas[sd.wr_seq % SD_WR_SLOTS] = sdc.wr_lba;
                 __sync_synchronize();
                 sd.wr_seq++;
-                if (sd_wr_room()) {                 /* room for the next: no busy phase (core0 writes it meanwhile) */
+                if (!sdc.multi) {                   /* CMD24: busy until it is on the card, as a card does (KallistiOS reads right
+                                                       after, and gives a read 100 ms: a block still waiting in the ring made it fail) */
+                    sdc.hold = 1;
+                    sd.wr_flush++;
+                } else if (sd_wr_room()) {          /* in a CMD25 run, room for the next: no busy phase (core0 writes it meanwhile) */
                     sdc.busy = 0;
                     SD_FILL(0xFF);
                 }
@@ -266,7 +273,14 @@ static inline void sd_rx(uint8_t b) {
             sdc.state = SDS_WR_DATA;
             return;
         }
-        if (b == 0xFD) { sdc.state = SDS_CMD; return; }   /* stop token */
+        if (b == 0xFD) {                            /* stop token: busy until the whole run is on the card (dccheck: reads
+                                                       right after a run failed while blocks still waited) */
+            sdc.state = SDS_CMD;
+            sdc.busy = 1; sdc.hold = 1;
+            sd.wr_flush++;
+            SD_FILL(0x00);
+            return;
+        }
         if ((b & 0xC0) != 0x40) return;
         sdc.state = SDS_CMD;
         __attribute__((fallthrough));               /* a command */
@@ -281,8 +295,8 @@ static inline void sd_rx(uint8_t b) {
 
 /* Call often: streams fetched blocks, ends busy once the Pi confirmed a write. */
 static inline void sd_poll(void) {
-    if (sdc.busy && sd_wr_room()) {
-        sdc.busy = 0;
+    if (sdc.busy && (sdc.hold ? sd.wr_ack == sd.wr_seq && !sd.src_busy : sd_wr_room())) {
+        sdc.busy = 0; sdc.hold = 0;
         SD_FILL(0xFF);
     }
     if (!sdc.rd_active || SD_DMA_BUSY()) return;

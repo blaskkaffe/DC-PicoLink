@@ -314,12 +314,17 @@ static inline bool sdl_write_busy(sdl_card_t *c) { return sdl_write_busy_t(c, 0)
 typedef struct {
     uint32_t gen, start, count, ready;
     uint32_t wr_sent;           /* last wr_seq taken */
+    uint32_t flush_seen;        /* the last sd.wr_flush acted on */
     bool wr_out;
 } sdl_src_t;
+/* tell core1 whether the card is settled (no write run open, not programming) */
+static inline void sdl__pub(const sdl_src_t *s, const sdl_card_t *c) { sd.src_busy = (uint8_t)(c->wstreaming || c->busy || s->wr_out); }
 
 static inline void sdl_src_attach(sdl_src_t *s, sdl_card_t *c) {
     memset(s, 0, sizeof *s);
     s->wr_sent = sd.wr_seq;
+    s->flush_seen = sd.wr_flush;
+    sd.src_busy = 0;
     s->gen = sd.rd_gen;
     sd.rd_ready = (s->gen & 0xFFFF) << 16;
     sd.blocks = c->blocks & ~1023u;                  /* whole 512 KiB units (CSD of the emulation) */
@@ -331,12 +336,13 @@ static inline void sdl_src_attach(sdl_src_t *s, sdl_card_t *c) {
 /* returns false when the card stopped answering (the caller detaches it) */
 static inline bool sdl_src_poll(sdl_src_t *s, sdl_card_t *c, int max_blocks) {
     /* a written block first: the Dreamcast waits (busy) until it is acknowledged */
+    uint32_t fl = sd.wr_flush;
     if (s->wr_out) {
         bool stuck = false;
-        if (sdl_write_busy_t(c, &stuck)) return true;
+        if (sdl_write_busy_t(c, &stuck)) { sdl__pub(s, c); return true; }
         s->wr_out = false;
         sd.wr_ack = s->wr_sent;
-        if (stuck) return false;                      /* never finished: treat the card as gone (the Dreamcast is not left waiting) */
+        if (stuck) { sd.src_busy = 0; return false; } /* never finished: treat the card as gone (the Dreamcast is not left waiting) */
     }
     if (sd.wr_seq != s->wr_sent) {
         /* the next written block in order (the Dreamcast may be up to SD_WR_SLOTS ahead):
@@ -347,16 +353,26 @@ static inline bool sdl_src_poll(sdl_src_t *s, sdl_card_t *c, int max_blocks) {
         const uint8_t *d = sd_wr_data(seq);
         s->wr_sent = seq;
 #if SD_WR_SLOTS > 1
-        bool wrote = sdl_wstream_write(c, lba, d) || sdl_write(c, lba, d);
+        /* the last block before the Dreamcast stops (a CMD24, or the end of its run): one CMD24, no run to end */
+        bool last = fl != s->flush_seen && seq == sd.wr_seq && !c->wstreaming;
+        bool wrote = last ? (sdl_write(c, lba, d) || sdl_write(c, lba, d)) : (sdl_wstream_write(c, lba, d) || sdl_write(c, lba, d));
 #else
         bool wrote = sdl_write(c, lba, d) || sdl_write(c, lba, d);      /* no write-ahead: CMD24 per block, as before the ring */
 #endif
-        if (lba >= sd.blocks || !wrote) { sd.wr_ack = seq; return lba >= sd.blocks; }
+        if (lba >= sd.blocks || !wrote) { sd.wr_ack = seq; sdl__pub(s, c); return lba >= sd.blocks; }
         s->wr_out = true;
+        sdl__pub(s, c);
         return true;
     }
-    /* nothing more to write for a while: end the run (the next write or read would anyway) */
+    /* the Dreamcast stopped writing (and waits busy): end the run now; or after 20 ms without writes */
+    if (fl != s->flush_seen) { s->flush_seen = fl; sdl_wstream_stop(c); }
     if (c->wstreaming && (uint32_t)(SDL_NOW_US() - c->ws_last) > 20000u) sdl_wstream_stop(c);
+    if (c->busy) {                                    /* programming after a run ended: wait without blocking */
+        bool stuck = false;
+        if (sdl_write_busy_t(c, &stuck)) { sdl__pub(s, c); return true; }
+        if (stuck) { sd.src_busy = 0; return false; }
+    }
+    sdl__pub(s, c);
     uint32_t g = sd.rd_gen;
     if (g != s->gen) {
         __sync_synchronize();
@@ -386,5 +402,6 @@ static inline void sdl_src_detach(sdl_src_t *s, sdl_card_t *c) {
     sd.present = 0;
     if (sd.wr_ack != sd.wr_seq) sd.wr_ack = sd.wr_seq;   /* don't hang the Dreamcast */
     s->wr_out = false;
+    sd.src_busy = 0;
 }
 #endif
