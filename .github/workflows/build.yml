@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:        # Actions tab -> build -> Run workflow (any branch)
+    inputs:
+      publish:
+        description: 'Also push every built file to the ci-binaries branch (a plain git branch: fetchable where artifact downloads are not)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # releases on tags
@@ -177,3 +182,21 @@ jobs:
         run: |
           ls -l dist
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "DC-PicoLink $GITHUB_REF_NAME" --generate-notes
+
+  publish:
+    needs: [build, dctest, esp32]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.publish && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: pub
+      - name: Push to the ci-binaries branch
+        run: |
+          cd pub
+          echo "Built from ${GITHUB_REF_NAME} at ${GITHUB_SHA} (run ${GITHUB_RUN_ID})" > BUILT-FROM.txt
+          ls -lR
+          git init -q -b ci-binaries
+          git -c user.name=ci -c user.email=ci@example.invalid add -A
+          git -c user.name=ci -c user.email=ci@example.invalid commit -q -m "Files of ${GITHUB_SHA} (${GITHUB_REF_NAME})"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-binaries:ci-binaries
