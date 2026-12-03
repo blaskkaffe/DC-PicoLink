@@ -34,6 +34,10 @@
 typedef struct {
     bool present, sdhc, busy;
     bool streaming;             /* a CMD18 is running; CS stays low between calls */
+    bool wstreaming;            /* a CMD25 is running: the Dreamcast's blocks in a row go into one write */
+    uint32_t ws_next;           /* the block it takes next */
+    uint32_t ws_last;           /* when the last block went in (SDL_NOW_US) */
+    uint32_t wstreams;          /* CMD25s started */
     uint32_t st_next;           /* the block it delivers next */
     uint32_t busy_since;        /* when the last write started programming */
     uint32_t blocks;            /* 512-byte blocks */
@@ -160,8 +164,23 @@ static inline bool sdl_get_block(uint8_t *dst) {
     return true;
 }
 
-/* end a running CMD18 (before any other command) */
-static inline void sdl_stream_stop(sdl_card_t *c) {
+/* end a running CMD25: wait for the last block's programming, then the stop token (the card is
+   busy again after it; the next command waits for that in sdl_cmd). Every block written so far is
+   already on the card: the token only ends the run. */
+static inline void sdl_wstream_stop(sdl_card_t *c) {
+    if (!c->wstreaming) return;
+    c->wstreaming = false;
+    SDL_CS(true);
+    sdl_ready(250);
+    SDL_XFER(0xFD);
+    SDL_XFER(0xFF);
+    c->busy = true;
+    c->busy_since = SDL_NOW_US();
+    sdl_deselect();
+}
+
+/* end a running CMD18 only */
+static inline void sdl__rstream_stop(sdl_card_t *c) {
     if (!c->streaming) return;
     c->streaming = false;
     SDL_CS(true);
@@ -169,6 +188,11 @@ static inline void sdl_stream_stop(sdl_card_t *c) {
     sdl_cmd(12, 0);
     sdl_ready(250);                                  /* busy after the stop */
     sdl_deselect();
+}
+/* end whatever run is going (before any other command) */
+static inline void sdl_stream_stop(sdl_card_t *c) {
+    sdl__rstream_stop(c);
+    sdl_wstream_stop(c);
 }
 
 /* Read one block (CMD17): dst gets 512 data bytes and the card's 2 CRC bytes. A block with
@@ -194,6 +218,7 @@ static inline bool sdl_read(sdl_card_t *c, uint32_t lba, uint8_t *dst) {
    else starts one there. CS stays low between calls. false = start the run over with
    sdl_read (the stream is stopped). */
 static inline bool sdl_stream_read(sdl_card_t *c, uint32_t lba, uint8_t *dst) {
+    sdl_wstream_stop(c);
     if (c->streaming && c->st_next != lba) sdl_stream_stop(c);
     if (!c->streaming) {
         SDL_CS(true);
@@ -227,6 +252,43 @@ static inline bool sdl_write(sdl_card_t *c, uint32_t lba, const uint8_t *data) {
     sdl_deselect();                                   /* the card stays busy by itself */
     c->busy = true;
     c->busy_since = SDL_NOW_US();
+    c->writes++;
+    return true;
+}
+
+/* Write the block lba of a run (CMD25): continues the running one when lba is the next block,
+   else starts one there. Like sdl_write, the card programs afterwards (c->busy: poll
+   sdl_write_busy_t before the next). false = refused (the run is stopped; try sdl_write). */
+static inline bool sdl_wstream_write(sdl_card_t *c, uint32_t lba, const uint8_t *data) {
+    sdl__rstream_stop(c);
+    if (c->wstreaming && c->ws_next != lba) sdl_wstream_stop(c);
+    SDL_CS(true);
+    if (!c->wstreaming) {
+        c->cmds++;
+        uint8_t r = sdl_cmd(25, c->sdhc ? lba : lba * 512u);
+        if (r != 0x00) { sdl_deselect(); c->errors++; c->last_r1 = r; return false; }
+        c->wstreaming = true;
+        c->ws_next = lba;
+        c->wstreams++;
+    } else if (!sdl_ready(250)) {                     /* the last block still programming: stuck */
+        sdl_deselect(); c->errors++;
+        sdl_wstream_stop(c);
+        return false;
+    }
+    SDL_XFER(0xFF);
+    SDL_XFER(0xFC);
+    SDL_WRITE(data, 512);
+    SDL_XFER(0xFF); SDL_XFER(0xFF);                  /* CRC: not checked in SPI mode */
+    uint8_t resp = SDL_XFER(0xFF);
+    if ((resp & 0x1F) != 0x05) {
+        sdl_deselect(); c->errors++; c->last_r1 = resp;
+        sdl_wstream_stop(c);
+        return false;
+    }
+    sdl_deselect();
+    c->busy = true;
+    c->busy_since = c->ws_last = SDL_NOW_US();
+    c->ws_next++;
     c->writes++;
     return true;
 }
@@ -277,14 +339,19 @@ static inline bool sdl_src_poll(sdl_src_t *s, sdl_card_t *c, int max_blocks) {
         if (stuck) return false;                      /* never finished: treat the card as gone (the Dreamcast is not left waiting) */
     }
     if (sd.wr_seq != s->wr_sent) {
-        uint32_t seq = sd.wr_seq;
+        /* the next written block in order (the Dreamcast may be up to SD_WR_SLOTS ahead):
+           blocks in a row share one CMD25 on the card; one CMD24 retry before giving up */
+        uint32_t seq = s->wr_sent + 1;
         __sync_synchronize();
+        uint32_t lba = sd_wr_lba(seq);
+        const uint8_t *d = sd_wr_data(seq);
         s->wr_sent = seq;
-        /* one retry: a single refused write would otherwise drop the card (and the block) */
-        if (sd.wr_lba >= sd.blocks || (!sdl_write(c, sd.wr_lba, sd.wr_buf) && !sdl_write(c, sd.wr_lba, sd.wr_buf))) { sd.wr_ack = seq; return sd.wr_lba >= sd.blocks; }
+        if (lba >= sd.blocks || (!sdl_wstream_write(c, lba, d) && !sdl_write(c, lba, d))) { sd.wr_ack = seq; return lba >= sd.blocks; }
         s->wr_out = true;
         return true;
     }
+    /* nothing more to write for a while: end the run (the next write or read would anyway) */
+    if (c->wstreaming && (uint32_t)(SDL_NOW_US() - c->ws_last) > 20000u) sdl_wstream_stop(c);
     uint32_t g = sd.rd_gen;
     if (g != s->gen) {
         __sync_synchronize();
