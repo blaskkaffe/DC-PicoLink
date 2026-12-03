@@ -50,6 +50,13 @@ menu "DC-PicoLink ESP32"
     config DCL_AP_PASSWORD
         string "Password of the setup Wi-Fi (8+ characters, empty = open)"
         default "dreamcast"
+    config DCL_LED_GPIO
+        int "GPIO of the board's RGB LED (WS2812; -1 = none)"
+        default 48
+        help
+            The ESP32-S3 SuperMini's (and DevKitM's) RGB LED is on GPIO48. It shows how the Dreamcast is
+            connected (leds_model.h). The red LED next to it is the power LED; a blinking one is the
+            battery charger's, which blinks when no battery is connected: neither can be switched.
     config DCL_USB_MODEM
         bool "USB modem on this board's USB socket (the Dreamcast's own modem calls it, as with a DreamPi)"
         default n

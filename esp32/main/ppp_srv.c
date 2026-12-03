@@ -180,6 +180,7 @@ static void sq_sent(size_t n) { (void)n; }
 #endif
 
 static err_t ppp_output_to_dc(struct netif *nif, struct pbuf *p, const ip4_addr_t *dst) {
+    leds_dc_data++;
     ipf_in.public_ip = pubip_get(); ipf_in.dnat = dnat_rules();
     if (carrier != 0) {                                        /* the USB modem has its own buffer */
         if (p->len == p->tot_len) ipf_to_dc(&ipf_in, (uint8_t *)p->payload, p->len);
@@ -440,6 +441,14 @@ static void ctl_task(void *arg) {
         }
     }
 }
+
+/* the LED: which line a call is on, and whether it is still being set up */
+int ppp_led_way(bool *setting_up) {
+    bool call = st == ST_DCNET || (st == ST_PPP && pcb);
+    if (setting_up) *setting_up = call && st == ST_PPP && !up;
+    return call ? (carrier == 1 ? 2 : 1) : 0;
+}
+uint32_t ppp_frames_in(void) { return flt.frames; }
 
 size_t net_info_json(char *out, size_t cap) {
     uint32_t q, fwd, ovr, nx, ok, fail; int n_ovr, n_up; char last[128];

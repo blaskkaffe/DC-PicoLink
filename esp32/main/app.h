@@ -165,6 +165,11 @@ struct netif *ppp_dc_netif(void);                        /* the PPP call's inter
 bool ppp_dc_lanmode(void);                               /* this call gives the Dreamcast its home address (dclan.c) */
 struct netif *dc_eth_netif(void);
 struct netif *wired_dc_netif(void);
+void leds_start(void);                                   /* leds.c: the RGB LED (leds_model.h) */
+extern volatile uint32_t leds_dc_data;                    /* bumped wherever the Dreamcast's data passes (the LED's blinks) */
+int ppp_led_way(bool *setting_up);                        /* ppp_srv.c: 0 no call, 1 serial cable, 2 USB modem */
+uint32_t ppp_frames_in(void);                             /* ppp_srv.c: PPP frames from the Dreamcast */
+bool wired_dc_active(void);                               /* wired.c: a Dreamcast on the BBA socket, heard in the last 30 s */
 void dcfix_tick(void);                                   /* dcfix.c: proxy ARP and direct delivery for a Dreamcast with a fixed address of any network */
 void dcfix_counts(uint32_t *answered, uint32_t *learnt);
 bool dcside_is_dc(uint32_t host_order);                  /* dc_eth.c: an address a connected Dreamcast has (192.168.98.x or its fixed one) */

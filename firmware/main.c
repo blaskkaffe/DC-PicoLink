@@ -180,6 +180,7 @@ static bool usb_link;                            /* the USB host is an ESP32 usi
 static inline bool usb_pc(void) { return tud_mounted() && !usb_link; }
 static inline bool ser_to_link(void) { return link_up && !tud_cdc_connected(); }
 #include "usbnet_model.h"
+#include "leds_model.h"
 static un_t usbnet;                              /* does the computer on USB serve the Dreamcast's network (usbnet_model.h) */
 static inline bool eth_to_usb(void) { return usb_pc() && usbnet.to_usb; }
 static inline bool eth_to_link(void) { return link_up && !eth_to_usb(); }
@@ -1508,10 +1509,11 @@ static void lspi_task(uint32_t now) {
 #endif
 
 #if DC_LINK_SPI
-/* The RP2040-Zero's RGB LED (WS2812 on GPIO16): a sign of life without USB.
-   red blink = running, nothing from the ESP32; yellow blink = transactions/data from the ESP32 but no
-   good packet (damaged); green = link up; blue = link up and the Dreamcast is on.
-   Bit-banged (no PIO state machine is free), 24 bits with interrupts off (~30 us), only on a change. */
+/* The RP2040-Zero's RGB LED (WS2812 on GPIO16): what the Dreamcast does, the same colours as the
+   ESP32's LED (leds_model.h): blue serial, cyan W5500, magenta SD card, green Dreamcast off, a short
+   dark blink when its data passes; red flash = no link to the ESP32, orange flash = a damaged link.
+   Bit-banged (no PIO state machine is free), 24 bits with core0's interrupts off (~30 us), only on
+   a change: at most ~12 changes a second while data flows (core1's W5500/SD paths never wait on it). */
 #define PIN_LED 16
 static void led_put(uint32_t grb) {
     uint32_t c = clock_get_hz(clk_sys) / 1000000u;           /* cycles per us */
@@ -1537,14 +1539,15 @@ static void led_task(void) {
     if (now - last_us < 20000u) return;                       /* also keeps the >280 us reset gap */
     last_us = now;
     /* without the link: is anything arriving? (transactions clocked, or damaged packets) */
-    static uint32_t seen_x, seen_bad, active_until;
+    static uint32_t seen_x, seen_bad, active_until, seen_sd, sd_until;
     uint32_t bad = link_rx.crc_bad + link_rx.cobs_bad + link_rx.bad_hdr + link_rx.too_long;
     if (lspi_xfers != seen_x || bad != seen_bad) { seen_x = lspi_xfers; seen_bad = bad; active_until = now + 1500000u; }
-    bool traffic = (int32_t)(active_until - now) > 0;
-    uint32_t want;
-    if (!link_up) want = (now / 100000u) % 10u == 0 ? (traffic ? 0x101000u : 0x001000u) : 0;   /* GRB: yellow = data but no good packet, red = nothing */
-    else if (dc_mode != MODE_OFFLINE) want = 0x000010u;          /* blue */
-    else want = 0x100000u;                                       /* green */
+    if (spi_stats.sd_frames != seen_sd) { seen_sd = spi_stats.sd_frames; sd_until = now + 300000u; }
+    bool traffic = (int32_t)(active_until - now) > 0, sd_recent = (int32_t)(sd_until - now) > 0;
+    static led_act_t act;
+    uint32_t data = rx_rd + ser_in_rd + net_in + net_out + spi_stats.sd_frames;   /* serial bytes both ways, network frames, SD commands */
+    bool dark = led_act_dark(&act, data, now / 1000u);
+    uint32_t want = led_grb(led_cable(link_up, traffic, dc_mode, sd_recent, dark, now / 1000u));
     if (want != shown) { led_put(want); shown = want; }
 }
 #else
