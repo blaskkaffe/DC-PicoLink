@@ -18,6 +18,7 @@
  * and DreamPi's address swaps (iptables -t nat PREROUTING -d A -j DNAT --to B: the AFO patch and
  * the rules of dnat.txt): a packet from the Dreamcast to A goes to B instead, and the answers
  * from B reach the Dreamcast as if they came from A (ipf_dnat_t, set in ipf_t.dnat).
+ * and BBA Link's DNS rule: every DNS question goes to this box (dnsredir_model.h, ipf_t.dnr).
  * ipf_packet() handles packets from the Dreamcast, ipf_to_dc() packets going to it.
  */
 #pragma once
@@ -25,6 +26,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
+#include "dnsredir_model.h"
 
 #define IPF_SYN_SLOTS  8
 #define IPF_TTL_OUT    65
@@ -42,6 +44,8 @@ typedef struct {
     uint32_t gamespy_fixed, voip_fixed, k2_fixed, daytona_fixed;
     uint16_t mss_max;                         /* clamp TCP's MSS in SYNs to this (0 = off; the slow lines' switch) */
     uint32_t mss_clamped;
+    dnr_t *dnr;                               /* DNS questions to any server answered by this box (dnsredir_model.h); NULL = off */
+    uint32_t dns_box;                         /* this box's DNS address on the interface (host order); 0 = not known yet */
 } ipf_t;
 
 static inline uint16_t ipf__sum(const uint8_t *p, size_t n) {
@@ -228,6 +232,7 @@ static inline bool ipf_packet(ipf_t *h, uint8_t *ip, size_t n, uint32_t now_ms) 
     if (((ip[6] & 0x1F) | ip[7]) == 0) ipf__voip(h, ip, ihl, n, true);
     ipf__mss(h, ip, ihl, n);
     ipf__dnat(h, ip, ihl, n, true);
+    dnr_in(h->dnr, ip, n, h->dns_box, now_ms);
     if (ip[8] != IPF_TTL_OUT) {
         ip[8] = IPF_TTL_OUT;
         ip[10] = ip[11] = 0;
@@ -292,6 +297,7 @@ static inline void ipf_to_dc(ipf_t *h, uint8_t *ip, size_t n) {
     if (n < 20 || (ip[0] >> 4) != 4) return;
     size_t ihl = (size_t)(ip[0] & 15) * 4;
     if (ihl < 20 || ihl > n) return;
+    dnr_out(h->dnr, ip, n, h->dns_box);
     ipf__dnat(h, ip, ihl, n, false);
     if (((ip[6] & 0x1F) | ip[7]) != 0) return;
     size_t tot = (size_t)(ip[2] << 8 | ip[3]);

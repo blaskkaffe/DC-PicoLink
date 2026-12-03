@@ -1,5 +1,6 @@
 /* DC-PicoLink ESP32 side: shared declarations */
 #pragma once
+#include "dnsredir_model.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -130,6 +131,10 @@ int dns_tcp_ask(uint32_t server_host_order, const uint8_t *q, size_t qn, uint8_t
 void dnsd_use_tcp(bool on);                             /* the router fakes UDP DNS answers: forward over TCP */
 bool dnsd_tcp(void);
 void dnsd_set_listen(int which, bool on, uint32_t ip_host_order);   /* 0 = PPP call, 1 = Ethernet side, 2 = wired port (BBA) */
+dnr_t *dnsd_redirect_table(void);                         /* dnsd.c: the DNS rule's table, for the packet filters */
+bool dnsd_redirect_on(void);
+void dnsd_set_redirect(bool on);
+void dnsd_redirect_counts(uint32_t *redirected, uint32_t *answered);
 void dnsd_info(uint32_t *q, uint32_t *fwd, uint32_t *ovr, uint32_t *nx, int *n_ovr, int *n_up, char *last, size_t cap);
 /* dcnow.c: DCNow! reports */
 void dcnow_start(void);
@@ -160,6 +165,9 @@ struct netif *ppp_dc_netif(void);                        /* the PPP call's inter
 bool ppp_dc_lanmode(void);                               /* this call gives the Dreamcast its home address (dclan.c) */
 struct netif *dc_eth_netif(void);
 struct netif *wired_dc_netif(void);
+void dcfix_tick(void);                                   /* dcfix.c: proxy ARP and direct delivery for a Dreamcast with a fixed address of any network */
+void dcfix_counts(uint32_t *answered, uint32_t *learnt);
+bool dcside_is_dc(uint32_t host_order);                  /* dc_eth.c: an address a connected Dreamcast has (192.168.98.x or its fixed one) */
 void dpbba_start(void);                                  /* dpbba.c: answers DreamPi BBA Link's "DPBBA?" (UDP 9998) on the Dreamcast side */
 uint32_t dpbba_asked(void);
 struct netif *vpn_netif(void);                           /* the tunnel, NULL when down */

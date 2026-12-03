@@ -38,6 +38,8 @@
 struct netif;
 struct ip4_addr;
 struct netif *sim_route_src(const struct ip4_addr *src, const struct ip4_addr *dest);
+const struct ip4_addr *sim_gw(struct netif *n, const struct ip4_addr *dest);
+#define LWIP_HOOK_ETHARP_GET_GW(netif, dest) sim_gw((netif), (dest))
 /* names ESP-IDF's copy of lwIP expects */
 #define ESP_LWIP_DHCP_FINE_TIMERS_ONDEMAND  0
 #define ESP_LWIP_IGMP_TIMERS_ONDEMAND       0

@@ -41,7 +41,8 @@
 
 static volatile uint32_t lan_this, lan_dc;        /* picked addresses (host order), 0 = none */
 static struct netif *volatile up_nif;             /* the uplink they belong to */
-static uint32_t up_ip, up_gw;                     /* the uplink's address/gateway at the pick (host order) */
+static uint32_t up_ip, up_gw, up_mask;            /* the uplink's address/gateway/mask at the pick (host order) */
+static volatile uint32_t picked_dc;               /* the pick, while a Dreamcast's own fixed home address stands in for it (0 = none) */
 static struct netif *volatile in_nif;             /* where the Dreamcast is connected now, NULL = nowhere */
 static volatile uint32_t inside;                  /* its address there (host order) */
 static volatile bool conflict;                    /* another device answered for the Dreamcast's address */
@@ -294,17 +295,17 @@ static void pick(struct netif *n, uint32_t ip, uint32_t gw, uint32_t mask) {
     char a[16], b[16], c[16];
     probe_nif = n;
     uint32_t t, d;
-    if (!gw) { snprintf(why_none, sizeof why_none, "the home network has no gateway"); lan_this = lan_dc = 0; return; }
+    if (!gw) { snprintf(why_none, sizeof why_none, "the home network has no gateway"); lan_this = lan_dc = picked_dc = 0; return; }
     if (!dcl_pick(gw, ip, mask, used, NULL, &t, &d)) {
         char w[96]; snprintf(w, sizeof w, "no free address in %s/24", ips(gw & 0xffffff00u, a));
         if (strcmp(w, why_none)) say("home network: no free address for the Dreamcast in %s/24; it stays behind this box's NAT", a);
         snprintf(why_none, sizeof why_none, "%s", w);
-        lan_this = lan_dc = 0;
+        lan_this = lan_dc = picked_dc = 0;
         return;
     }
     if (bad_ip == ip && bad_gw == gw) {              /* this network already failed in a real call */
         snprintf(why_none, sizeof why_none, "this network did not deliver answers to the home address");
-        lan_this = lan_dc = 0;
+        lan_this = lan_dc = picked_dc = 0;
         return;
     }
     /* does the network deliver to a second address on this box? (phone hotspots, guest and mesh
@@ -323,7 +324,7 @@ static void pick(struct netif *n, uint32_t ip, uint32_t gw, uint32_t mask) {
     up_nif = n;
     lan_this = t; lan_dc = d;
     UNLOCK_TCPIP_CORE();
-    up_ip = ip; up_gw = gw; conflict = false; cnt.picks++;
+    up_ip = ip; up_gw = gw; up_mask = mask ? mask : 0xFFFFFF00u; conflict = false; cnt.picks++;
     why_none[0] = 0;
     say("home network: the Dreamcast gets %s, this box is %s on its PPP link (as a DreamPi picks them, gateway %s)%s", ips(d, a), ips(t, b), ips(gw, c),
         ok < 0 ? "; could not check that answers reach it (no DNS answer at all)" : "; checked: answers reach it");
@@ -338,9 +339,15 @@ static void track(void) {
     else if (!p && wired_dc_ip()) { n = wired_dc_netif(); a = lwip_ntohl(wired_dc_ip()); }
     if (!lan_dc) n = NULL;
     if (!n) a = 0;
-    if (n == in_nif && a == inside) return;
+    /* a Dreamcast on Ethernet with a fixed address of the home network keeps it as its home address
+       (DreamPi BBA Link: "keeps its own home-network address"); the pick comes back afterwards */
+    uint32_t own = n && n != ppp_dc_netif() && up_nif && (a & up_mask) == (up_ip & up_mask) && a != up_ip && a != up_gw ? a : 0;
+    uint32_t want = own ? own : picked_dc ? picked_dc : lan_dc;
+    if (n == in_nif && a == inside && want == lan_dc) return;
     char x[16], y[16];
     LOCK_TCPIP_CORE();
+    if (own) { if (!picked_dc) picked_dc = lan_dc; lan_dc = own; conflict = false; }
+    else if (picked_dc) { lan_dc = picked_dc; picked_dc = 0; conflict = false; }
     struct netif *old = in_nif;
     /* the Ethernet sides normally NAT; mapped 1:1 instead while the Dreamcast is there (the flag
        only: ip_napt_enable_no(.., 0) would free the NAT tables of every interface) */
@@ -351,7 +358,8 @@ static void track(void) {
     first_out_ms = 0; said_nothing_back = said_first_in = false;
     if (n && up_nif) announce(up_nif, lan_dc);
     UNLOCK_TCPIP_CORE();
-    if (n && a == lan_dc) say("home network: the Dreamcast is %s there; this box answers for it (proxy ARP, announced), no NAT", ips(a, x));
+    if (n && own) say("home network: the Dreamcast keeps its fixed home address %s; this box answers for it (proxy ARP, announced), no NAT", ips(a, x));
+    else if (n && a == lan_dc) say("home network: the Dreamcast is %s there; this box answers for it (proxy ARP, announced), no NAT", ips(a, x));
     else if (n) say("home network: the Dreamcast (%s here) is %s at home; this box answers for it (proxy ARP, announced)", ips(a, x), ips(lan_dc, y));
 }
 
@@ -372,14 +380,14 @@ static void task(void *arg) {
                 cnt.conflicts++;
             }
         } else if (!have) {
-            if (lan_dc || for_n) { LOCK_TCPIP_CORE(); lan_this = lan_dc = 0; up_nif = NULL; UNLOCK_TCPIP_CORE(); for_n = NULL; }
+            if (lan_dc || for_n) { LOCK_TCPIP_CORE(); lan_this = lan_dc = picked_dc = 0; up_nif = NULL; UNLOCK_TCPIP_CORE(); for_n = NULL; }
             snprintf(why_none, sizeof why_none, "waiting for the home network");
         } else {
             bool changed = n != for_n || ip != for_ip || gw != for_gw;
             bool retry = !lan_dc && esp_timer_get_time() - failed_at > 60LL * 1000000;
             if (changed || conflict || retry) {
                 if (conflict) { char a[16]; say("home network: another device answered for %s; picking again", ips(lan_dc, a)); }
-                LOCK_TCPIP_CORE(); lan_this = lan_dc = 0; UNLOCK_TCPIP_CORE();
+                LOCK_TCPIP_CORE(); lan_this = lan_dc = picked_dc = 0; UNLOCK_TCPIP_CORE();
                 conflict = false; cnt.conflicts = 0;
                 for_n = n; for_ip = ip; for_gw = gw;
                 pick(n, ip, gw, have ? lwip_ntohl(ii.netmask.addr) : 0);
@@ -397,7 +405,7 @@ static void task(void *arg) {
                     ips(lan_dc, a), outside_dests(), (unsigned long)cnt.from_dc, (unsigned long)cnt.arp_seen);
                 bad_ip = ip; bad_gw = gw;
                 struct netif *pn = ppp_dc_ip() ? ppp_dc_netif() : NULL;
-                LOCK_TCPIP_CORE(); lan_this = lan_dc = 0; UNLOCK_TCPIP_CORE();
+                LOCK_TCPIP_CORE(); lan_this = lan_dc = picked_dc = 0; UNLOCK_TCPIP_CORE();
                 if (pn) ip_napt_enable_no(pn->num, 1);            /* a PPP call in LAN mode had no NAT: on, as for a call without a home address */
                 snprintf(why_none, sizeof why_none, "this network did not deliver answers to the home address");
             }
