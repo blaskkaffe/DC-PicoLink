@@ -102,6 +102,7 @@ jobs:
           meson setup mkdcdisc/build mkdcdisc
           meson compile -C mkdcdisc/build
           mkdcdisc/build/mkdcdisc -q -N -e dist-dctest/dctest-$ver.elf -o dist-dctest/dctest-$ver.cdi -n DCTEST
+          mkdcdisc/build/mkdcdisc -q -N -e dist-dctest/dccheck-$ver.elf -o dist-dctest/dccheck-$ver.cdi -n DCCHECK
           ls -l dist-dctest
 
       - name: CDI failed

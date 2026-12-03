@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds KallistiOS and dctest.elf. Meant to run inside the KOS toolchain image
+# Builds KallistiOS, dctest.elf and dccheck.elf. Meant to run inside the KOS toolchain image
 # (pcercuei/dreamcast-toolchain:stable), the way the workflow does:
 #   tools/dctest/ci-build.sh <KallistiOS checkout> <output dir> <version string>
 set -euo pipefail
@@ -15,4 +15,9 @@ make clean
 make DT_BUILD="$ver"
 mkdir -p "$out"
 cp dctest.elf "$out/dctest-$ver.elf"
+# dccheck (the stand-alone test of a DC-PicoLink): same KOS, with libppp and libkosfat
+cd "$here/../dccheck"
+make clean
+make DCC_BUILD="$ver"
+cp dccheck.elf "$out/dccheck-$ver.elf"
 ls -l "$out"
