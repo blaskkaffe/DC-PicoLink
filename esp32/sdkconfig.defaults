@@ -67,3 +67,16 @@ CONFIG_LWIP_IPV6=y
 # default 3072 bytes overflowed when a serial call started (field log 2026-12-03: abort at the task
 # switch right after "starting PPP")
 CONFIG_LWIP_TCPIP_TASK_STACK_SIZE=6144
+
+# PSRAM (the ESP32-S3FH4R2 SuperMini has 2 MB, quad): the box ran down to 3 KB of free internal RAM in a
+# serial call with the VPN up (field log 2026-12-03) and then stopped answering. Buffers over 4 KB,
+# Wi-Fi's and lwIP's go there; DMA buffers (the SPI link) and task stacks stay internal. A board
+# without PSRAM starts as before (IGNORE_NOTFOUND); mbedTLS keeps plain malloc so it works on both.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
