@@ -50,14 +50,22 @@ With the ESP32 board, the page (*SD card*) shows the card's files: open folders,
 file, upload files into the open folder, make a folder, delete. That is the way to copy VMU
 saves and openMenu's files to and from a computer or phone over Wi-Fi.
 
-* **Take the card** lends the card to the page. Meanwhile the Dreamcast sees **no card**: two
-  programs writing one FAT file system at the same time would break it. The cable lends it
-  only when the Dreamcast has not used the card for 3 s (otherwise the page says why).
-* **Give it back to the Dreamcast** returns it. It also goes back by itself 10 min after the
-  last file operation, and 60 s after the page was closed (the page asks every 5 s while
-  open). A program that had the card open before (openMenu at its menu) may keep old file
-  information: reset the Dreamcast after changing files, before saving from a game.
+* **Shared, the Dreamcast first.** The card stays the Dreamcast's card. The page lists and
+  downloads at any time, between the Dreamcast's own requests (its blocks always go first).
+* **Writing from the page** (upload, delete, new folder) takes the card for the moment it
+  writes: once the Dreamcast has left the card alone for 3 s (the page waits up to 20 s), the
+  Dreamcast's requests wait meanwhile, and the card goes back as soon as the file is done, at once
+  when the Dreamcast asks (an upload then pauses and goes on after it), else after 2 s.
+* After the Dreamcast wrote, the page reads the FAT again. The other way round a program that
+  had the card open (openMenu at its menu) may keep old file information: reset the Dreamcast
+  after changing files from the page, before saving from a game.
 * The card must be FAT32 (as the Dreamcast's SD loaders need anyway). Long file names work.
 * Speed: downloads run at the Wi-Fi's pace (the card reads ~1.4 MB/s); uploads are written
   block by block, roughly 150-250 KB/s, plenty for saves.
+* **The Dreamcast's writes:** up to four blocks (2 KB) may wait in the cable for the card while
+  the Dreamcast sends the next one, so the card's programming time is no longer added to every
+  block; blocks in a row go to the card as one multi-block write (CMD25), ended 20 ms after the
+  last block or when anything else needs the card. At most those four blocks are not yet on the
+  card at any moment (the cable runs on the Dreamcast's power: switch off a second after a
+  save, not during it).
 * When the Pi's dcsd serves the Dreamcast's SD card, the slot is not used and the page says so.

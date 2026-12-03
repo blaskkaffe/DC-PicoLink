@@ -34,7 +34,8 @@ static struct {
     int fail_reads;            /* the next N block reads answer an error */
     int corrupt;               /* the next N blocks sent have one bit flipped (a glitch on the wires) */
     bool streaming; uint32_t st_blk;   /* CMD18 */
-    uint32_t cmds, cmd17, cmd18, cmd12;
+    bool multi;                        /* CMD25: blocks with 0xFC until the 0xFD stop token */
+    uint32_t cmds, cmd17, cmd18, cmd12, cmd24, cmd25, stops;
 } card;
 static uint32_t clock_us;
 
@@ -91,7 +92,14 @@ static void exec(void) {
     if (c == 24) {
         uint32_t b = addr_blk(a);
         if (b >= PBLK) { out_push(0x40); return; }
-        out_push(0x00); card.wr_state = 1; card.wr_lba = b; return;
+        card.cmd24++;
+        out_push(0x00); card.wr_state = 1; card.wr_lba = b; card.multi = false; return;
+    }
+    if (c == 25) {
+        uint32_t b = addr_blk(a);
+        if (b >= PBLK) { out_push(0x40); return; }
+        card.cmd25++;
+        out_push(0x00); card.wr_state = 1; card.wr_lba = b; card.multi = true; return;
     }
     out_push(0x04);                                   /* illegal command */
 }
@@ -99,7 +107,13 @@ static void exec(void) {
 static uint8_t xfer(uint8_t mosi) {
     clock_us += 1;
     if (!card.inserted || !card.selected) return 0xFF;
-    if (card.wr_state == 1) { if (card.op < card.on) return card.out[card.op++]; if (mosi == 0xFE) { card.wr_state = 2; card.wr_n = 0; } return 0xFF; }
+    if (card.wr_state == 1) {
+        if (card.op < card.on) return card.out[card.op++];
+        if (card.busy) { card.busy--; return 0x00; }                 /* the last block of a CMD25 programming */
+        if (mosi == (card.multi ? 0xFC : 0xFE)) { card.wr_state = 2; card.wr_n = 0; }
+        else if (card.multi && mosi == 0xFD) { card.wr_state = 0; card.multi = false; card.stops++; card.busy = 50; }
+        return 0xFF;
+    }
     if (card.wr_state == 2) {
         if (card.wr_n < 512) card.wr[card.wr_n] = mosi;
         if (++card.wr_n == 514) {
@@ -108,7 +122,7 @@ static uint8_t xfer(uint8_t mosi) {
         }
         return 0xFF;
     }
-    if (card.wr_state == 3) { card.wr_state = 0; card.busy = 300; return 0xE5; }   /* xxx0 0101 accepted */
+    if (card.wr_state == 3) { card.wr_state = card.multi ? 1 : 0; card.busy = 300; if (card.multi && card.wr_lba < PBLK - 1) card.wr_lba++; return 0xE5; }   /* xxx0 0101 accepted */
     if (card.busy) { card.busy--; return 0x00; }
     if (card.streaming && card.op >= card.on && card.st_blk < PBLK) { card.on = card.op = 0; block_out(card.st_blk++); }   /* the next block of the stream */
     uint8_t miso = card.op < card.on ? card.out[card.op++] : 0xFF;
@@ -124,6 +138,13 @@ static int speed;
 #define SDL_FAST() (speed = 2)
 #define SDL_NOW_US() (clock_us)
 #include "../sdcard_model.h"
+
+/* a block from the Dreamcast, as sd_model.h's card side puts it in the ring */
+static void put_write(uint32_t lba, uint8_t v) {
+    memset(sd.wr_ring[sd.wr_seq % SD_WR_SLOTS], v, 512);
+    sd.wr_lbas[sd.wr_seq % SD_WR_SLOTS] = lba;
+    sd.wr_seq++;
+}
 
 static void fill_img(uint32_t seed) {
     for (uint32_t b = 0; b < PBLK; b++) for (int i = 0; i < 512; i++) pimg[b][i] = (uint8_t)(b * 7 + (uint32_t)i * 13 + seed);
@@ -186,7 +207,7 @@ int main(void) {
     sd_start_stream(5, 1);                               /* CMD17 at 5: a new stream */
     for (int it = 0; it < 10; it++) sdl_src_poll(&s, &c, 2);
     CHECK((sd.rd_ready & 0xFFFF) == 1 && !memcmp(sd.slot[0] + 3, pimg[5], 512));
-    memset(sd.wr_buf, 0xC3, 512); sd.wr_lba = 9; sd.wr_seq++;
+    put_write(9, 0xC3);
     int n = 0; while (sd.wr_ack != sd.wr_seq && n < 10000) { sdl_src_poll(&s, &c, 2); n++; }
     CHECK(sd.wr_ack == sd.wr_seq && pimg[9][0] == 0xC3 && pimg[9][511] == 0xC3);
     /* one failed read is retried, the card stays */
@@ -201,7 +222,7 @@ int main(void) {
     sdl_src_attach(&s, &c);
     /* a card stuck busy after a write: after 1 s the write is acknowledged (the DC is not left
        waiting) and the card counts as gone */
-    memset(sd.wr_buf, 0x5A, 512); sd.wr_lba = 11; sd.wr_seq++;
+    put_write(11, 0x5A);
     CHECK(sdl_src_poll(&s, &c, 2));                      /* the write starts */
     card.busy = 1 << 30;
     bool gone = false; n = 0;
@@ -249,7 +270,7 @@ int main(void) {
     for (int it = 0; it < 20; it++) CHECK(sdl_src_poll(&s, &c, 2));
     CHECK(card.cmd18 == c18 + 1 && card.streaming);
     CHECK(!memcmp(sd.slot[0] + 3, pimg[2000], 512));
-    memset(sd.wr_buf, 0x77, 512); sd.wr_lba = 2003; sd.wr_seq++;   /* a write mid-stream: stops it first */
+    put_write(2003, 0x77);   /* a write mid-stream: stops it first */
     n = 0; while (sd.wr_ack != sd.wr_seq && n < 10000) { CHECK(sdl_src_poll(&s, &c, 2)); n++; }
     CHECK(sd.wr_ack == sd.wr_seq && pimg[2003][0] == 0x77 && !card.streaming);
     sd_start_stream(2003, 1);                         /* single block: CMD17, sees the new data */
@@ -272,9 +293,49 @@ int main(void) {
     CHECK(got == 20 && card.cmd18 == 1);
     sdl_src_detach(&s, &c);
     CHECK(!card.streaming);
+    /* written blocks in a row: the Dreamcast is up to SD_WR_SLOTS ahead, the card gets one CMD25 */
+    {
+        memset(&card, 0, sizeof card); card.inserted = card.sdhc = card.v2 = true; card.latency = 10;
+        fill_img(5);
+        sdl_card_t w; CHECK(sdl_init(&w));
+        sdl_src_t ws; sd.wr_seq = sd.wr_ack = 0; sdl_src_attach(&ws, &w);
+        uint32_t c25 = card.cmd25, c24 = card.cmd24;
+        for (uint32_t i = 0; i < SD_WR_SLOTS; i++) put_write(300 + i, (uint8_t)(0x40 + i));
+        CHECK(!sd_wr_room());                                        /* the card side would say busy now */
+        int n = 0; while (sd.wr_ack != sd.wr_seq && n < 100000) { CHECK(sdl_src_poll(&ws, &w, 2)); n++; }
+        CHECK(sd.wr_ack == sd.wr_seq && sd_wr_room());
+        bool same = true;
+        for (uint32_t i = 0; i < SD_WR_SLOTS; i++) same &= pimg[300 + i][0] == 0x40 + i && pimg[300 + i][511] == 0x40 + i;
+        CHECK(same && card.cmd25 == c25 + 1 && card.cmd24 == c24 && w.wstreaming);
+        /* more blocks of the same run keep going in the same CMD25, as the ring refills */
+        for (int k = 0; k < 40; k++) {
+            put_write(300 + SD_WR_SLOTS + (uint32_t)k, (uint8_t)k);
+            while (!sd_wr_room() || (k == 39 && sd.wr_ack != sd.wr_seq)) sdl_src_poll(&ws, &w, 2);
+        }
+        n = 0; while (sd.wr_ack != sd.wr_seq && n < 100000) { sdl_src_poll(&ws, &w, 2); n++; }
+        CHECK(card.cmd25 == c25 + 1 && pimg[300 + SD_WR_SLOTS + 39][7] == 39);
+        /* a block elsewhere: the run is stopped (0xFD) and a new one starts there */
+        put_write(900, 0x99);
+        n = 0; while (sd.wr_ack != sd.wr_seq && n < 100000) { sdl_src_poll(&ws, &w, 2); n++; }
+        CHECK(card.stops == 1 && card.cmd25 == c25 + 2 && pimg[900][0] == 0x99);
+        /* a read of a block just written comes after the write, with the new data */
+        put_write(1000, 0xAB);
+        sd.rd_gen++; sd.rd_start = 1000; sd.rd_count = 1; sd.rd_consumed = 0;
+        n = 0; while ((sd.rd_ready & 0xFFFF) < 1 && n < 100000) { sdl_src_poll(&ws, &w, 2); n++; }
+        CHECK(sd.wr_ack == sd.wr_seq && sd.slot[0][SD_SLOT_HDR] == 0xAB && !w.wstreaming);
+        /* quiet for 20 ms: the run ends by itself */
+        put_write(1500, 0x11);
+        n = 0; while (sd.wr_ack != sd.wr_seq && n < 100000) { sdl_src_poll(&ws, &w, 2); n++; }
+        CHECK(w.wstreaming);
+        uint32_t st = card.stops;
+        clock_us += 25000; sdl_src_poll(&ws, &w, 2);
+        CHECK(!w.wstreaming && card.stops == st + 1 && card.wr_state == 0);
+        sdl_src_detach(&ws, &w);
+        CHECK(!w.wstreaming);
+    }
     /* the table CRC matches the bit-by-bit one */
     for (int k = 0; k < 50; k++) CHECK(sdl_crc16(pimg[k], 512) == sd_crc16(pimg[k], 512));
 
-    printf(fails ? "sdcard: %d FAILED\n" : "sdcard: all ok (SDHC, SDSC, none, reads, writes, block source, read retry, stuck write, CMD18 runs, CRC re-read)\n", fails);
+    printf(fails ? "sdcard: %d FAILED\n" : "sdcard: all ok (SDHC, SDSC, none, reads, writes, block source, read retry, stuck write, CMD18 runs, CRC re-read, written blocks ahead of the card in CMD25 runs)\n", fails);
     return fails != 0;
 }

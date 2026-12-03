@@ -18,8 +18,10 @@
  * start token.
  *
  * Storage lives on the Pi. Core0 fetches blocks into sd.slot[] ahead of the
- * card side (read pipeline) and forwards written blocks (one at a time; the card
- * signals busy until the Pi confirms the write).
+ * card side (read pipeline) and forwards written blocks in order. Up to SD_WR_SLOTS
+ * written blocks may wait for core0 (the Dreamcast sends the next while the card
+ * programs the last); only with all of them waiting does the card side signal busy.
+ * A read always comes after the writes before it (core0 writes first).
  */
 #pragma once
 #include <stdint.h>
@@ -29,6 +31,9 @@
 #define SD_SLOTS     8
 #define SD_SLOT_HDR  3                       /* FF FF FE */
 #define SD_SLOT_LEN  (SD_SLOT_HDR + 512 + 2) /* + data + CRC16 */
+#ifndef SD_WR_SLOTS
+#define SD_WR_SLOTS  4                       /* written blocks the Dreamcast may be ahead of the card (2 KB) */
+#endif
 
 typedef struct {
     /* backend state (core0 writes) */
@@ -44,14 +49,19 @@ typedef struct {
     volatile uint32_t rd_ready;     /* (gen << 16) | blocks fetched (core0)   */
     uint8_t slot[SD_SLOTS][SD_SLOT_LEN];
 
-    /* write: one block in flight */
-    volatile uint32_t wr_seq;       /* bumped by card side when wr_buf is full */
-    volatile uint32_t wr_ack;       /* set to wr_seq by core0 once written     */
-    volatile uint32_t wr_lba;
-    uint8_t wr_buf[514];            /* data + CRC as received */
+    /* write: a ring of SD_WR_SLOTS blocks. Block number s (1, 2, ...) is in
+       wr_ring[(s - 1) % SD_WR_SLOTS]; wr_seq = the last one received, wr_ack = the
+       last one core0 has put on the card (or the Pi) */
+    volatile uint32_t wr_seq;
+    volatile uint32_t wr_ack;
+    uint32_t wr_lbas[SD_WR_SLOTS];
+    uint8_t wr_ring[SD_WR_SLOTS][514];  /* data + CRC as received */
 } sd_shared_t;
 
 extern sd_shared_t sd;
+static inline uint8_t *sd_wr_data(uint32_t s) { return sd.wr_ring[(s - 1u) % SD_WR_SLOTS]; }
+static inline uint32_t sd_wr_lba(uint32_t s) { return sd.wr_lbas[(s - 1u) % SD_WR_SLOTS]; }
+static inline bool sd_wr_room(void) { return sd.wr_seq - sd.wr_ack < SD_WR_SLOTS; }
 
 /* ---- CRCs ---------------------------------------------------------------- */
 static inline uint8_t sd_crc7(const uint8_t *p, int n) {
@@ -84,6 +94,7 @@ typedef struct {
     uint8_t  cmd[6];
     uint32_t wr_lba, rd_sent, rd_count;
     uint16_t wr_idx;
+    uint8_t *wr_dst;                /* the ring slot the block being received goes to */
     uint8_t  resp[24];
     uint8_t  wr_resp[514];          /* 513 x FF + data-response token */
 } sd_card_t;
@@ -219,12 +230,16 @@ static inline void sd_exec(void) {
 static inline void sd_rx(uint8_t b) {
     switch (sdc.state) {
     case SDS_WR_DATA:
-        sd.wr_buf[sdc.wr_idx++] = b;
+        sdc.wr_dst[sdc.wr_idx++] = b;
         if (sdc.wr_idx == 514) {
             if (sdc.wr_resp[513] == 0x05) {
-                sd.wr_lba = sdc.wr_lba;
+                sd.wr_lbas[sd.wr_seq % SD_WR_SLOTS] = sdc.wr_lba;
                 __sync_synchronize();
                 sd.wr_seq++;
+                if (sd_wr_room()) {                 /* room for the next: no busy phase (core0 writes it meanwhile) */
+                    sdc.busy = 0;
+                    SD_FILL(0xFF);
+                }
             } else {
                 sdc.busy = 0;                       /* rejected: no busy phase */
                 SD_FILL(0xFF);
@@ -238,6 +253,7 @@ static inline void sd_rx(uint8_t b) {
             /* The token was byte T; slot T+1 is already pulled. Data = T+1..T+512,
                CRC = T+513..T+514, response = T+515, busy from T+516. */
             bool ok = sd.present && !sd.readonly && sdc.wr_lba < sd.blocks;
+            sdc.wr_dst = sd.wr_ring[sd.wr_seq % SD_WR_SLOTS];   /* block wr_seq + 1 (busy kept the DC back until it had room) */
             sdc.wr_resp[513] = ok ? 0x05 : 0x0D;
             sdc.wr_idx = 0;
             sdc.busy = 1;
@@ -261,7 +277,7 @@ static inline void sd_rx(uint8_t b) {
 
 /* Call often: streams fetched blocks, ends busy once the Pi confirmed a write. */
 static inline void sd_poll(void) {
-    if (sdc.busy && sd.wr_ack == sd.wr_seq) {
+    if (sdc.busy && sd_wr_room()) {
         sdc.busy = 0;
         SD_FILL(0xFF);
     }
@@ -419,11 +435,11 @@ static inline void sdh_poll(void) {
         }
     }
     if (!sdh.wr_out && sd.wr_seq != sdh.wr_sent && HOST_WRITE_AVAIL() >= 517) {
-        uint32_t seq = sd.wr_seq;
+        uint32_t seq = sdh.wr_sent + 1;                  /* in order, one at a time */
         __sync_synchronize();
-        uint32_t lba = sd.wr_lba;
+        uint32_t lba = sd_wr_lba(seq);
         uint8_t m[5] = { 'W', (uint8_t)lba, (uint8_t)(lba >> 8), (uint8_t)(lba >> 16), (uint8_t)(lba >> 24) };
-        if (HOST_WRITE(m, 5) && HOST_WRITE(sd.wr_buf, 512)) {
+        if (HOST_WRITE(m, 5) && HOST_WRITE(sd_wr_data(seq), 512)) {
             sdh.wr_sent = seq;
             sdh.wr_out = true;
         }
