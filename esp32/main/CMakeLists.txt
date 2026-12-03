@@ -23,4 +23,4 @@ idf_component_register(SRCS "main.c" "link.c" "wifi.c" "web.c" "sdfs.c" "ppp_srv
                        REQUIRES esp_driver_rmt mdns usb usb_host_cdc_acm esp_eth esp_driver_uart esp_driver_spi esp_driver_gpio esp_timer esp_wifi esp_netif esp_event nvs_flash esp_http_server esp_http_client esp-tls mbedtls lwip app_update fatfs)
 
 # crash reports on the page (main.c): ESP-IDF's panic print functions, copied into RTC memory
-target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=panic_print_str" "-Wl,--wrap=panic_print_hex" "-Wl,--wrap=panic_print_dec")
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=panic_print_str" "-Wl,--wrap=panic_print_hex" "-Wl,--wrap=panic_print_dec" "-Wl,--wrap=esp_system_abort")

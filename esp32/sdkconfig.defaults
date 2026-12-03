@@ -62,3 +62,8 @@ CONFIG_WL_SECTOR_SIZE_512=y
 # IPv6 input hook drops every IPv6 packet on an interface without one (only flash is spent).
 # Turning it on later = esp_netif_create_ip6_linklocal() on the uplink.
 CONFIG_LWIP_IPV6=y
+
+# lwIP's thread runs PPP (LCP/IPCP/VJ), NAT, the routing/packet hooks and the serial output: the
+# default 3072 bytes overflowed when a serial call started (field log 2026-12-03: abort at the task
+# switch right after "starting PPP")
+CONFIG_LWIP_TCPIP_TASK_STACK_SIZE=6144
