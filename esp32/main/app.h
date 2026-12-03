@@ -27,6 +27,9 @@ bool cableflash_feed(const uint8_t *p, size_t n, bool first);   /* a .uf2 for th
 const char *cableflash_end(bool upload_ok);              /* ... done: restart the cable; text for the page */
 uint32_t link_wire_baud(void);                       /* the Dreamcast serial line's rate, 0 = not known yet */                           /* bytes still waiting for the cable */
 void ppp_serial_room(void);
+int link_cable_mode(void);                           /* the cable's link.mode: 0 serial, 1 spi, 2 offline, -1 not reported */
+bool link_ser_here(void);                            /* serial bytes from the Dreamcast come to this box (link.route) */
+void ppp_cable_check(void);                          /* ppp_srv.c, every second: end a serial call whose Dreamcast is gone */
 void sdfs_from_cable(const uint8_t *p, size_t n);   /* LINK_CH_SD answers (sdfs.c) */                          /* from the link: the cable took bytes (serial queue, ppp_srv.c) */
 void link_wait_room(int ms);                         /* until the cable takes bytes, at most ms (not from the link task) */
 

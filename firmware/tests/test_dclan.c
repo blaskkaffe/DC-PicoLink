@@ -116,6 +116,28 @@ int main(void) {
     dcl_arp_reply(rep, ours, IP(192, 168, 1, 98), req + 8, IP(192, 168, 1, 1));
     CHECK(rep[7] == 2 && !memcmp(rep + 8, ours, 6) && rep[17] == 98 && !memcmp(rep + 18, req + 8, 6) && rep[27] == 1, "the answer: .98 is at our MAC, to the asker");
 
+    /* ---- the map: the same addresses outside whichever way the Dreamcast is connected ---- */
+    {
+        uint32_t lan = IP(192, 168, 1, 98), vpn = IP(10, 88, 0, 7), eth = IP(192, 168, 98, 23), x = 0, out = IP(1, 2, 3, 4);
+        /* W5500 / BBA: 192.168.98.23 inside */
+        CHECK(dcl_map(DCL_FROM_DC, DCL_TO_OUTSIDE, out, eth, lan, vpn, &x) == DCL_SRC && x == lan, "W5500 to the Internet: as the home address");
+        CHECK(dcl_map(DCL_FROM_DC, DCL_TO_TUNNEL, IP(10, 88, 0, 1), eth, lan, vpn, &x) == DCL_SRC && x == vpn, "W5500 into the tunnel: as tun+1, like PPP");
+        CHECK(dcl_map(DCL_FROM_TUNNEL, DCL_TO_OUTSIDE, vpn, eth, lan, vpn, &x) == DCL_DST && x == eth, "tun+1 out of the tunnel: to the W5500 Dreamcast");
+        CHECK(dcl_map(DCL_FROM_UPLINK, DCL_TO_OUTSIDE, lan, eth, lan, vpn, &x) == DCL_DST && x == eth, "home address from the router: to the W5500 Dreamcast");
+        CHECK(dcl_map(DCL_FROM_DC, DCL_TO_LOCAL, IP(192, 168, 98, 1), eth, lan, vpn, &x) == 0, "to this box (DNS): untouched");
+        CHECK(dcl_map(DCL_FROM_TUNNEL, DCL_TO_OUTSIDE, IP(10, 88, 0, 9), eth, lan, vpn, &x) == 0, "another tunnel address: untouched");
+        CHECK(dcl_map(DCL_FROM_DC, DCL_TO_TUNNEL, IP(10, 88, 0, 1), eth, lan, 0, &x) == 0, "no tunnel: nothing to map to");
+        /* PPP dialled with the VPN up: the Dreamcast is tun+1 already */
+        CHECK(dcl_map(DCL_FROM_DC, DCL_TO_TUNNEL, IP(10, 88, 0, 1), vpn, lan, vpn, &x) == 0, "PPP on tun+1 into the tunnel: untouched");
+        CHECK(dcl_map(DCL_FROM_TUNNEL, DCL_TO_OUTSIDE, vpn, vpn, lan, vpn, &x) == 0, "PPP on tun+1 from the tunnel: untouched");
+        CHECK(dcl_map(DCL_FROM_DC, DCL_TO_OUTSIDE, out, vpn, lan, vpn, &x) == DCL_SRC && x == lan, "PPP on tun+1 to the Internet: as the home address");
+        /* PPP dialled before the tunnel came up: the Dreamcast has its home address */
+        CHECK(dcl_map(DCL_FROM_DC, DCL_TO_OUTSIDE, out, lan, lan, vpn, &x) == 0, "PPP on the home address to the Internet: untouched");
+        CHECK(dcl_map(DCL_FROM_DC, DCL_TO_TUNNEL, IP(10, 88, 0, 1), lan, lan, vpn, &x) == DCL_SRC && x == vpn, "PPP on the home address into the tunnel: as tun+1");
+        CHECK(dcl_map(DCL_FROM_TUNNEL, DCL_TO_OUTSIDE, vpn, lan, lan, vpn, &x) == DCL_DST && x == lan, "tun+1 from the tunnel: to the home-address Dreamcast");
+        CHECK(dcl_map(DCL_FROM_DC, DCL_TO_OUTSIDE, out, 0, lan, vpn, &x) == 0, "nobody connected: untouched");
+    }
+
     if (fails) { printf("dclan: %d failures\n", fails); return 1; }
     printf("dclan: all ok (DreamPi's .99/.98 pick, %d rewrites with right checksums, ARP)\n", n_ok);
     return 0;

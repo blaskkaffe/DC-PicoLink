@@ -135,20 +135,27 @@ int dclan_ip4_input(struct pbuf *p, struct netif *inp) {
         if (!is_own_addr(dst)) { cnt.from_dc++; if (!first_out_ms) first_out_ms = (uint32_t)(esp_timer_get_time() / 1000) | 1; }
     }
     if (inp == up_nif && dst == lan) cnt.to_home++;                       /* something for its home address came */
-    if (in == lan) return 0;                                            /* its home address on PPP: nothing to rewrite */
-    dcl_pkt_t pk = { pg, pp, p, p->tot_len };
-    if (inp == dcn && src == in) {
-        if (is_own_addr(dst) || ip4_addr_ismulticast(&(ip4_addr_t){ .addr = lwip_htonl(dst) }) || dst == 0xffffffffu) return 0;
-        ip4_addr_t s = { .addr = lwip_htonl(src) }, d = { .addr = lwip_htonl(dst) };
-        struct netif *out = ip4_route_src(&s, &d);
-        if (out && out != dcn && out != vpn_netif()) {                 /* not into the tunnel: leaves as the home address */
-            dcl_rewrite(&pk, DCL_SRC, lan);
-            cnt.rewritten_out++;
+    /* the 1:1 map (dclan_model.h dcl_map): to the outside as the home address, into the tunnel as
+       tun+1, whichever way the Dreamcast is connected (PPP, the cable's W5500, the BBA port) */
+    struct netif *vif = vpn_netif();
+    uint32_t vpn = vif ? vpn_dc_addr() : 0;
+    dcl_from_t from = (inp == dcn && src == in) ? DCL_FROM_DC : (vif && inp == vif) ? DCL_FROM_TUNNEL
+                    : inp == up_nif ? DCL_FROM_UPLINK : DCL_FROM_OTHER;
+    dcl_to_t to = DCL_TO_OUTSIDE;
+    if (from == DCL_FROM_DC) {
+        if (is_own_addr(dst) || ip4_addr_ismulticast(&(ip4_addr_t){ .addr = lwip_htonl(dst) }) || dst == 0xffffffffu) to = DCL_TO_LOCAL;
+        else {
+            ip4_addr_t s = { .addr = lwip_htonl(src) }, d = { .addr = lwip_htonl(dst) };
+            struct netif *out = ip4_route_src(&s, &d);
+            to = !out || out == dcn ? DCL_TO_LOCAL : (vif && out == vif) ? DCL_TO_TUNNEL : DCL_TO_OUTSIDE;
         }
-    } else if (inp == up_nif && dst == lan) {                           /* for the home address: to where the Dreamcast is */
-        dcl_rewrite(&pk, DCL_DST, in);
-        cnt.rewritten_in++;
     }
+    uint32_t neu = 0;
+    int which = dcl_map(from, to, dst, in, lan, vpn, &neu);
+    if (!which) return 0;
+    dcl_pkt_t pk = { pg, pp, p, p->tot_len };
+    dcl_rewrite(&pk, which, neu);
+    if (from == DCL_FROM_DC) cnt.rewritten_out++; else cnt.rewritten_in++;
     return 0;
 }
 
