@@ -108,6 +108,17 @@ int main(void) {
     dcnow_reset(&w);
     dcnow_note(&w, "gameloft.example.com"); CHECK(dcnow_pick(&w, dom));            /* new session: reported again */
 
+    /* the log's summary of an answer: a CNAME then an A, names compressed */
+    {
+        static const uint8_t a[] = { 0x12, 0x34, 0x81, 0x80, 0, 1, 0, 2, 0, 0, 0, 0,
+            6, 'm', 'a', 's', 't', 'e', 'r', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1,
+            0xC0, 12, 0, 5, 0, 1, 0, 0, 0, 60, 0, 6, 3, 'd', 'p', 'm', 0xC0, 19,
+            0xC0, 40, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 100, 10, 51, 236 };
+        char t[160]; dns_answer_text(a, sizeof a, t, sizeof t);
+        CHECK(!strcmp(t, "rcode 0, 2 answers: CNAME dpm.com, A 100.10.51.236"));
+        dns_answer_text(a, 40, t, sizeof t);                                      /* cut short */
+        CHECK(strstr(t, "BROKEN") != NULL);
+    }
     printf("dns: ok\n");
     return 0;
 }

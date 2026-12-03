@@ -216,8 +216,21 @@ static void on_upstream(const int *ls, int us) {
     uint16_t uid = (uint16_t)(buf[0] << 8 | buf[1]);
     for (int i = 0; i < PENDING; i++)
         if (pend[i].used && pend[i].uid == uid) {
-            dnc_rtt(&cache, ntohl(from.sin_addr.s_addr), now_ms() - pend[i].ms);
+            uint32_t took = now_ms() - pend[i].ms;
+            dnc_rtt(&cache, ntohl(from.sin_addr.s_addr), took);
             dnc_store(&cache, buf, (size_t)n, now_ms());
+            {   /* each name's first answer in the log: what came back and how fast (dccheck: KallistiOS waits 2 s) */
+                static uint32_t said[16]; static int ns;
+                uint32_t h = 2166136261u; for (const char *c = pend[i].name; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+                bool seen = false; for (int j = 0; j < ns; j++) if (said[j] == h) seen = true;
+                if (!seen) {
+                    said[ns < 16 ? ns++ : (int)(h % 16)] = h;
+                    char t[150]; dns_answer_text(buf, (size_t)n, t, sizeof t);
+                    uint32_t a = ntohl(from.sin_addr.s_addr);
+                    say_line("DNS: %.60s -> %s (%u.%u.%u.%u, %lu ms, %d bytes)", pend[i].name, t,
+                             (unsigned)(a >> 24), (unsigned)(a >> 16 & 255), (unsigned)(a >> 8 & 255), (unsigned)(a & 255), (unsigned long)took, n);
+                }
+            }
             buf[0] = (uint8_t)(pend[i].cid >> 8); buf[1] = (uint8_t)pend[i].cid;
             if (ls[pend[i].via] >= 0)
                 sendto(ls[pend[i].via], buf, (size_t)n, 0, (struct sockaddr *)&pend[i].client, sizeof pend[i].client);
