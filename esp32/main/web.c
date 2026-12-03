@@ -43,6 +43,8 @@ static const char PAGE[] =
 ".sw{display:flex;gap:8px}.sw button{flex:1;padding:14px;font-size:17px;background:var(--bg);color:var(--fg);border:2px solid var(--line)}.sw button.on{background:var(--acc);color:#fff;border-color:var(--acc)}"
 ".ap{display:flex;gap:8px;padding:8px 4px;border-bottom:1px solid var(--line);cursor:pointer}.ap span:first-child{flex:1}"
 "</style></head><body><header><h1>DC-PicoLink</h1><span id=lk><span class=dot></span><span id=lkt>link: ?</span></span><span id=dv class=dv></span></header><main>"
+"<div class=c id=cpb><div class=sw><button type=button id=cpl>Copy log</button><button type=button id=cpp>Copy whole page</button></div><p class=m id=cpm></p>"
+"<textarea id=cpx rows=8 readonly style='display:none;width:100%;font:12px ui-monospace,monospace'></textarea></div>"
 "<div class=c><h2>Network for the Dreamcast</h2><div class=sw><button type=button id=sn0>DCNow!</button><button type=button id=sn1>DCNet</button></div>""<p class=m id=snt></p><label><input type=checkbox id=s69> calls that start with *69 still go to DCNet</label></div>"
 "<div class=c><h2>Wi-Fi</h2><pre id=wf class=m></pre><form id=wfm><input id=ws placeholder='home network name' style='flex:1'>"
 "<input id=wp type=password placeholder=password><button>Save</button><button type=button id=wsb>Search</button></form>"
@@ -95,6 +97,13 @@ static const char PAGE[] =
 "$('sdg').onclick=async()=>{await sdpost({op:'take',on:0});sdst()};"
 "$('sdu').onsubmit=async e=>{e.preventDefault();for(const f of $('sdfile').files){$('sdr').textContent='uploading '+f.name+' (waits while the Dreamcast uses the card)...';const j=await sdpost({op:'put',p:sdp+f.name},f);if(!j.ok)break}if($('sdr').textContent.startsWith('uploading'))$('sdr').textContent='uploaded';sdls()};"
 "$('sdm').onclick=async()=>{const n=$('sdn').value.trim();if(!n)return;await sdpost({op:'mkdir',p:sdp+n});$('sdn').value='';sdls()};"
+"let cpt=0;"
+"async function cpy(t){try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(t);return true}}catch(e){}"
+"const a=document.createElement('textarea');a.value=t;a.readOnly=true;a.style.cssText='position:fixed;top:0;left:0;width:2em;height:2em;opacity:0';document.body.appendChild(a);a.focus();a.select();a.setSelectionRange(0,t.length);let ok=false;try{ok=document.execCommand('copy')}catch(e){}document.body.removeChild(a);return ok}"
+"async function cpgo(t){const ok=await cpy(t),x=$('cpx');clearTimeout(cpt);if(ok){x.style.display='none';$('cpm').textContent='copied '+t.length+' characters, paste them into the chat';cpt=setTimeout(()=>{$('cpm').textContent=''},4000)}"
+"else{x.value=t;x.style.display='';x.focus();x.select();$('cpm').textContent='the browser would not copy by itself: the text is selected below, touch and hold it and choose Copy'}}"
+"$('cpl').onclick=()=>cpgo(['CABLE',$('cab').innerText,$('st').innerText,'STATUS LINES',$('log').innerText].join('\\n')+($('smo').checked?'\\nSERIAL PORT (FROM THE DREAMCAST)\\n'+$('ser').innerText:''));"
+"$('cpp').onclick=()=>{const b=$('cpb');b.style.display='none';const t=document.body.innerText.trim();b.style.display='';cpgo(t)};"
 "tick();sdst();</script></body></html>";
 
 static esp_err_t page(httpd_req_t *r) {
