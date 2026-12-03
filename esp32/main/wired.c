@@ -32,6 +32,8 @@
 #include "esp_timer.h"
 #include "nvs.h"
 #include "ipfilter_model.h"
+#include "dcfix_model.h"
+#include "lwip/def.h"
 
 #define BBA_IP        IPP_BOX                     /* 192.168.98.1: the Dreamcast network, shared with the cable (ipplan_model.h) */
 #define DETECT_US     (10 * 1000000LL)            /* no DHCP answer for this long: BBA role */
@@ -48,6 +50,7 @@ static volatile bool present, link_on, foreign_dhcp;
 static volatile int role = R_OFF;
 static volatile int64_t last_dc_us = -QUIET_US * 2;
 static ipf_t ipf, ipf_in;
+static uint32_t lease_ip;                         /* the Dreamcast's address (network order): DHCP lease, or learnt from its frames */
 static struct { uint32_t rx, tx, rx_drop, tx_drop, leases, to_bba, foreign; char ip[16]; } cnt;
 /* devices seen on the cable while finding the role: a Dreamcast's BBA is one device; a home
    network shows several (router, others), and must never get our DHCP server */
@@ -84,6 +87,13 @@ static esp_err_t eth_in(esp_eth_handle_t h, uint8_t *buf, uint32_t len, void *pr
         ipf.public_ip = pubip_get(); ipf.dnat = dnat_rules();
         if (!ipf_ether(&ipf, buf, len, (uint32_t)(esp_timer_get_time() / 1000))) { free(buf); return ESP_OK; }
         last_dc_us = esp_timer_get_time();
+        uint32_t h = dcf_src_ip(buf, len, BBA_IP, IPP_MASK), a = lwip_htonl(h);   /* a fixed address never asks DHCP: learn it from its frames */
+        if (h && a != lease_ip) {
+            lease_ip = a;
+            esp_ip4_addr_t ip = { .addr = a };
+            if (ipp_dc_host(h)) say_line("wired port: the Dreamcast uses " IPSTR " (a fixed address)", IP2STR(&ip));
+            else say_line("wired port: the Dreamcast uses its fixed address " IPSTR " from another network: this box answers as its gateway and DNS (as DreamPi BBA Link)", IP2STR(&ip));
+        }
         dcside_heard((struct netif *)esp_netif_get_netif_impl(bba_if));   /* replies for the Dreamcast network go here now */
     }
     cnt.rx++;
@@ -110,7 +120,6 @@ static void on_eth(void *arg, esp_event_base_t base, int32_t id, void *data) {
     else if (id == ETHERNET_EVENT_DISCONNECTED || id == ETHERNET_EVENT_STOP) link_on = false;
 }
 
-static uint32_t lease_ip;
 uint32_t wired_dc_ip(void) { return role == R_BBA ? lease_ip : 0; }
 struct netif *wired_dc_netif(void) { return bba_if ? (struct netif *)esp_netif_get_netif_impl(bba_if) : NULL; }
 
@@ -146,6 +155,8 @@ static void bba_on(void) {
     esp_netif_dhcps_start(bba_if);
     dcside_nat_on(bba_if);                                         /* not esp_netif_napt_enable: that turns the cable's NAT off */
     dnsd_set_listen(2, true, BBA_IP);
+    ipf.dnr = ipf_in.dnr = dnsd_redirect_table();                  /* every DNS question to this box (dnsd.c's switch) */
+    ipf.dns_box = ipf_in.dns_box = BBA_IP;
     foreign_dhcp = false;
     cur = bba_if;
 }

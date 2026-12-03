@@ -20,6 +20,8 @@
 #include "lwip/sockets.h"
 #include "dns_model.h"
 #include "dnscache_model.h"
+#include "dnsredir_model.h"
+#include "nvs.h"
 #include "app.h"
 
 static const char *TAG = "dnsd";
@@ -93,6 +95,30 @@ static struct {
 static uint16_t next_uid = 1;
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+/* every DNS question from the Dreamcast is answered here, whatever server it has saved (DreamPi BBA
+   Link's rule; the packet filters do it: dnsredir_model.h). On by default; the page's switch. */
+static dnr_t redir = { .on = true };
+dnr_t *dnsd_redirect_table(void) { return &redir; }
+bool dnsd_redirect_on(void) { return redir.on; }
+void dnsd_set_redirect(bool on) {
+    redir.on = on;
+    nvs_handle_t h;
+    if (nvs_open("dcl", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "dns_redir", on); nvs_commit(h); nvs_close(h); }
+    say_line(on ? "DNS: every question from the Dreamcast is answered by this box, whatever DNS it has saved"
+                : "DNS: the Dreamcast's own DNS servers are asked directly (only questions to this box are answered here)");
+}
+void dnsd_redirect_counts(uint32_t *redirected, uint32_t *answered) { *redirected = redir.redirected; *answered = redir.answered; }
+/* the servers the Dreamcast asked on its own, once each in the log (DNS task) */
+static void note_redirects(void) {
+    static uint32_t said[4]; static int ns;
+    uint32_t s = redir.last_srv;
+    if (!s) return;
+    for (int i = 0; i < ns; i++) if (said[i] == s) return;
+    said[ns < 4 ? ns++ : 3] = s;
+    say_line("DNS: the Dreamcast asks %u.%u.%u.%u (its own setting); this box answers instead, as DreamPi does",
+             (unsigned)(s >> 24), (unsigned)(s >> 16 & 255), (unsigned)(s >> 8 & 255), (unsigned)(s & 255));
+}
 
 void dnsd_set_listen(int which, bool on, uint32_t ip) { if (which < 0 || which >= LISTEN_N) return; bind_ip[which] = ip; online[which] = on; }
 
@@ -233,6 +259,7 @@ static void dns_task(void *arg) {
         for (int i = 0; i < LISTEN_N; i++) if (ls[i] >= 0) { FD_SET(ls[i], &rs); if (ls[i] > mx) mx = ls[i]; }
         struct timeval tv = { .tv_sec = 0, .tv_usec = 250000 };
         if (cache_flush) { cache_flush = false; dnc_flush(&cache); }
+        note_redirects();
         int r = select(mx + 1, &rs, NULL, NULL, &tv);
         if (r > 0) {
             for (int i = 0; i < LISTEN_N; i++) if (ls[i] >= 0 && FD_ISSET(ls[i], &rs)) on_client(i, ls[i], us);
@@ -309,6 +336,7 @@ void dnsd_fetch_poll(void) {
 
 void dnsd_start(void) {
     conf_lk = xSemaphoreCreateMutex();
+    { uint8_t v = 1; nvs_handle_t h; if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "dns_redir", &v); nvs_close(h); } redir.on = v != 0; }
     dns_ip(DNS_REVIVAL_1, strlen(DNS_REVIVAL_1), &def_up[0]);
     dns_ip(DNS_REVIVAL_2, strlen(DNS_REVIVAL_2), &def_up[1]);
     xTaskCreate(dns_task, "dnsd", 4096, NULL, 5, NULL);

@@ -659,7 +659,7 @@ void vpn_set_all(bool on) {
 struct netif *vpn_route_dc(const ip4_addr_t *src, const ip4_addr_t *dest) {
     if (!all_dc || !tun_ip || !src || !dest || !netif_is_up(&vif)) return NULL;
     uint32_t s = lwip_ntohl(ip4_addr_get_u32(src)), d = lwip_ntohl(ip4_addr_get_u32(dest));
-    if (!(s == tun_ip + 1 || ipp_dc_host(s) || (s && s == dclan_dc_ip()))) return NULL;
+    if (!(s == tun_ip + 1 || dcside_is_dc(s) || (s && s == dclan_dc_ip()))) return NULL;
     if (ip4_addr_ismulticast(dest) || d == 0xffffffffu || ipp_in_dcnet(d)) return NULL;
     struct netif *n;
     NETIF_FOREACH(n) {                                   /* the home network, the setup network, the Dreamcast's own: stay local */

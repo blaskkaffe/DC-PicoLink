@@ -8,6 +8,9 @@
  * on the other the home network (Wi-Fi 192.168.1.186/24; a router at .1 that answers ARP, DNS and
  * plays the Quake III master server). The scenarios are the ones from the field logs (Nov 2026):
  * openMenu by DHCP, hang up and connect again, Quake III with a new MAC each start, a fixed address.
+ * And DreamPi BBA Link's two rules as the box does them: a fixed address of any network (dcfix.c:
+ * proxy ARP, learning, the next-hop hook, the route) and every DNS question answered by the box
+ * (dnsredir_model.h in the frame filters), with a saved DNS of 8.8.8.8.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +30,7 @@
 #include "ipplan_model.h"
 #include "ipfilter_model.h"
 #include "ethtrace_model.h"
+#include "dcfix_model.h"
 
 static int fails, verbose;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL %s:%d ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
@@ -74,19 +78,63 @@ static err_t wifi_init(struct netif *n) {
 
 /* dcl_lwip_hooks.h: the Dreamcast network goes to where it was last heard (dc_eth.c dcside_route) */
 static struct netif *dc_heard_nif;
+static uint32_t lease_ip;                     /* dc_eth.c: the Dreamcast's address learnt from its frames (network order) */
+static dnr_t redir = { .on = true };          /* dnsd.c's table */
 struct netif *sim_route_src(const struct ip4_addr *src, const struct ip4_addr *dest) {
     (void)src;
-    if (!dest || !ipp_dc_host(lwip_ntohl(ip4_addr_get_u32(dest)))) return NULL;
-    struct netif *n = dc_heard_nif;
+    if (!dest) return NULL;
+    struct netif *n;
+    if (!ipp_dc_host(lwip_ntohl(ip4_addr_get_u32(dest)))) {          /* dc_eth.c dcside_route: a fixed address of another network */
+        uint32_t d = ip4_addr_get_u32(dest);
+        if (!d || d != lease_ip) return NULL;
+        n = &eth;
+        struct netif *o;
+        NETIF_FOREACH(o) if (ip4_addr_get_u32(netif_ip4_addr(o)) == d || (o != n && ip4_addr_get_u32(netif_ip4_gw(o)) == d)) return NULL;
+        return netif_is_up(n) && netif_is_link_up(n) ? n : NULL;
+    }
+    n = dc_heard_nif;
     return n && netif_is_up(n) && netif_is_link_up(n) ? n : NULL;
 }
+/* dcfix.c dcfix_gw */
+const struct ip4_addr *sim_gw(struct netif *n, const struct ip4_addr *dest) { return n == &eth ? dest : NULL; }
 
-/* eth_from_dc(): the filter, "heard here", into lwIP */
+/* dcfix.c dc_in (lwIP's thread there; the same code) */
+static int fix_arp_answered;
+static err_t dc_in(struct pbuf *p, struct netif *inp) {
+    const uint8_t *f = (const uint8_t *)p->payload;
+    uint32_t box = lwip_ntohl(ip4_addr_get_u32(netif_ip4_addr(inp))), mask = lwip_ntohl(ip4_addr_get_u32(netif_ip4_netmask(inp)));
+    if (f[12] == 0x08 && f[13] == 0x06) {
+        uint8_t r[DCF_ARP_LEN], l[DCF_ARP_LEN];
+        if (dcf_arp(f, p->len, box, mask, inp->hwaddr, r, l) == DCF_ANSWERED) {
+            struct pbuf *q = pbuf_alloc(PBUF_RAW, DCF_ARP_LEN, PBUF_RAM);
+            if (q) { memcpy(q->payload, r, DCF_ARP_LEN); inp->linkoutput(inp, q); pbuf_free(q); fix_arp_answered++; }
+            struct pbuf *k = pbuf_alloc(PBUF_RAW, DCF_ARP_LEN, PBUF_RAM);
+            if (k) { memcpy(k->payload, l, DCF_ARP_LEN); ethernet_input(k, inp); }
+            pbuf_free(p);
+            return ERR_OK;
+        }
+    } else if (f[12] == 0x08 && f[13] == 0x00) {
+        uint32_t s = dcf_src_ip(f, p->len, box, mask);
+        if (s && dcf_foreign(s, box, mask)) {
+            ip4_addr_t ia = { .addr = lwip_htonl(s) };
+            struct eth_addr *ea; const ip4_addr_t *ip_ret;
+            if (etharp_find_addr(inp, &ia, &ea, &ip_ret) < 0) {
+                struct pbuf *k = pbuf_alloc(PBUF_RAW, DCF_ARP_LEN, PBUF_RAM);
+                if (k) { dcf_learn((uint8_t *)k->payload, f + 6, s, inp->hwaddr, box); ethernet_input(k, inp); }
+            }
+        }
+    }
+    return ethernet_input(p, inp);
+}
+
+/* eth_from_dc(): the filter, "heard here", the address learnt, into lwIP */
 static void eth_from_dc(const uint8_t *p, size_t n) {
     uint8_t c[1600]; memcpy(c, p, n);
     if (!ipf_ether(&ipf, c, n, now_ms)) return;
     if (verbose) { char l[160]; ethtrace_line(c, n, l, sizeof l); printf("   DC> %s\n", l); }
     dc_heard_nif = &eth;
+    uint32_t h = dcf_src_ip(c, n, IPP_BOX, IPP_MASK);
+    if (h) lease_ip = lwip_htonl(h);
     struct pbuf *b = pbuf_alloc(PBUF_RAW, (u16_t)n, PBUF_POOL);
     pbuf_take(b, c, (u16_t)n);
     if (eth.input(b, &eth) != ERR_OK) pbuf_free(b);
@@ -167,7 +215,7 @@ typedef struct {
     bool have_ip; bool bcast_flag;
     uint32_t xid;
     uint8_t gw_mac[6]; bool gw_known;
-    int dns_answers, master_answers, arp_answers;
+    int dns_answers, master_answers, arp_answers, dns_from_elsewhere;
     uint8_t got_dns_opt, got_router_opt;
     uint8_t offered[4]; int offers, acks, naks;
 } dc_t;
@@ -234,7 +282,7 @@ static void dc_receive(dc_t *d) {
             continue;
         }
         if (!d->have_ip || memcmp(ip + 16, d->ip, 4)) continue;
-        if (sp == 53) d->dns_answers++;
+        if (sp == 53) { d->dns_answers++; if (memcmp(ip + 12, d->dns, 4)) d->dns_from_elsewhere++; }   /* the answer must come from the server asked */
         else if (!memcmp(ip + 12, MASTER, 4)) d->master_answers++;
     }
 }
@@ -254,7 +302,7 @@ static bool dc_dhcp(dc_t *d) {
 static void dc_online(dc_t *d, const char *name) {
     d->gw_known = false;
     for (int t = 0; t < 3 && !d->gw_known; t++) {
-        uint8_t o[60]; size_t on = arp_frame(o, BCAST, d->mac, 1, d->ip, (const uint8_t[6]){ 0 }, d->dns);
+        uint8_t o[60]; size_t on = arp_frame(o, BCAST, d->mac, 1, d->ip, (const uint8_t[6]){ 0 }, memcmp(d->gw, ZERO4, 4) ? d->gw : d->dns);
         dc_send(o, on); run_ms(20); dc_receive(d);
     }
     if (!d->gw_known) return;
@@ -280,6 +328,7 @@ int main(int argc, char **argv) {
     verbose = argc > 1;
     lwip_init();
     memset(&ipf, 0, sizeof ipf); memset(&ipf_in, 0, sizeof ipf_in);
+    ipf.dnr = ipf_in.dnr = &redir; ipf.dns_box = ipf_in.dns_box = IPP_BOX;     /* dc_eth_start() */
     ip4_addr_t a, m, g;
     /* the Wi-Fi uplink (route_prio 100 on the ESP32: the default way out) */
     IP4_ADDR(&a, 192, 168, 1, 186); IP4_ADDR(&m, 255, 255, 255, 0); IP4_ADDR(&g, 192, 168, 1, 1);
@@ -287,7 +336,7 @@ int main(int argc, char **argv) {
     netif_set_up(&wifi); netif_set_link_up(&wifi); netif_set_default(&wifi);
     /* dc_eth_start(): 192.168.98.1/24, gateway itself */
     a.addr = lwip_htonl(IPP_BOX); m.addr = lwip_htonl(IPP_MASK); g.addr = lwip_htonl(IPP_BOX);
-    netif_add(&eth, &a, &m, &g, NULL, eth_init, ethernet_input);
+    netif_add(&eth, &a, &m, &g, NULL, eth_init, dc_in);                  /* dcfix.c wraps the input */
     netif_set_up(&eth); netif_set_link_up(&eth);
     ip_napt_enable_netif(&eth, 1);                                      /* dcside_nat_on */
     dhcps_t *dh = dhcps_new();
@@ -347,6 +396,38 @@ int main(int argc, char **argv) {
     dc_online(&d, "master.id-q3a.games.sega.net");
     printf("%s fixed address 192.168.98.100: DNS answers %d, master answers %d\n", d.dns_answers && d.master_answers ? "PASS" : "FAIL", d.dns_answers, d.master_answers);
     fails += !(d.dns_answers && d.master_answers);
+    /* 5. DreamPi BBA Link settings kept: a fixed home-network address, gateway the router, DNS 8.8.8.8
+          (the box answers ARP for the router, the DNS question is answered here and comes back from 8.8.8.8) */
+    static const struct { uint8_t ip[4], gw[4], dns[4]; const char *what; } fx[] = {
+        { { 192, 168, 1, 99 }, { 192, 168, 1, 1 }, { 8, 8, 8, 8 }, "a home-network address 192.168.1.99, gateway 192.168.1.1, DNS 8.8.8.8" },
+        { { 10, 0, 0, 5 }, { 10, 0, 0, 1 }, { 10, 0, 0, 1 }, "another network's address 10.0.0.5, gateway and DNS 10.0.0.1" },
+        { { 192, 168, 1, 99 }, { 192, 168, 1, 1 }, { 192, 168, 1, 1 }, "192.168.1.99 with the router as DNS, the DNS rule off" },
+    };
+    for (int i = 0; i < 3; i++) {
+        run_ms(40000);                                                   /* the previous Dreamcast's ARP entry and NAT ports age */
+        redir.on = i < 2;
+        int relayed = dns_questions, fa = fix_arp_answered;
+        dc_new(&d, (uint8_t[6]){ 0x00, 0xd0, 0xf1, 0x01, 0x02, (uint8_t)i }, false);
+        memcpy(d.ip, fx[i].ip, 4); memcpy(d.gw, fx[i].gw, 4); memcpy(d.dns, fx[i].dns, 4); d.have_ip = true;
+        dc_online(&d, "master.id-q3a.games.sega.net");
+        bool by_box = dns_questions > relayed;
+        bool ok = d.arp_answers && fix_arp_answered > fa && d.dns_answers && !d.dns_from_elsewhere && d.master_answers && by_box == redir.on;
+        printf("%s fixed address, %s: ARP %d, DNS answers %d (%s, from %s), master answers %d\n", ok ? "PASS" : "FAIL", fx[i].what,
+               d.arp_answers, d.dns_answers, by_box ? "answered by the box" : "the router answered", d.dns_from_elsewhere ? "ANOTHER address" : "the server asked", d.master_answers);
+        fails += !ok;
+        /* later, after lwIP forgot the Dreamcast (ARP entries age out): the next game packet teaches it again */
+        if (i == 0) {
+            run_ms(25 * 60 * 1000);
+            int before = d.master_answers;
+            static const uint8_t gs[] = "\xff\xff\xff\xffgetservers 68 empty full";
+            uint8_t f[600];
+            dc_send(f, udp_frame(f, d.gw_mac, d.mac, d.ip, MASTER, 27960, 27950, gs, sizeof gs - 1, 64));
+            run_ms(30); dc_receive(&d);
+            printf("%s fixed address 25 minutes later (lwIP's ARP entry gone): master answers %d\n", d.master_answers > before ? "PASS" : "FAIL", d.master_answers - before);
+            fails += !(d.master_answers > before);
+        }
+    }
+    redir.on = true;
     printf("dcside: %d leases, %d DNS questions relayed, %d master queries; %s\n", leases, dns_questions, master_queries, fails ? "FAILURES" : "all ok");
     return fails != 0;
 }

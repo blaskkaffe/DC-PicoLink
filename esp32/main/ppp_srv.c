@@ -418,6 +418,8 @@ static void ctl_task(void *arg) {
             say("PPP is up: Dreamcast %u.%u.%u.%u, DNS and gateway %u.%u.%u.%u%s", (unsigned)(d >> 24), (unsigned)(d >> 16 & 255), (unsigned)(d >> 8 & 255), (unsigned)(d & 255),
                 (unsigned)(o >> 24), (unsigned)(o >> 16 & 255), (unsigned)(o >> 8 & 255), (unsigned)(o & 255), vpn_dc_addr() ? " (VPN addresses, as on DreamPi: only the VPN's game networks go through the tunnel, everything else goes out as the home address)" : "");
             dnsd_set_listen(0, true, o);
+            flt.ipf.dnr = ipf_in.dnr = dnsd_redirect_table();     /* every DNS question to this box (dnsd.c's switch) */
+            flt.ipf.dns_box = ipf_in.dns_box = o;
             dcnow_set_online(0, true);
         } else {
             static const char *const why[] = { "ended", "bad parameter", "could not open", "no device", "out of memory",
@@ -445,16 +447,18 @@ size_t net_info_json(char *out, size_t cap) {
     dcnow_info(&ok, &fail);
     char idj[220]; dcnow_id_json(idj, sizeof idj);
     char le[260]; size_t ln = json_escape(le, sizeof le - 1, last, strlen(last)); le[ln] = 0;
+    uint32_t rd, ra, fa, fl; dnsd_redirect_counts(&rd, &ra); dcfix_counts(&fa, &fl);
     return (size_t)snprintf(out, cap,
         "{\"on\":%s,\"mode\":\"%s\",\"via\":\"%s\",\"up\":%s,\"calls\":%lu,\"dials\":%lu,\"stray_at\":%lu,"
         "\"frames\":%lu,\"ttl_fixed\":%lu,\"syn_dropped\":%lu,\"fcs_bad\":%lu,\"lwip_drop\":%lu,\"queue_full\":%lu,"
-        "\"dns\":{\"tcp\":%s,\"queries\":%lu,\"forwarded\":%lu,\"cached\":%lu,\"overridden\":%lu,\"refused\":%lu,\"overrides\":%d,\"servers\":%d,\"last\":\"%s\"},"
+        "\"dns\":{\"tcp\":%s,\"queries\":%lu,\"forwarded\":%lu,\"cached\":%lu,\"overridden\":%lu,\"refused\":%lu,\"overrides\":%d,\"servers\":%d,\"last\":\"%s\",\"redirect\":%s,\"redirected\":%lu},\"fixed_arp\":%lu,"
         "\"dcnow\":{\"on\":%s,\"ok\":%lu,\"failed\":%lu,\"id\":%s},\"mss\":%s,\"vj\":%s,\"vj_built\":%s,\"mss_clamped\":%lu}",
         enabled ? "true" : "false", st == ST_PPP ? "ppp" : st == ST_DCNET ? "dcnet" : "command", carrier == 1 ? "USB modem" : "serial cable", up ? "true" : "false",
         (unsigned long)cnt.sessions, (unsigned long)cnt.dials, (unsigned long)cnt.stray,
         (unsigned long)flt.frames, (unsigned long)flt.ipf.ttl_fixed, (unsigned long)flt.ipf.syn_dropped,
         (unsigned long)flt.fcs_bad, (unsigned long)cnt.lwip_drop, (unsigned long)cnt.q_drop,
         dnsd_tcp() ? "true" : "false", (unsigned long)q, (unsigned long)fwd, (unsigned long)dnsd_cached(), (unsigned long)ovr, (unsigned long)nx, n_ovr, n_up, le,
+        dnsd_redirect_on() ? "true" : "false", (unsigned long)rd, (unsigned long)fa,
         dcnow_enabled() ? "true" : "false", (unsigned long)ok, (unsigned long)fail, idj,
         exp_mss ? "true" : "false", exp_vj ? "true" : "false", VJ_BUILT ? "true" : "false", (unsigned long)(flt.ipf.mss_clamped + ipf_in.mss_clamped));
 }

@@ -230,8 +230,10 @@ socket (a Dreamcast adapter, SEGA MAC 00:D0:F1, switches it at once). A USB Ethe
 Games patched by DC99 for the BBA (Power Smash, Sega Tetris and others whose patch knows
 [DreamPi BBA Link](https://dc99.net/bbalink/)) ask on UDP 9998 whether a DreamPi is in their path.
 This box answers that question on the BBA socket and the cable's W5500, so those games go through
-it and the Dreamcast Live VPN as they would through a DreamPi. Unlike BBA Link, a fixed Dreamcast
-address must be on the Dreamcast network (192.168.98.x, gateway and DNS .1).
+it and the Dreamcast Live VPN as they would through a DreamPi. As with BBA Link, the Dreamcast's
+saved BBA settings can stay: DHCP, a fixed 192.168.98.x, or a fixed address of any other network
+(the box answers as its gateway; a home-network address stays its address on the home network),
+and every DNS question is answered by the box whatever DNS server is saved (a switch on the page).
 
 ## Quick start (DreamPi)
 

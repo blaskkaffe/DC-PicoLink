@@ -25,7 +25,7 @@
 #include "link_model.h"
 #include "ipfilter_model.h"
 #include "app.h"
-#include "ethsrc_model.h"
+#include "dcfix_model.h"
 #include "ipplan_model.h"
 #include "lwip/netif.h"
 #include "dhcpserver/dhcpserver.h"
@@ -42,7 +42,7 @@ static ipf_t ipf;                     /* only used from the link's reader task *
 static ipf_t ipf_in;                  /* packets to the Dreamcast (lwIP's task): DreamPi helper rules */
 static volatile int64_t last_dc_us = -QUIET_US * 2;
 static volatile bool active;
-static uint32_t lease_ip;              /* the Dreamcast's address: DHCP lease, or learnt from its frames */
+static uint32_t lease_ip;              /* the Dreamcast's address: DHCP lease, or learnt from its frames (network order) */
 static struct { uint32_t rx, tx, tx_drop, rx_drop, leases; char last_ip[16]; } cnt;
 
 /* the first frames of each Dreamcast session, both ways, one line each in the log: shows where a
@@ -82,9 +82,28 @@ static struct netif *volatile dc_heard_nif;
 void dcside_heard(struct netif *n) { if (n) dc_heard_nif = n; }
 /* lwIP's routing hook (hooks/dcl_lwip_hooks.h; lwIP's thread) */
 struct netif *dcside_route(const ip4_addr_t *dest) {
-    if (!dest || !ipp_dc_host(lwip_ntohl(ip4_addr_get_u32(dest)))) return NULL;
-    struct netif *n = dc_heard_nif;
+    if (!dest) return NULL;
+    struct netif *n;
+    if (!ipp_dc_host(lwip_ntohl(ip4_addr_get_u32(dest)))) {
+        /* a fixed address of another network (dcfix.c): to the interface that Dreamcast is on, unless
+           the address is this box's or a gateway's here (a Dreamcast set to the router's address
+           must not take the router's traffic) */
+        uint32_t d = ip4_addr_get_u32(dest);
+        if (!d) return NULL;
+        n = d == dc_eth_dc_ip() ? dc_eth_netif() : d == wired_dc_ip() ? wired_dc_netif() : NULL;
+        if (!n) return NULL;
+        struct netif *o;
+        NETIF_FOREACH(o) if (ip4_addr_get_u32(netif_ip4_addr(o)) == d || (o != n && ip4_addr_get_u32(netif_ip4_gw(o)) == d)) return NULL;
+        return netif_is_up(n) && netif_is_link_up(n) ? n : NULL;
+    }
+    n = dc_heard_nif;
     return n && netif_is_up(n) && netif_is_link_up(n) ? n : NULL;
+}
+/* an address a connected Dreamcast has: the Dreamcast network, or the fixed one it brought */
+bool dcside_is_dc(uint32_t h) {
+    if (ipp_dc_host(h)) return true;
+    uint32_t a = lwip_htonl(h);
+    return h && (a == dc_eth_dc_ip() || a == wired_dc_ip());
 }
 /* NAT out for one interface, leaving the others as they are: ESP-IDF's esp_netif_napt_enable()
    switches NAT off on every other interface (with the BBA socket up, the cable's network lost its
@@ -119,12 +138,13 @@ void eth_from_dc(const uint8_t *p, size_t n) {
         last_dc_us = t;   /* a computer on the cable's USB is not a Dreamcast session (DCNow!) */
         /* a Dreamcast with a fixed address never asks DHCP: learn it from its frames */
         dcside_heard(dc_eth_netif());          /* replies for the Dreamcast network go here now */
-        uint32_t a = ethsrc_dc_ip(c, n, lwip_htonl(ETH_IP), lwip_htonl(IPP_MASK));
-        if (a && a != lease_ip) {
+        uint32_t h = dcf_src_ip(c, n, ETH_IP, IPP_MASK), a = lwip_htonl(h);
+        if (h && a != lease_ip) {
             lease_ip = a;
             esp_ip4_addr_t ip = { .addr = a };
             snprintf(cnt.last_ip, sizeof cnt.last_ip, IPSTR, IP2STR(&ip));
-            say_line("Ethernet: the Dreamcast uses " IPSTR " (a fixed address; gateway and DNS must be 192.168.98.1)", IP2STR(&ip));
+            if (ipp_dc_host(h)) say_line("Ethernet: the Dreamcast uses " IPSTR " (a fixed address)", IP2STR(&ip));
+            else say_line("Ethernet: the Dreamcast uses its fixed address " IPSTR " from another network: this box answers as its gateway and DNS (as DreamPi BBA Link)", IP2STR(&ip));
         }
     }
     cnt.rx++;
@@ -148,6 +168,7 @@ static void on_lease(void *arg, esp_event_base_t base, int32_t id, void *data) {
 static void watch_task(void *arg) {
     (void)arg;
     for (;;) {
+        dcfix_tick();                          /* both Dreamcast-side interfaces' frames through dcfix.c */
         bool now = link_is_up() && esp_timer_get_time() - last_dc_us < QUIET_US;
         if (now != active) {
             active = now;
@@ -202,6 +223,8 @@ void dc_eth_start(void) {
     esp_netif_dhcps_start(eth_if);
 
     dcside_nat_on(eth_if);                                /* NAT out through the Wi-Fi */
+    ipf.dnr = ipf_in.dnr = dnsd_redirect_table();         /* every DNS question to this box (dnsd.c's switch) */
+    ipf.dns_box = ipf_in.dns_box = ETH_IP;
     dnsd_set_listen(1, true, ETH_IP);
     xTaskCreate(watch_task, "dc_eth", 2048, NULL, 4, NULL);
     ESP_LOGI(TAG, "Ethernet side up: 192.168.98.1/24, DHCP, NAT");
