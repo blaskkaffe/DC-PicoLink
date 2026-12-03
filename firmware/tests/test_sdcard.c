@@ -330,8 +330,21 @@ int main(void) {
         uint32_t st = card.stops;
         clock_us += 25000; sdl_src_poll(&ws, &w, 2);
         CHECK(!w.wstreaming && card.stops == st + 1 && card.wr_state == 0);
+        /* the Dreamcast's stop token (sd.wr_flush): the run ends at once and the card settles
+           (src_busy 0), which is what core1 waits for before it lets the Dreamcast go on */
+        put_write(1600, 0x21); put_write(1601, 0x22);
+        n = 0; while (sd.wr_ack != sd.wr_seq && n < 100000) { sdl_src_poll(&ws, &w, 2); n++; }
+        CHECK(w.wstreaming && sd.src_busy);                          /* blocks on the card, the run still open: not settled */
+        sd.wr_flush++;
+        n = 0; while (sd.src_busy && n < 100000) { sdl_src_poll(&ws, &w, 2); n++; }
+        CHECK(!sd.src_busy && !w.wstreaming && !w.busy && pimg[1601][0] == 0x22);
+        /* a CMD24 (flush with the block): written as one CMD24, settled when programmed */
+        uint32_t c24b = card.cmd24, c25b = card.cmd25;
+        put_write(1700, 0x31); sd.wr_flush++;
+        n = 0; while ((sd.wr_ack != sd.wr_seq || sd.src_busy) && n < 100000) { sdl_src_poll(&ws, &w, 2); n++; }
+        CHECK(card.cmd24 == c24b + 1 && card.cmd25 == c25b && !w.wstreaming && pimg[1700][0] == 0x31);
         sdl_src_detach(&ws, &w);
-        CHECK(!w.wstreaming);
+        CHECK(!w.wstreaming && !sd.src_busy);
     }
     /* the table CRC matches the bit-by-bit one */
     for (int k = 0; k < 50; k++) CHECK(sdl_crc16(pimg[k], 512) == sd_crc16(pimg[k], 512));

@@ -64,8 +64,10 @@ saves and openMenu's files to and from a computer or phone over Wi-Fi.
   block by block, roughly 150-250 KB/s, plenty for saves.
 * **The Dreamcast's writes:** up to four blocks (2 KB) may wait in the cable for the card while
   the Dreamcast sends the next one, so the card's programming time is no longer added to every
-  block; blocks in a row go to the card as one multi-block write (CMD25), ended 20 ms after the
-  last block or when anything else needs the card. At most those four blocks are not yet on the
-  card at any moment (the cable runs on the Dreamcast's power: switch off a second after a
-  save, not during it).
+  block; blocks in a row go to the card as one multi-block write (CMD25). When the Dreamcast ends
+  its write (the stop token of a multi-block write, or a single-block write) it is held busy, as a
+  card holds it, until every block is on the card and the card has settled: KallistiOS waits
+  500 ms for busy but only ~50 ms for the data of a read, so a read straight after a write failed
+  while blocks still waited in the cable (dccheck, 2026-12-04). Nothing waits in the cable once
+  the Dreamcast's write call has returned.
 * When the Pi's dcsd serves the Dreamcast's SD card, the slot is not used and the page says so.
