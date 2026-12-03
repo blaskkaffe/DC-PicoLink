@@ -601,6 +601,10 @@ static void w5_book(void) {
         if (!sd_locked && w5.sock_open) {            /* a game is online: no more SD (see sd_locked) */
             sd_locked = true; spi_stats.sd_locked = 1;
             det_on = false;
+        } else if (sd_locked && !w5.sock_open) {     /* the program closed its socket (openMenu pausing the network for
+                                                        the SD card): SD allowed again until it opens it again; the
+                                                        realign below arms detection */
+            sd_locked = false; spi_stats.sd_locked = 0;
         }
         /* The SD shifter only listens in W5500 mode; realign it to the frame
            (only while CS is high, or it would start mid-byte). */

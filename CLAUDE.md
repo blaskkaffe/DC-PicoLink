@@ -16,7 +16,7 @@ Cross-repo plan, vocabulary, decisions and licenses of the DC- family: `docs/uni
 ## Rules learned the hard way
 - core1's W5500 header path (`w5_header`, `w5_frames` in spi_slave.c) is timing-critical: after a change, compare its disassembly with the previous build and run pio_sim. Diagnostics must never run before the answer.
 - KOS samples RXD right after raising the clock: MISO changes right after the rising edge, and GPIO4 stays at the default pad (slow slew, 4 mA). Fast slew/8 mA broke cable→DC data (DEVLOG, net7).
-- SD detection: only until a program opens the W5500 socket (`sd_locked`); ≥ 2 leading 0xFF; armed only after the SD shifter realign.
+- SD detection: only while the W5500 socket is closed (`sd_locked` while it is open; openMenu closes it around SD access); ≥ 2 leading 0xFF; armed only after the SD shifter realign.
 - W5500 RECV with a bad RX_RD resyncs to rx_wr (drop buffered frames); never put back a position that may be inside a frame.
 - Baud above 115200 = dcload's divider exactly (baud_model.h), including the 8-bit wrap above 1562500.
 - Dreamcast pins: always via PIN_* / DC_PIN_BASE, never literal GPIO numbers; the PIO programs keep absolute `wait gpio` and are moved at load (dc_pio_reloc.h).

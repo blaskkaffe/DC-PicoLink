@@ -928,7 +928,7 @@ static void spi_report(void) {
            (unsigned long)spi_stats.w5_frames, (unsigned long)spi_stats.sd_frames,
            (unsigned long)spi_stats.to_sd, (unsigned long)spi_stats.to_w5,
            (unsigned long)spi_stats.ver_reads, (unsigned long)spi_stats.other_reads,
-           spi_stats.sd_locked ? "off (a game opened the W5500 socket)" : "allowed (loader)");
+           spi_stats.sd_locked ? "off (the W5500 socket is open)" : "allowed (socket closed)");
     status("w5500: socket0 opens %lu (last mode %02x, now SR %02x), closes %lu, MAC %02x:%02x:%02x:%02x:%02x:%02x, SEND %lu, RECV %lu",
            (unsigned long)w5.n_open, w5.last_open_mr, w5.sreg[0][W5S_SR], (unsigned long)w5.n_close,
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], (unsigned long)w5.n_send, (unsigned long)w5.n_recv);
