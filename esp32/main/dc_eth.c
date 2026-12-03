@@ -64,12 +64,13 @@ static esp_err_t tx_cb(void *h, void *buf, size_t len) {
     if (!link_is_up() || len > 1514) { cnt.tx_drop++; return ESP_OK; }
     ipf_in.public_ip = pubip_get(); ipf_in.dnat = dnat_rules();
     ipf_ether_to_dc(&ipf_in, buf, len);         /* dc2k2 / dcvoip rules (ipfilter_model.h) */
-    for (int i = 0; i < 20; i++) {
-        if (link_send(LINK_CH_ETH, buf, len)) { cnt.tx++; return ESP_OK; }
-        link_wait_room(10);           /* back as soon as the cable takes bytes (was a fixed 10 ms tick) */
-    }
+    /* no waiting here (lwIP's thread: a wait stalled every other path, up to 200 ms): with the
+       link full the frame is dropped, as a real W5500 drops what does not fit its receive buffer
+       and a network card with a full ring does; TCP sends it again, a game's next UDP packet is
+       newer anyway. The link ring (8 KiB) and the cable's W5500 buffer still absorb bursts. */
+    if (link_send(LINK_CH_ETH, buf, len)) { cnt.tx++; return ESP_OK; }
     cnt.tx_drop++;
-    return ESP_OK;                    /* ARP / TCP try again */
+    return ESP_OK;
 }
 
 static void free_cb(void *h, void *buf) { (void)h; free(buf); }

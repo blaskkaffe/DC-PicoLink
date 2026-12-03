@@ -29,7 +29,10 @@ uint32_t link_wire_baud(void);                       /* the Dreamcast serial lin
 void ppp_serial_room(void);
 int link_cable_mode(void);                           /* the cable's link.mode: 0 serial, 1 spi, 2 offline, -1 not reported */
 bool link_ser_here(void);                            /* serial bytes from the Dreamcast come to this box (link.route) */
-void ppp_cable_check(void);                          /* ppp_srv.c, every second: end a serial call whose Dreamcast is gone */
+void ppp_cable_check(void);
+uint32_t dnsd_cached(void);
+bool ppp_exp_mss(void); bool ppp_exp_vj(void); void ppp_set_exp(bool mss, bool vj);   /* the page's PPP experiments */
+bool wired_fast(void); void wired_set_fast(bool on);  /* the W5500 module at 40 MHz (next start) */                          /* DNS questions answered from the cache */                          /* ppp_srv.c, every second: end a serial call whose Dreamcast is gone */
 void sdfs_from_cable(const uint8_t *p, size_t n);   /* LINK_CH_SD answers (sdfs.c) */                          /* from the link: the cable took bytes (serial queue, ppp_srv.c) */
 void link_wait_room(int ms);                         /* until the cable takes bytes, at most ms (not from the link task) */
 

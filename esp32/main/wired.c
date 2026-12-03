@@ -30,6 +30,7 @@
 #include "esp_netif_net_stack.h"
 #include "esp_mac.h"
 #include "esp_timer.h"
+#include "nvs.h"
 #include "ipfilter_model.h"
 
 #define BBA_IP        IPP_BOX                     /* 192.168.98.1: the Dreamcast network, shared with the cable (ipplan_model.h) */
@@ -188,6 +189,10 @@ static void manager(void *arg) {
                 char m[120];
                 int k = snprintf(m, sizeof m, "wired port: uplink, address %s; the wired network is now the way out", cnt.ip);
                 log_add("esp32", m, (size_t)k);
+            } else if (t > hold_until && seen_macs == 1 && ipp_sega_mac(seen_mac[0])) {
+                up_off(); bba_on(); role = R_BBA; cnt.to_bba++;          /* SEGA's MAC block: a Dreamcast's adapter, no 10 s wait */
+                strlcpy(cnt.ip, "192.168.98.1", sizeof cnt.ip);
+                say("wired port: a Dreamcast network adapter (SEGA MAC 00:D0:F1) is on this cable: handing out 192.168.98.2-.99");
             } else if (t - t_role > DETECT_US && t > hold_until && seen_macs >= 2) {
                 static int64_t said;
                 if (t - said > 60000000LL) { said = t; say("wired port: several devices on this cable but no DHCP answer yet: a network, not a Dreamcast; still asking for an address"); }
@@ -225,13 +230,25 @@ static void manager(void *arg) {
 
 bool wired_uplink_up(void) { return role == R_UPLINK; }
 
+/* the page's experiment: the module's SPI clock 40 MHz instead of CONFIG_DCL_W5500_MHZ (the pins
+   are the ESP32-S3's native SPI pins; short wires needed). Used from the next start. */
+static bool w5_40;
+bool wired_fast(void) { return w5_40; }
+void wired_set_fast(bool on) {
+    if (on == w5_40) return;
+    w5_40 = on;
+    nvs_handle_t h;
+    if (nvs_open("dcl", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "w5_40", on); nvs_commit(h); nvs_close(h); }
+    say(on ? "wired port: the W5500 module at 40 MHz after the next restart" : "wired port: the W5500 module at its normal clock after the next restart");
+}
+
 size_t wired_info_json(char *out, size_t cap) {
     return (size_t)snprintf(out, cap,
         "{\"present\":%s,\"link\":%s,\"role\":\"%s\",\"ip\":\"%s\",\"frames_in\":%lu,\"frames_out\":%lu,"
-        "\"in_dropped\":%lu,\"out_dropped\":%lu,\"leases\":%lu,\"other_dhcp_seen\":%lu}",
+        "\"in_dropped\":%lu,\"out_dropped\":%lu,\"leases\":%lu,\"other_dhcp_seen\":%lu,\"fast\":%s,\"mhz\":%d}",
         present ? "true" : "false", link_on ? "true" : "false", role_name[role], cnt.ip,
         (unsigned long)cnt.rx, (unsigned long)cnt.tx, (unsigned long)cnt.rx_drop, (unsigned long)cnt.tx_drop,
-        (unsigned long)cnt.leases, (unsigned long)cnt.foreign);
+        (unsigned long)cnt.leases, (unsigned long)cnt.foreign, w5_40 ? "true" : "false", w5_40 ? 40 : CONFIG_DCL_W5500_MHZ);
 }
 
 static esp_netif_t *make_netif(bool server, const uint8_t mac[6]) {
@@ -267,6 +284,9 @@ static esp_netif_t *make_netif(bool server, const uint8_t mac[6]) {
 
 void wired_start(void) {
     char m[160];
+    {   nvs_handle_t h; uint8_t v = 0;
+        if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "w5_40", &v); nvs_close(h); }
+        w5_40 = v; }
     spi_bus_config_t bus = {
         .miso_io_num = CONFIG_DCL_W5500_MISO, .mosi_io_num = CONFIG_DCL_W5500_MOSI,
         .sclk_io_num = CONFIG_DCL_W5500_SCLK, .quadwp_io_num = -1, .quadhd_io_num = -1,
@@ -276,7 +296,7 @@ void wired_start(void) {
     gpio_install_isr_service(0);                                    /* fine if it is already there */
 
     spi_device_interface_config_t dev = {
-        .mode = 0, .clock_speed_hz = CONFIG_DCL_W5500_MHZ * 1000000, .queue_size = 20,
+        .mode = 0, .clock_speed_hz = (w5_40 ? 40 : CONFIG_DCL_W5500_MHZ) * 1000000, .queue_size = 20,
         .spics_io_num = CONFIG_DCL_W5500_CS,
     };
     eth_w5500_config_t wc = ETH_W5500_DEFAULT_CONFIG(SPI2_HOST, &dev);

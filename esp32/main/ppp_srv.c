@@ -20,6 +20,7 @@
 #include "freertos/queue.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "nvs.h"
 #include "lwip/netif.h"
 #include "lwip/tcpip.h"
 #include "lwip/pbuf.h"
@@ -207,6 +208,29 @@ static uint32_t dc_addr, our_addr;           /* this call's addresses (network o
 uint32_t ppp_dc_ip(void) { return up ? dc_addr : 0; }
 struct netif *ppp_dc_netif(void) { return &pppif; }
 bool ppp_dc_lanmode(void) { return call_lan; }
+/* the page's experiments for serial and modem calls (off by default; saved; from the next call on):
+   mss: TCP's MSS clamped to 536 in SYNs both ways (a game packet waits ~50 ms instead of ~130 ms
+        behind a TCP segment at 115200); a game that expects a message of over 536 bytes in one
+        read() may break
+   vj:  Van Jacobson TCP header compression towards the Dreamcast, when it asks (DreamPi runs pppd
+        with novj) */
+static volatile bool exp_mss, exp_vj;
+static void exp_save(const char *k, bool on) {
+    nvs_handle_t h;
+    if (nvs_open("dcl", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, k, on); nvs_commit(h); nvs_close(h); }
+}
+bool ppp_exp_mss(void) { return exp_mss; }
+bool ppp_exp_vj(void) { return exp_vj; }
+void ppp_set_exp(bool mss, bool vj) {
+    if (mss != exp_mss) { exp_mss = mss; exp_save("ppp_mss", mss); say(mss ? "PPP: TCP packets to and from the Dreamcast at most 536 bytes (from the next call)" : "PPP: TCP packet size as the two ends agree (from the next call)"); }
+    if (vj != exp_vj) {
+#if VJ_SUPPORT
+        exp_vj = vj; exp_save("ppp_vj", vj); say(vj ? "PPP: TCP header compression (VJ) towards the Dreamcast when it asks (from the next call)" : "PPP: no TCP header compression, as DreamPi (from the next call)");
+#else
+        say("PPP: this build has no VJ header compression");
+#endif
+    }
+}
 static bool fast_echo;                      /* Capcom matching: LCP echo every second, 4 missed = gone (netlink.py capcom) */
 
 static bool start_ppp(int who) {
@@ -216,8 +240,17 @@ static bool start_ppp(int who) {
     sq_clear();
     memset(&pppif, 0, sizeof pppif);
     hdlc_init(&flt, emit_to_lwip, NULL);
+    flt.ipf.mss_max = ipf_in.mss_max = exp_mss ? 536 : 0;
     pcb = pppapi_pppos_create(&pppif, out_cb, status_cb, (void *)(uintptr_t)session);
     if (!pcb) { say("PPP: out of memory"); carrier = 0; return false; }
+#if VJ_SUPPORT
+    /* one way only: we compress what goes TO the Dreamcast when it asks for it (the downloads; our
+       to-Dreamcast rules run before lwIP compresses), but never ask it to compress what it sends:
+       its compressed packets would slip past the from-Dreamcast rules (TTL, address swaps,
+       which also change TCP checksums a compressed packet carries unchanged) */
+    pcb->ipcp_wantoptions.neg_vj = 0;
+    pcb->ipcp_allowoptions.neg_vj = exp_vj;                     /* off: as DreamPi's novj */
+#endif
     ppp_output_orig = pppif.output;
     pppif.output = ppp_output_to_dc;
     ip4_addr_t our, his;
@@ -410,17 +443,21 @@ size_t net_info_json(char *out, size_t cap) {
     return (size_t)snprintf(out, cap,
         "{\"on\":%s,\"mode\":\"%s\",\"via\":\"%s\",\"up\":%s,\"calls\":%lu,\"dials\":%lu,\"stray_at\":%lu,"
         "\"frames\":%lu,\"ttl_fixed\":%lu,\"syn_dropped\":%lu,\"fcs_bad\":%lu,\"lwip_drop\":%lu,\"queue_full\":%lu,"
-        "\"dns\":{\"tcp\":%s,\"queries\":%lu,\"forwarded\":%lu,\"overridden\":%lu,\"refused\":%lu,\"overrides\":%d,\"servers\":%d,\"last\":\"%s\"},"
-        "\"dcnow\":{\"on\":%s,\"ok\":%lu,\"failed\":%lu,\"id\":%s}}",
+        "\"dns\":{\"tcp\":%s,\"queries\":%lu,\"forwarded\":%lu,\"cached\":%lu,\"overridden\":%lu,\"refused\":%lu,\"overrides\":%d,\"servers\":%d,\"last\":\"%s\"},"
+        "\"dcnow\":{\"on\":%s,\"ok\":%lu,\"failed\":%lu,\"id\":%s},\"mss\":%s,\"vj\":%s,\"vj_built\":%s,\"mss_clamped\":%lu}",
         enabled ? "true" : "false", st == ST_PPP ? "ppp" : st == ST_DCNET ? "dcnet" : "command", carrier == 1 ? "USB modem" : "serial cable", up ? "true" : "false",
         (unsigned long)cnt.sessions, (unsigned long)cnt.dials, (unsigned long)cnt.stray,
         (unsigned long)flt.frames, (unsigned long)flt.ipf.ttl_fixed, (unsigned long)flt.ipf.syn_dropped,
         (unsigned long)flt.fcs_bad, (unsigned long)cnt.lwip_drop, (unsigned long)cnt.q_drop,
-        dnsd_tcp() ? "true" : "false", (unsigned long)q, (unsigned long)fwd, (unsigned long)ovr, (unsigned long)nx, n_ovr, n_up, le,
-        dcnow_enabled() ? "true" : "false", (unsigned long)ok, (unsigned long)fail, idj);
+        dnsd_tcp() ? "true" : "false", (unsigned long)q, (unsigned long)fwd, (unsigned long)dnsd_cached(), (unsigned long)ovr, (unsigned long)nx, n_ovr, n_up, le,
+        dcnow_enabled() ? "true" : "false", (unsigned long)ok, (unsigned long)fail, idj,
+        exp_mss ? "true" : "false", exp_vj ? "true" : "false", VJ_SUPPORT ? "true" : "false", (unsigned long)(flt.ipf.mss_clamped + ipf_in.mss_clamped));
 }
 
 void ppp_srv_start(void) {
+    {   nvs_handle_t h; uint8_t a = 0, b = 0;
+        if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "ppp_mss", &a); nvs_get_u8(h, "ppp_vj", &b); nvs_close(h); }
+        exp_mss = a; exp_vj = b && VJ_SUPPORT; }
     lk = xSemaphoreCreateMutex();
     ctl_q = xQueueCreate(8, sizeof(ctl_t));
     hayes_init(&hay);

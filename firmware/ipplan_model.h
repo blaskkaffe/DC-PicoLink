@@ -32,3 +32,9 @@
 static inline bool ipp_in_dcnet(uint32_t h) { return (h & IPP_MASK) == IPP_DCNET; }
 /* an address the Dreamcast can have there: not the box, not the network or broadcast address */
 static inline bool ipp_dc_host(uint32_t h) { return ipp_in_dcnet(h) && h != IPP_BOX && (h & 0xFFu) != 0 && (h & 0xFFu) != 255; }
+
+/* a Dreamcast network adapter's MAC: SEGA's block 00:D0:F1 (the broadband adapter HIT-0400/0401
+   and the LAN adapter HIT-0300). A lone device with it on the ESP32's wired port is a BBA, not a
+   router: no need to wait for DHCP to stay silent (dreamcast.wiki: all BBAs and LAN adapters
+   start with 00:d0:f1). */
+static inline bool ipp_sega_mac(const uint8_t *m) { return m[0] == 0x00 && m[1] == 0xD0 && m[2] == 0xF1; }

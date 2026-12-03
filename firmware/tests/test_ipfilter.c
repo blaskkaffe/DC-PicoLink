@@ -178,6 +178,42 @@ int main(void) {
         ipf_to_dc(&g, ip, m);
         CHECK(ipf__get32(ip + 12) == 0x01020304 && sums_ok(ip) && g.dnat_in == 2 && g.dnat_out == 2);
     }
+    {   /* MSS clamp: SYNs only, checksum still right, smaller values and other options kept */
+        ipf_t m = { 0 }; m.mss_max = 536;
+        uint8_t ip[200];
+        /* SYN with NOP, MSS 1460, SACK-permitted, window scale */
+        uint8_t t[32] = { 0x13, 0x88, 0x6D, 0x3E, 1, 2, 3, 4, 0, 0, 0, 0, 0x80, 0x02, 0x20, 0x00, 0, 0, 0, 0,
+                          1, 2, 4, 0x05, 0xB4, 4, 2, 3, 3, 7, 0, 0 };
+        size_t k = pkt(ip, 0xC0A86202, 0x2E655B7B, 6, t, 32);
+        CHECK(ipf_packet(&m, ip, k, 1) && (ip[20 + 23] << 8 | ip[20 + 24]) == 536 && sums_ok(ip) && m.mss_clamped == 1);
+        CHECK(ip[20 + 25] == 4 && ip[20 + 27] == 3 && ip[20 + 29] == 7);                 /* SACK, wscale untouched */
+        /* SYN-ACK to the Dreamcast */
+        uint8_t sa[32]; memcpy(sa, t, 32); sa[13] = 0x12;
+        k = pkt(ip, 0x2E655B7B, 0xC0A86202, 6, sa, 32);
+        ipf_to_dc(&m, ip, k);
+        CHECK((ip[20 + 23] << 8 | ip[20 + 24]) == 536 && sums_ok(ip) && m.mss_clamped == 2);
+        /* already small: untouched */
+        t[23] = 0x01; t[24] = 0x00;                                                         /* MSS 256 */
+        k = pkt(ip, 0xC0A86202, 0x2E655B7B, 6, t, 32);
+        ipf_packet(&m, ip, k, 1);
+        CHECK((ip[20 + 23] << 8 | ip[20 + 24]) == 256 && m.mss_clamped == 2);
+        /* not a SYN: untouched (data that looks like an option) */
+        uint8_t d[32]; memcpy(d, t, 32); d[13] = 0x10; d[23] = 0x05; d[24] = 0xB4;
+        k = pkt(ip, 0xC0A86202, 0x2E655B7B, 6, d, 32);
+        ipf_packet(&m, ip, k, 1);
+        CHECK((ip[20 + 23] << 8 | ip[20 + 24]) == 1460 && m.mss_clamped == 2);
+        /* off: untouched */
+        ipf_t off = { 0 };
+        t[23] = 0x05; t[24] = 0xB4;
+        k = pkt(ip, 0xC0A86202, 0x2E655B7B, 6, t, 32);
+        ipf_packet(&off, ip, k, 1);
+        CHECK((ip[20 + 23] << 8 | ip[20 + 24]) == 1460 && sums_ok(ip));
+        /* a broken option length does not run off the header */
+        t[21] = 2; t[22] = 0;                                                               /* kind 2, len 0 */
+        k = pkt(ip, 0xC0A86202, 0x2E655B7B, 6, t, 32);
+        CHECK(ipf_packet(&m, ip, k, 1) && m.mss_clamped == 2);
+        printf("ipfilter: MSS clamp ok (SYN, SYN-ACK, checksums, small/none/off/broken)\n");
+    }
     printf("ipfilter: ok (ip %u, ttl fixed %u, syn dropped %u)\n", h.ip_packets, h.ttl_fixed, h.syn_dropped);
     return 0;
 }
