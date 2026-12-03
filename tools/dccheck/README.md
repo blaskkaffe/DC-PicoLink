@@ -19,8 +19,10 @@ through `dc-tool-ser` (that holds the serial port the tests need).
 4. The QR code: scan it with the phone and paste the text into the chat, or use *Copy reports* on
    the page (has everything, also the log). **A** switches between the QR code and the log.
 
-KallistiOS starts its network stack once per boot, so test one path per run and **reset the
-Dreamcast between paths**. The page keeps the last report of every path until the box restarts.
+After a test, Start on the results screen shuts the network stack and the adapter down and goes
+back to the test menu, so paths can be tested one after another; Start on the menu goes back to
+the Dreamcast's own menu. If a path behaves differently as a later run than as the first one
+after a reset, test it first after a reset to compare. The page keeps the last report of every path until the box restarts.
 
 ## What it checks
 

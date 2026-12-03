@@ -526,7 +526,7 @@ static void show_qr(void) {
     bfont_draw_str_ex(vram_s + y * 640 + x, 640, 0x0000, 0xFFFF, 16, true, report_sent ? "page: yes" : "page: no"); y += 26;
     bfont_draw_str_ex(vram_s + y * 640 + x, 640, 0x0000, 0xFFFF, 16, true, sd_saved ? "SD: yes" : "SD: no"); y += 40;
     bfont_draw_str_ex(vram_s + y * 640 + x, 640, 0x7BEF, 0xFFFF, 16, true, "A: log"); y += 26;
-    bfont_draw_str_ex(vram_s + y * 640 + x, 640, 0x7BEF, 0xFFFF, 16, true, "Start: exit");
+    bfont_draw_str_ex(vram_s + y * 640 + x, 640, 0x7BEF, 0xFFFF, 16, true, "Start: menu");
 }
 
 int main(int argc, char **argv) {
@@ -535,13 +535,19 @@ int main(int argc, char **argv) {
     vid_set_mode(DM_640x480, PM_RGB565);
     vid_clear(0, 0, 0);
     snprintf(title, sizeof title, "dccheck %s - DC-PicoLink test", DCC_BUILD);
+    for (int run = 1; ; run++) {
+    memset(con, 0, sizeof con); memset(conc, 0, sizeof conc);
+    vid_clear(0, 0, 0);
+    report_sent = sd_saved = false;
+    rep_init(&rep, DCC_BUILD, "menu");
     show(C_TXT, "Pick what to test (SD card checks run first):");
     show(C_TXT, " A  serial cable: AT, rates, PPP call");
     show(C_TXT, " B  W5500 over the cable");
     show(C_TXT, " X  Dreamcast modem -> USB modem on the box");
     show(C_TXT, " Y  broadband adapter -> the box's wired port");
-    show(C_DIM, " Start  back to the Dreamcast menu.  One network path per run:");
-    show(C_DIM, " reset the Dreamcast between paths.");
+    show(C_DIM, " Start  back to the Dreamcast menu.");
+    show(C_DIM, " After a test, Start comes back here for the next one.");
+    if (run > 1) show(C_DIM, " (run %d: if a path misbehaves now, reset the Dreamcast and try it first)", run);
     if (loaded_serial()) show(C_WARN, "loaded through dcload-serial: serial, W5500 and SD need a disc/SD start");
     uint32_t b = wait_button(CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START);
     if (b & CONT_START) arch_menu();                  /* the Dreamcast's own menu (returning from main left some loaders on a black screen) */
@@ -567,6 +573,11 @@ int main(int argc, char **argv) {
         qr_view = !qr_view;
         if (qr_view) show_qr(); else { vid_clear(0, 0, 0); redraw(); }
     }
-    arch_menu();                                      /* back to the Dreamcast's menu: the next path wants a fresh start anyway */
+    /* everything this path started goes down again, so the next run starts as after a reset */
+    net_shutdown();
+    if (b & CONT_B) w5500_adapter_shutdown();
+    if (b & CONT_Y) bba_shutdown();
+    memset(box_ip, 0, sizeof box_ip);
+    }
     return 0;
 }
