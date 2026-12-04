@@ -37,7 +37,10 @@ static void task(void *arg) {
         int way = p == 1 ? LED_WAY_SERIAL : p == 2 ? LED_WAY_MODEM
                 : dc_eth_is_active() ? LED_WAY_W5500 : wired_dc_active() ? LED_WAY_BBA : LED_WAY_NONE;
         bool dark = led_act_dark(&act, leds_dc_data + ppp_frames_in(), now);
-        uint32_t want = led_box(inet_up(), link_is_up(), way, setting_up, dark, now);
+        /* the service: a call says where it went (DCNet or this box); the cable's network and the BBA
+           socket always use this box; idle shows the network switch on the page */
+        bool dcnet = p ? dcnet_active() : way == LED_WAY_NONE && dcnet_selected();
+        uint32_t want = led_box(inet_up(), link_is_up(), way, setting_up, dcnet, dark, now);
         if (want != shown) { put(want); shown = want; }   /* >= 50 us between frames: the WS2812's reset */
         vTaskDelay(pdMS_TO_TICKS(20));
     }

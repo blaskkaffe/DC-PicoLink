@@ -198,6 +198,36 @@ socket for the Dreamcast's Broadband Adapter.
 * Never join the Dreamcast's 3.3 V (port pin 10 / SD VDD) to a board's 3V3: it goes only to the
   sense pin, through 10 kΩ.
 
+## LEDs
+
+The four ways onto the network have the colours of the Dreamcast menu's captions, on both boards.
+While data passes, the LED goes dark for a moment (up to ~6 times a second).
+
+| Box (ESP32) | meaning |
+|---|---|
+| orange | a call over the serial cable |
+| green | a call through the USB modem |
+| blue | the Dreamcast on the cable's W5500 network |
+| magenta | the Dreamcast on the BBA socket |
+| ... + a white flash every 3 s | online through this box (DCNow!) |
+| ... + a sky-blue flash every 3 s | online through DCNet |
+| the way's colour blinking fast | a call being set up |
+| the way's colour alternating with red | the Dreamcast is connected, the box has no Internet |
+| dim white / dim sky blue, steady | ready, DCNow! / DCNet chosen on the page |
+| white / sky blue flashing once a second | Internet up, no link to the cable |
+| red flashing once a second | no Internet |
+
+| Cable (RP2040) | meaning |
+|---|---|
+| orange | the Dreamcast uses the serial port |
+| blue | the Dreamcast uses the W5500 network |
+| cyan | the Dreamcast reads or writes the SD card |
+| white | link to the ESP32 up, Dreamcast off or idle |
+| red flashing once a second | no link to the ESP32 |
+| red double flash | the link to the ESP32 is damaged |
+
+The SuperMini's red LED is its power LED; a blinking blue one is the battery charger's (no battery).
+
 ## IP plan
 
 The same Dreamcast settings work on the ESP32 box and on a DreamPi with this add-on. 98: the

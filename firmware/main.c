@@ -1510,8 +1510,8 @@ static void lspi_task(uint32_t now) {
 
 #if DC_LINK_SPI
 /* The RP2040-Zero's RGB LED (WS2812 on GPIO16): what the Dreamcast does, the same colours as the
-   ESP32's LED (leds_model.h): blue serial, cyan W5500, magenta SD card, green Dreamcast off, a short
-   dark blink when its data passes; red flash = no link to the ESP32, orange flash = a damaged link.
+   ESP32's LED (leds_model.h): orange serial, blue W5500, cyan SD card, white Dreamcast off, a short
+   dark blink when its data passes; red flash = no link to the ESP32, red double flash = a damaged link.
    Bit-banged (no PIO state machine is free), 24 bits with core0's interrupts off (~30 us), only on
    a change: at most ~12 changes a second while data flows (core1's W5500/SD paths never wait on it). */
 #define PIN_LED 16
