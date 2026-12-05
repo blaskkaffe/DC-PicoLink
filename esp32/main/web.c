@@ -281,6 +281,7 @@ static esp_err_t post_cable_update(httpd_req_t *r, uint8_t *b, int k) {
     bool ok = cableflash_feed(b, (size_t)k, true);
     while (ok && got < total) {
         int n = httpd_req_recv(r, (char *)b, total - got < 2048 ? total - got : 2048);
+        leds_update_mark();                 /* the LEDs: white slow blink, don't unplug */
         if (n <= 0) break;
         got += (size_t)n;
         ok = cableflash_feed(b, (size_t)n, false);
@@ -312,6 +313,7 @@ static esp_err_t post_update_esp(httpd_req_t *r, uint8_t *b, int first_k) {
     esp_ota_handle_t h = 0; bool begun = false; const char *err = NULL;
     while (got < total) {
         int k = first_k ? first_k : httpd_req_recv(r, (char *)b, total - got < 2048 ? total - got : 2048);
+        leds_update_mark();
         first_k = 0;
         if (k <= 0) { err = "upload interrupted"; break; }
         size_t off = got; got += (size_t)k;

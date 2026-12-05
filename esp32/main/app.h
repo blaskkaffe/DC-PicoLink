@@ -168,7 +168,9 @@ bool ppp_dc_lanmode(void);                               /* this call gives the 
 struct netif *dc_eth_netif(void);
 struct netif *wired_dc_netif(void);
 void leds_start(void);                                   /* leds.c: the RGB LED (leds_model.h) */
-extern volatile uint32_t leds_dc_data;                    /* bumped wherever the Dreamcast's data passes (the LED's blinks) */
+extern volatile uint32_t leds_dc_data;
+void leds_update_mark(void);                              /* leds.c: a firmware upload is running (white slow blink) */
+void leds_from_cable(const uint8_t *p, size_t n);         /* leds.c: LINK_CH_LED from the cable (its SD activity) */                    /* bumped wherever the Dreamcast's data passes (the LED's blinks) */
 int ppp_led_way(bool *setting_up);                        /* ppp_srv.c: 0 no call, 1 serial cable, 2 USB modem */
 uint32_t ppp_frames_in(void);                             /* ppp_srv.c: PPP frames from the Dreamcast */
 bool wired_dc_active(void);                               /* wired.c: a Dreamcast on the BBA socket, heard in the last 30 s */

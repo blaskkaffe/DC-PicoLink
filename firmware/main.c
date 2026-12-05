@@ -1354,6 +1354,11 @@ static bool link_test_due;           /* starts 3 s after the link comes up: the 
 static char test_msg[160];
 static bool test_msg_pending;
 
+/* the box's LED state (leds_model.h): the cable's LED shows the same, on the box's clock */
+static led_state_t led_box;
+static uint32_t led_box_at_ms, led_clock_off;
+static bool led_have_box;
+
 /* Deliver the packet in link_rx. false = not now (no room): keep it, stop reading. */
 static bool link_deliver(void) {
     const uint8_t *p = link_rx.payload;
@@ -1370,6 +1375,14 @@ static bool link_deliver(void) {
         if (s.set_force != 0xFF) force_req = s.set_force;
         if (k) link_send(LINK_CH_API, out, k);
         if (s.call_update) update_at = time_us_32() + 300000u;   /* after the answer has gone out */
+        return true;
+    }
+    case LINK_CH_LED: {
+        led_state_t s; uint32_t clk;
+        if (led_unpack(p, n, &s, &clk)) {
+            uint32_t ms = time_us_32() / 1000u;
+            led_box = s; led_box_at_ms = ms; led_clock_off = clk - ms; led_have_box = true;
+        }
         return true;
     }
     case LINK_CH_SER:
@@ -1509,11 +1522,11 @@ static void lspi_task(uint32_t now) {
 #endif
 
 #if DC_LINK_SPI
-/* The RP2040-Zero's RGB LED (WS2812 on GPIO16): what the Dreamcast does, the same colours as the
-   ESP32's LED (leds_model.h): orange serial, blue W5500, cyan SD card, white Dreamcast off, a short
-   dark blink when its data passes; red flash = no link to the ESP32, red double flash = a damaged link.
+/* The RP2040-Zero's RGB LED (WS2812 on GPIO16): the same as the ESP32's LED, on its clock (the box
+   sends its state, LINK_CH_LED); without it the cable's own view: red code 2 (no link) or 3 (damaged).
+   leds_model.h has the colours and patterns.
    Bit-banged (no PIO state machine is free), 24 bits with core0's interrupts off (~30 us), only on
-   a change: at most ~12 changes a second while data flows (core1's W5500/SD paths never wait on it). */
+   a change: ~10 a second while breathing, up to ~25 with traffic (core1's W5500/SD paths never wait on it). */
 #define PIN_LED 16
 static void led_put(uint32_t grb) {
     uint32_t c = clock_get_hz(clk_sys) / 1000000u;           /* cycles per us */
@@ -1534,20 +1547,27 @@ static void led_init(void) {
     gpio_put(PIN_LED, 0);
 }
 static void led_task(void) {
-    static uint32_t shown = 0xFFFFFFFFu, last_us;
+    static uint32_t shown = 0xFFFFFFFFu, last_us, sd_sent, sd_sent_ms;
     uint32_t now = time_us_32();
     if (now - last_us < 20000u) return;                       /* also keeps the >280 us reset gap */
     last_us = now;
+    uint32_t ms = now / 1000u;
     /* without the link: is anything arriving? (transactions clocked, or damaged packets) */
-    static uint32_t seen_x, seen_bad, active_until, seen_sd, sd_until;
+    static uint32_t seen_x, seen_bad, active_until;
     uint32_t bad = link_rx.crc_bad + link_rx.cobs_bad + link_rx.bad_hdr + link_rx.too_long;
     if (lspi_xfers != seen_x || bad != seen_bad) { seen_x = lspi_xfers; seen_bad = bad; active_until = now + 1500000u; }
-    if (spi_stats.sd_frames != seen_sd) { seen_sd = spi_stats.sd_frames; sd_until = now + 300000u; }
-    bool traffic = (int32_t)(active_until - now) > 0, sd_recent = (int32_t)(sd_until - now) > 0;
-    static led_act_t act;
-    uint32_t data = rx_rd + ser_in_rd + net_in + net_out + spi_stats.sd_frames;   /* serial bytes both ways, network frames, SD commands */
-    bool dark = led_act_dark(&act, data, now / 1000u);
-    uint32_t want = led_grb(led_cable(link_up, traffic, dc_mode, sd_recent, dark, now / 1000u));
+    bool damaged = !link_up && (int32_t)(active_until - now) > 0;
+    /* the SD card: flickers here, and the count to the box so its LED flickers too (at most 10 a second) */
+    uint32_t sd = spi_stats.sd_frames;
+    if (sd != sd_sent && link_up && ms - sd_sent_ms >= 100u) {
+        uint8_t q[5]; if (link_send(LINK_CH_LED, q, led_pack_sd(q, sd))) { sd_sent = sd; sd_sent_ms = ms; }
+    }
+    static led_act_t act, sda;
+    bool dip = led_act_dark(&act, rx_rd + ser_in_rd + net_in + net_out, ms);   /* serial bytes both ways, network frames */
+    bool flick = led_act_dark(&sda, sd, ms);
+    bool fresh = led_have_box && ms - led_box_at_ms < LED_FRESH_MS;
+    led_state_t s = led_cable_state(fresh, &led_box, ms, link_up, damaged);
+    uint32_t want = led_grb(led_render(&s, fresh ? ms + led_clock_off : ms, dip, flick));
     if (want != shown) { led_put(want); shown = want; }
 }
 #else

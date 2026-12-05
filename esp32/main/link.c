@@ -275,6 +275,9 @@ static void deliver(const link_rx_t *r) {
     case LINK_CH_SD:                          /* the slot card for the web page (sdfs.c) */
         sdfs_from_cable(r->payload, r->n);
         break;
+    case LINK_CH_LED:                         /* the cable's SD activity, for the LED (leds.c) */
+        leds_from_cable(r->payload, r->n);
+        break;
     case LINK_CH_TEST:                        /* the cable's self-test: straight back */
         link_send(LINK_CH_TEST, r->payload, r->n);   /* once: only this task frees room, so waiting here never helped */
         st.test_echo++;
