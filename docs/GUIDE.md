@@ -33,6 +33,13 @@ Which one do you want?
 * **I already have a DreamPi or a PC and want a fast serial cable / W5500 / SD card:** the [RP2040 alone](#build-2-the-rp2040-alone).
 * **I want one small box on the serial port that does everything:** [the stack](#build-3-the-stack).
 
+Two add-ons fit on top, each on its own:
+
+* **[Add-on A: an SD card reader](#add-on-a-an-sd-card-reader-on-the-rp2040)** on the RP2040: a real microSD card becomes
+  the Dreamcast's SD card (openMenu settings, VMU saves); with the ESP32 you copy its files over Wi-Fi.
+* **[Add-on B: a W5500 Ethernet module](#add-on-b-a-w5500-ethernet-module-on-the-esp32)** on the ESP32: a socket for the
+  Dreamcast's Broadband Adapter, or a wired Internet connection instead of Wi-Fi.
+
 ## Words you will see
 
 | Word | Means |
@@ -112,18 +119,7 @@ the way a DreamPi does it.
 ### Steps
 
 1. **Flash** the ESP32 with the `...-modem-merged.bin` ([how](#how-to-flash)).
-2. **For the BBA**, wire the W5500 module to the ESP32:
-
-   | ESP32-S3 | W5500 module |
-   |---|---|
-   | 3V3 | 3.3V |
-   | GND | GND |
-   | GPIO12 | SCLK |
-   | GPIO11 | MOSI |
-   | GPIO13 | MISO |
-   | GPIO10 | CS (SCS) |
-   | GPIO9 | INT |
-
+2. **For the BBA**, wire a W5500 module to the ESP32: [Add-on B](#add-on-b-a-w5500-ethernet-module-on-the-esp32).
    Plug a network cable from the module into the Dreamcast's BBA.
 3. **For the modem**, plug the USB modem into the ESP32's USB-C socket with the OTG adapter, and
    join the modem to the Dreamcast's modem with the phone cord. The ESP32 is then powered from
@@ -233,8 +229,8 @@ modem added, it does build 1's jobs too.
    | GND | 3 and 6 VSS | ground |
    | GP29 → **10 kΩ** → | 4 VDD | "is the Dreamcast on?" (optional) |
 
-5. **Optional SD card:** a microSD module on GP26 (CLK), GP15 (MOSI), GP28 (MISO), GP14 (CS), plus
-   power and GND ([SD-SLOT.md](../hardware/SD-SLOT.md)).
+5. **Optional:** an SD card reader ([Add-on A](#add-on-a-an-sd-card-reader-on-the-rp2040)) and/or a W5500
+   module ([Add-on B](#add-on-b-a-w5500-ethernet-module-on-the-esp32)).
 6. **Power it** from **one** USB socket only (a phone charger). Never two USB cables at once.
 7. **Check the link:** both LEDs show the lamp test (orange, green, blue, magenta), then breathe
    dim white together. Red flashing in twos means the boards don't hear each other: check the six
@@ -246,6 +242,105 @@ modem added, it does build 1's jobs too.
      **green**.
    * W5500 programs and openMenu: DHCP, or IP `192.168.98.100`, mask `255.255.255.0`, gateway and
      DNS `192.168.98.1`. LED: **blue**.
+
+---
+
+## Add-on A: an SD card reader on the RP2040
+
+**What it does:** a microSD card in a reader on the RP2040 becomes the Dreamcast's SD card. openMenu
+keeps its settings and per-game VMU saves there, and other SD programs use it too. With the ESP32
+(the stack), the page's *SD card* section shows the card's files: download saves to your phone or
+computer, upload new ones, over Wi-Fi.
+
+It works with build 2 (a Pico) and build 3 (the RP2040-Zero). The reader is wired to the RP2040's
+own pins, **never** to the Dreamcast's wires.
+
+### You need
+
+* a **microSD module** for 3.3 V boards: the small 6-pin kind (GND, MISO, CLK, MOSI, CS, 3V3), or
+  the common blue "Micro SD Card Adapter" with a regulator (it has a 5 V pin)
+* a **microSD card** formatted **FAT32** (2 GB and larger cards all work)
+* 6 wires, a soldering iron; a **10 µF** capacitor across the module's power pins is a good idea
+
+### Steps
+
+1. **Wire** the module:
+
+   | SD module | RP2040-Zero (stack) | Pico (build 2) |
+   |---|---|---|
+   | CLK / SCK | GP26 | GP26 (pin 31) |
+   | MOSI / DI / CMD | **GP15** | **GP27** (pin 32) |
+   | MISO / DO / DAT0 | GP28 | GP28 (pin 34) |
+   | CS / DAT3 | **GP14** | **GP9** (pin 12) |
+   | GND | GND | GND |
+   | VCC | see below | see below |
+
+   **Which power pin:**
+   * a module **without** a regulator (6-pin, "3V3"): to the board's **3V3**;
+   * a module **with** a regulator (the blue one, a 3-legged chip on it): to the board's **5V**
+     (VBUS on a Pico). On 3.3 V its regulator starves the card.
+
+   In the stack these pins sit right over ESP32 pins: wire them from the outside, never join them
+   to the ESP32 (see build 3, step 3).
+2. **Firmware:** nothing to change. The normal firmware looks for a card every 2 seconds.
+3. **Format** the card as FAT32 on a computer and put it in.
+4. **Check:** the status lines (the page in the stack, `journalctl -fu dcsd` on DreamPi) say
+   `SD card: N MB SDHC/SDXC in the slot`. In the stack, the LEDs flicker white whenever the
+   Dreamcast reads or writes the card.
+5. **On the Dreamcast:** start openMenu (or any SD program); it finds the card on the serial port.
+
+Good to know:
+* On a DreamPi, the Pi's SD image (`dcsd`) is used instead while it runs; the reader waits.
+* Copying files from the page: reset the Dreamcast afterwards, before you save from a game, so it
+  reads the new file list.
+* More detail: [SD-SLOT.md](../hardware/SD-SLOT.md).
+
+---
+
+## Add-on B: a W5500 Ethernet module on the ESP32
+
+**What it does:** gives the ESP32 a network socket. The box decides by itself what the socket is for:
+
+* **a cable to your router** (the router answers within 10 s): the box's Internet connection,
+  used ahead of Wi-Fi;
+* **a cable to the Dreamcast's Broadband Adapter** (nothing answers, or the BBA speaks first):
+  the Dreamcast's socket. It gets an address 192.168.98.x and goes online through Wi-Fi. LED: **magenta**.
+
+One module does one job at a time. It works with build 1 (the ESP32 alone) and build 3 (the stack).
+
+### You need
+
+* a **W5500 Ethernet module** (the common blue or green board with a network socket and a 2×5 or 2×6 header)
+* 7 wires, a soldering iron (or jumper wires on a breadboard)
+* a network cable
+
+### Steps
+
+1. **Wire** the module to the ESP32-S3 SuperMini (all on the row next to 3V3 and GND):
+
+   | W5500 module | ESP32-S3 |
+   |---|---|
+   | 3.3V (V33) | 3V3 |
+   | GND | GND |
+   | SCLK / SCK | GPIO12 |
+   | MOSI / MO | GPIO11 |
+   | MISO / MI | GPIO13 |
+   | CS / SCS / SS | GPIO10 |
+   | INT | GPIO9 |
+   | RST, 5V | not connected |
+
+   Use the module's **3.3V** pin, not its 5V one. In the stack, GPIO9-13 sit right under the
+   RP2040-Zero's GP15 and GP26-29: wire the module from the outside and never join those pins to
+   the Zero (see build 3, step 3).
+2. **Firmware:** nothing to change. Every ESP32 build looks for the module at start-up.
+3. **Check:** the page's status lines say `wired port: W5500 module found` (or `no W5500 module
+   found ... off`: check the wires).
+4. **Plug in the cable:**
+   * to the router: the page shows the wired network as the Internet connection;
+   * to the Dreamcast's BBA: in the game, DHCP, or IP `192.168.98.100`, mask `255.255.255.0`,
+     gateway and DNS `192.168.98.1`. Games patched for DreamPi's BBA Link also work with the
+     settings they already have.
+5. **Power:** the module draws about 130 mA more. A good phone charger is enough.
 
 ---
 
