@@ -8,7 +8,7 @@ New here? **[docs/GUIDE.md](docs/GUIDE.md)** explains in plain words what this i
 > Use it at your own risk, on hardware you can afford to lose: wiring mistakes or firmware
 > bugs can damage a Dreamcast, a modem or the boards. Tried on hardware: the RP2040 cable with
 > DreamPi, and the **RP2040-Zero + ESP32-S3 SuperMini stack** on a breadboard (the boards joined
-> by wires) over the serial cable: Wi-Fi, PPP, DNS, VPN, UPnP, DCNow!; Quake, Quake III, Unreal
+> by wires) over the serial cable: Wi-Fi, PPP, DNS, VPN, UPnP, DCNow!; Quake III Arena, Unreal
 > Tournament, Alien Front Online. Written and host-tested but **not tried on hardware yet**: the
 > soldered stack, the SD slot and its files over Wi-Fi, W5500 emulation through the ESP32, the
 > BBA port, the USB modem, DCNet, Netlink. Expect bugs; the checklist is

@@ -1,6 +1,6 @@
 # Roadmap
 
-> Under development: the ESP32 side has been tested with a Dreamcast on a breadboard build (serial PPP, DNS, VPN, UPnP, DCNow!; Quake, Quake III, Unreal Tournament, Alien Front Online). The soldered stack and the parts listed in 1b are not tested yet (docs/TESTING.md).
+> Under development: the ESP32 side has been tested with a Dreamcast on a breadboard build (serial PPP, DNS, VPN, UPnP, DCNow!; Quake III Arena, Unreal Tournament, Alien Front Online). The soldered stack and the parts listed in 1b are not tested yet (docs/TESTING.md).
 
 ## 1. Validate the current firmware (on a DreamPi)
 

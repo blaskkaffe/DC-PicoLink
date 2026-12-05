@@ -176,7 +176,6 @@ status and how the game itself connects come from [Dreamcast Live's games page](
 | Game | Region | Server | Connects by | Serial (stack) | USB modem | BBA | W5500 (stack) | DreamPi + cable |
 |---|---|---|---|---|---|---|---|---|
 | ClassiCube (homebrew) | – | online | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Quake (as reported; which port is not recorded) | – | – | modem | ✅ | ⬜ | – | – | ⬜ |
 | Quake III Arena, 6/8-player mod | – | online | modem, BBA | ✅ | ⬜ | ⬜ | – | ✅ W5500 |
 | RuneScape (homebrew) | – | online | W5500 | – | – | – | ⬜ | ✅ W5500 |
 | DreamKarts (homebrew) | – | online | W5500 | – | – | – | ⬜ | ✅ W5500 |
