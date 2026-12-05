@@ -3,7 +3,10 @@
 The SD card sits on the RP2040's own SPI bus (SPI1), never on the Dreamcast's wires.
 The same pins exist on all supported boards, so one firmware fits all of them.
 
-| SD card / module pin | RP2040 | Pro Micro RP2040 | RP2040-Zero | Pico |
+New builds (the stack's pins, a Pico alone too): CLK GP26, MOSI **GP15**, MISO GP28, CS **GP14**, the
+RP2040-Zero column. The other columns are the older layout (the Dreamcast on GPIO2-7).
+
+| SD card / module pin | RP2040 (older layout) | Pro Micro RP2040 (older) | RP2040-Zero / Pico with the stack's pins | Pico (older layout) |
 |---|---|---|---|---|
 | CLK / SCK | GPIO26 (SPI1 SCK) | 26 (A0) | GP26 | GP26 (pin 31) |
 | CMD / DI / MOSI | GPIO27 (SPI1 TX) | 27 (A1) | GP15 (SPI1 TX, zero-stack; GP27 on the Pico layout) | GP27 (pin 32) |

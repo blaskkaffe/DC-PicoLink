@@ -99,8 +99,11 @@ Test before trusting it: [docs/TESTING.md](docs/TESTING.md).
 ## Wiring (full pinout)
 
 The stack: an RP2040-Zero and an ESP32-S3 SuperMini, back to back. Every signal below is 3.3 V
-logic. The older single-board layouts (a Pico or Pro Micro with the Dreamcast on GPIO2-7, a UART
-link to the ESP32) are only for testing: [hardware/WIRING.md](hardware/WIRING.md). More detail:
+logic. **One wiring for every build:** an RP2040 alone (RP2040-Zero or Pico, with DreamPi or a
+computer) uses the same pins, so an ESP32 can be added later without moving a wire. A Pico has no
+sense wire (its GP29 is used inside the Pico; firmware `...-pico-250mhz-debug.uf2`). The older
+layout (the Dreamcast on GPIO2-7, a UART link to the ESP32) is only kept for boards already wired
+that way: [hardware/WIRING.md](hardware/WIRING.md). More detail:
 [hardware/ESP32.md](hardware/ESP32.md), [hardware/SD-SLOT.md](hardware/SD-SLOT.md).
 
 ### Dreamcast side
@@ -277,10 +280,10 @@ and every DNS question is answered by the box whatever DNS server is saved (a sw
 
 ## Quick start (DreamPi)
 
-1. **Wire it** to the Dreamcast serial port: [hardware/WIRING.md](hardware/WIRING.md)
-   (SD-adapter plug build; an internal install works the same way).
-2. **Flash** a Raspberry Pi Pico: hold BOOTSEL, plug in, copy
-   `dc-picolink-<version>-250mhz.uf2` from the [releases](../../releases).
+1. **Wire it** to the Dreamcast serial port with the stack's pins ([Dreamcast side](#dreamcast-side);
+   step by step: [docs/GUIDE.md](docs/GUIDE.md#build-2-the-rp2040-alone)).
+2. **Flash** it: hold BOOT (BOOTSEL), plug in, copy `dc-picolink-<version>-zero-stack-250mhz-debug.uf2`
+   (RP2040-Zero) or `dc-picolink-<version>-pico-250mhz-debug.uf2` (Pico) from the [releases](../../releases).
 3. **Install the DreamPi side**: copy `dc-picolink-dreampi-setup.sh` to the Pi and run
    `sudo bash dc-picolink-dreampi-setup.sh`.
 4. **Serial PPP** (Netlink): in DreamPi's `netlink_config.ini` set `port = /dev/dccable`.
@@ -312,10 +315,12 @@ boot a dcload-serial CDI, then `dc-tool-ser -t /dev/dccable -b 1500000 -x progra
 Cable (RP2040), Pico SDK 2.1.1 and `gcc-arm-none-eabi`:
 
 ```sh
-# Test layout, single Pico / Pro Micro (Dreamcast on GPIO2-7, ESP32 link on UART GPIO12-15)
-cmake -S firmware -B build -DPICO_BOARD=pico -DDC_SYS_KHZ=250000 && make -C build
-# The stack: RP2040-Zero + ESP32-S3 SuperMini (Dreamcast on GP9-14, ESP32 link over SPI)
+# RP2040-Zero, alone or in the stack (Dreamcast on GP9-13, ESP32 link over SPI on GP3-8)
 cmake -S firmware -B build-zero -DPICO_BOARD=pico -DDC_SYS_KHZ=250000 -DDC_BOARD=zero-stack && make -C build-zero
+# Raspberry Pi Pico with the same wiring (no sense wire: the Pico's GP29 is its VSYS divider)
+cmake -S firmware -B build-pico -DPICO_BOARD=pico -DDC_SYS_KHZ=250000 -DDC_BOARD=zero-stack -DDC_POWER_PIN=-1 && make -C build-pico
+# older layout, only for boards already wired that way (Dreamcast on GPIO2-7, ESP32 link on UART GPIO12-15)
+cmake -S firmware -B build -DPICO_BOARD=pico -DDC_SYS_KHZ=250000 && make -C build
 ```
 
 The UF2 is `build*/dc_usb_serial.uf2`: hold BOOT (BOOTSEL), plug in, copy it to the drive.

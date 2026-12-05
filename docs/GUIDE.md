@@ -61,8 +61,8 @@ Ready-made files are on the [Releases page](https://github.com/blaskkaffe/DC-Pic
 
 | For | File |
 |---|---|
-| RP2040 on a Pico (alone, DreamPi) | `dc-picolink-<version>-250mhz.uf2` |
-| RP2040-Zero in the stack | `dc-picolink-<version>-zero-stack-250mhz-debug.uf2` |
+| RP2040-Zero (alone or in the stack) | `dc-picolink-<version>-zero-stack-250mhz-debug.uf2` |
+| Raspberry Pi Pico (same wiring) | `dc-picolink-<version>-pico-250mhz-debug.uf2` |
 | ESP32 alone or in the stack | `dc-picolink-esp32-zero-stack-modem-<version>-merged.bin` (first time) |
 | ESP32, later updates from its page | the `...-app.bin` of the same build |
 
@@ -144,32 +144,36 @@ USB. With a **DreamPi** (a Raspberry Pi with the DreamPi software) the Dreamcast
 
 ### You need
 
-* a **Raspberry Pi Pico** (or another RP2040 board: go by the GPIO numbers)
+* an **RP2040-Zero** or a **Raspberry Pi Pico**. Both are wired the same way as the stack, so you
+  can add the ESP32 later without moving a wire.
 * a **DC SD Adapter V2** for the serial port, plus an **SD extender / "sniffer" board** to
   solder to (or an internal install on the serial port's pins)
-* a **1 kΩ** resistor (and a **10 kΩ** one, optional)
+* a **1 kΩ** resistor (and a **10 kΩ** one for the optional sense wire, RP2040-Zero only)
 * wire, a soldering iron
 * a Raspberry Pi with DreamPi, or a Linux computer
-* optional: a 3.3 V microSD module for a real SD card ([SD-SLOT.md](../hardware/SD-SLOT.md))
+* optional: an SD card reader ([Add-on A](#add-on-a-an-sd-card-reader-on-the-rp2040))
 
 ### Steps
 
-1. **Wire** the Pico to the SD sniffer's contacts:
+1. **Wire** the board to the SD sniffer's contacts (the same pins as the stack):
 
-   | Pico | SD contact (full-size) | Dreamcast signal |
-   |---|---|---|
-   | GPIO2 | 5 CLK | CTS (clock) |
-   | GPIO3 | 2 CMD | TXD |
-   | GPIO4 | 7 DAT0 | RXD |
-   | GPIO5 | 1 DAT3 | RTS |
-   | GPIO6 → **1 kΩ** → GPIO2 | – | lets the cable say "wait" |
-   | GND | 3 and 6 VSS | ground |
-   | GPIO7 → **10 kΩ** → | 4 VDD | "is the Dreamcast on?" (optional) |
+   | RP2040-Zero | Pico (pin) | SD contact (full-size) | Dreamcast signal |
+   |---|---|---|---|
+   | GP9 | GP9 (12) | 5 CLK | CTS (clock) |
+   | GP10 | GP10 (14) | 2 CMD | TXD |
+   | GP11 | GP11 (15) | 7 DAT0 | RXD |
+   | GP12 | GP12 (16) | 1 DAT3 | RTS |
+   | GP13 → **1 kΩ** → GP9 | GP13 (17) → **1 kΩ** → GP9 | – | lets the cable say "wait" |
+   | GND | GND (13 or 18) | 3 and 6 VSS | ground |
+   | GP29 → **10 kΩ** → | – (none on a Pico) | 4 VDD | "is the Dreamcast on?" (optional) |
 
-   Never join the Dreamcast's 3.3 V straight to the Pico's 3V3. More pictures and the microSD
+   Never join the Dreamcast's 3.3 V straight to the board's 3V3. A Pico has no sense wire (its
+   GP29 is used inside the Pico); it then sees the Dreamcast switched on by its signals. The microSD
    contact numbers: [WIRING.md](../hardware/WIRING.md).
-2. **Flash** the Pico with `dc-picolink-<version>-250mhz.uf2` ([how](#how-to-flash)).
-3. **Plug** the Pico into the Raspberry Pi with DreamPi.
+2. **Flash** the board ([how](#how-to-flash)): an RP2040-Zero with
+   `dc-picolink-<version>-zero-stack-250mhz-debug.uf2`, a Pico with
+   `dc-picolink-<version>-pico-250mhz-debug.uf2`.
+3. **Plug** the board into the Raspberry Pi with DreamPi.
 4. **Install the DreamPi add-on:** copy `dc-picolink-dreampi-setup.sh` (from Releases) to the Pi and
    run `sudo bash dc-picolink-dreampi-setup.sh`. It adds its own files and leaves DreamPi's alone.
 5. **For serial games** (Netlink, Quake III over serial): in DreamPi's `netlink_config.ini` set
@@ -177,6 +181,10 @@ USB. With a **DreamPi** (a Raspberry Pi with the DreamPi software) the Dreamcast
 6. **For W5500 programs:** DHCP, or IP `192.168.98.100`, mask `255.255.255.0`, gateway and DNS
    `192.168.98.1`.
 7. **Check:** `sudo dreampi-snapshot` shows what is going on; `journalctl -fu dcsd` shows the cable's own lines.
+
+**Adding the ESP32 later:** the board is already wired for it. Join the six link pins GP3-GP8 to
+the ESP32's GPIO2-GPIO7, plus 5V (a Pico's VBUS, pin 40) and GND, as in build 3, step 3, and flash
+the ESP32. The Dreamcast wires stay where they are.
 
 ---
 
@@ -252,7 +260,7 @@ keeps its settings and per-game VMU saves there, and other SD programs use it to
 (the stack), the page's *SD card* section shows the card's files: download saves to your phone or
 computer, upload new ones, over Wi-Fi.
 
-It works with build 2 (a Pico) and build 3 (the RP2040-Zero). The reader is wired to the RP2040's
+It works with build 2 and build 3, on the same pins. The reader is wired to the RP2040's
 own pins, **never** to the Dreamcast's wires.
 
 ### You need
@@ -266,19 +274,19 @@ own pins, **never** to the Dreamcast's wires.
 
 1. **Wire** the module:
 
-   | SD module | RP2040-Zero (stack) | Pico (build 2) |
+   | SD module | RP2040-Zero | Pico (pin) |
    |---|---|---|
-   | CLK / SCK | GP26 | GP26 (pin 31) |
-   | MOSI / DI / CMD | **GP15** | **GP27** (pin 32) |
-   | MISO / DO / DAT0 | GP28 | GP28 (pin 34) |
-   | CS / DAT3 | **GP14** | **GP9** (pin 12) |
-   | GND | GND | GND |
+   | CLK / SCK | GP26 | GP26 (31) |
+   | MOSI / DI / CMD | GP15 | GP15 (20) |
+   | MISO / DO / DAT0 | GP28 | GP28 (34) |
+   | CS / DAT3 | GP14 | GP14 (19) |
+   | GND | GND | GND (23 or 33) |
    | VCC | see below | see below |
 
    **Which power pin:**
-   * a module **without** a regulator (6-pin, "3V3"): to the board's **3V3**;
+   * a module **without** a regulator (6-pin, "3V3"): to the board's **3V3** (pin 36 on a Pico);
    * a module **with** a regulator (the blue one, a 3-legged chip on it): to the board's **5V**
-     (VBUS on a Pico). On 3.3 V its regulator starves the card.
+     (VBUS, pin 40, on a Pico). On 3.3 V its regulator starves the card.
 
    In the stack these pins sit right over ESP32 pins: wire them from the outside, never join them
    to the ESP32 (see build 3, step 3).
@@ -386,10 +394,10 @@ Most people can skip this and use the ready files. You need a Linux computer (or
 **RP2040** (Pico SDK 2.1.1 and `gcc-arm-none-eabi`):
 
 ```sh
-# Pico alone
-cmake -S firmware -B build -DPICO_BOARD=pico -DDC_SYS_KHZ=250000 && make -C build
-# RP2040-Zero in the stack
+# RP2040-Zero (alone or in the stack)
 cmake -S firmware -B build-zero -DPICO_BOARD=pico -DDC_SYS_KHZ=250000 -DDC_BOARD=zero-stack && make -C build-zero
+# Raspberry Pi Pico, the same wiring (no sense wire on a Pico)
+cmake -S firmware -B build-pico -DPICO_BOARD=pico -DDC_SYS_KHZ=250000 -DDC_BOARD=zero-stack -DDC_POWER_PIN=-1 && make -C build-pico
 ```
 
 The file to flash is `build*/dc_usb_serial.uf2`.

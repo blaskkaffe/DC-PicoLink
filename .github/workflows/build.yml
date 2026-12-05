@@ -59,6 +59,9 @@ jobs:
           build 200mhz-debug -DDC_DIAG=1
           # RP2040-Zero + ESP32-S3 SuperMini stack (tried on a breadboard build; the soldered stack is not)
           build zero-stack-250mhz-debug        -DDC_SYS_KHZ=250000 -DDC_DIAG=1 -DDC_BOARD=zero-stack
+          # a Raspberry Pi Pico wired like the stack (GP9-13, SD GP14/15/26/28, ESP32 link GP3-8); no sense wire:
+          # the Pico's GP29 is its own VSYS divider (~1.7 V, neither high nor low), not a pin
+          build pico-250mhz-debug              -DDC_SYS_KHZ=250000 -DDC_DIAG=1 -DDC_BOARD=zero-stack -DDC_POWER_PIN=-1
           build zero-stack-250mhz-debug-sd1    -DDC_SYS_KHZ=250000 -DDC_DIAG=1 -DDC_BOARD=zero-stack -DDC_SD_WRITE_AHEAD=0   # comparison: SD writes one block at a time
           tools/run-tests.sh "$PWD/build-250mhz"
           tools/run-tests.sh "$PWD/build-250mhz-debug"
