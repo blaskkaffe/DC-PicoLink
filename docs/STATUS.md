@@ -31,14 +31,14 @@ first status line (it carries the firmware version). The step-by-step checklist 
 | ChuChu Rocket! | 🔧 |  | — | — |  |
 | Quake III Arena | ✅ | ✅ |  | ✅ | ✅ W5500<br>🔶 serial |
 | Unreal Tournament | ✅ |  |  | ✅ | 🔶 W5500 |
-| Quake III Arena, 6/8-player mod | ✅ |  |  |  | ✅ W5500 |
+| Quake III Arena, 6/8-player mod | ✅ |  |  | — | ✅ W5500 |
 | RuneScape (homebrew) | — | — | — |  | ✅ W5500 |
 | DreamKarts (homebrew) | — | — | — |  | ✅ W5500 |
 | JaderFox network tester | — | — | — |  | ✅ W5500 |
 | openMenu online player lists | 🔧 |  | — | 🔶 |  |
 | dccheck (this project's test disc) | ✅ |  | — | ✅ |  |
 
-Serial, USB modem, BBA and W5500 are on the stack; the DreamPi column says which way the cable was used.
+Serial, USB modem, BBA and W5500 are on the stack; the DreamPi column says which way the cable was used. W5500 results for retail games (Quake III Arena, Unreal Tournament) are with their W5500-patched versions.
 
 ## Functions
 
@@ -127,8 +127,8 @@ The game list, server status and each game's own connection come from
 [Wikipedia](https://en.wikipedia.org/wiki/List_of_Dreamcast_online_games) (both checked 2026-12-05).
 
 * **Serial / USB modem:** for games that use the modem. **BBA:** games with Broadband Adapter
-  support, through the ESP32's W5500 module. **W5500:** versions that drive a W5500 (homebrew,
-  patched releases).
+  support, through the ESP32's W5500 module. **W5500:** only W5500-patched versions of games and
+  homebrew that supports the W5500; for a retail game a ✅ there means its W5500-patched version.
 * "—" means the game can't connect that way, or has no server to connect to.
 
 ### Multiplayer games
@@ -246,7 +246,7 @@ The game list, server status and each game's own connection come from
 | Program | Serial | USB modem | BBA | W5500 | DreamPi |
 |---|:-:|:-:|:-:|:-:|:-:|
 | ClassiCube (homebrew) |  |  |  | — |  |
-| Quake III Arena, 6/8-player mod | ✅ |  |  |  | ✅ W5500 |
+| Quake III Arena, 6/8-player mod | ✅ |  |  | — | ✅ W5500 |
 | RuneScape (homebrew) | — | — | — |  | ✅ W5500 |
 | DreamKarts (homebrew) | — | — | — |  | ✅ W5500 |
 | JaderFox network tester | — | — | — |  | ✅ W5500 |
