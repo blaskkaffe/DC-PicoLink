@@ -1,237 +1,311 @@
-# What works: test status
+# Test status
 
-Updated 2026-12-05. These are the results from real hardware so far; everything else is only
-tested on a computer. Please report what you try: include the cable's first status line
-(firmware version) and the log. The step-by-step checklist is [TESTING.md](TESTING.md).
+What has been tried on real hardware, function by function and game by game. Results come from
+owners' reports; anything not marked here is only tested on a computer so far. Last updated
+2026-12-05.
 
-| Mark | Meaning |
-|---|---|
-| ✅ | works on real hardware |
-| 🔧 | went wrong on hardware, a fix is in the firmware, **retest** |
-| 🔶 | work in progress: partly works, or a known problem is open |
-| ❌ | tried, does not work |
-| 🧪 | written and tested on a computer, **not tried on hardware yet** |
-| ⬜ | not tested |
-| – | does not apply |
+**Report a result:** the game or function, the connection, whether it worked, and the cable's
+first status line (it carries the firmware version). The step-by-step checklist is
+[TESTING.md](TESTING.md).
 
-"Stack" is the RP2040 cable with the ESP32 (tried as boards joined by wires on a breadboard; the
-soldered stack is not tried yet). "DreamPi" is the RP2040 cable on a Raspberry Pi with DreamPi.
+| ✅ | 🔶 | 🔧 | ❌ | 🧪 | *(empty)* | — |
+|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| works | partly / open problem | fixed, **retest** | does not work | built, not tried on hardware | not tested yet | not possible |
+
+**Stack** = the RP2040 cable with the ESP32 (so far tried as two boards on a breadboard).
+**DreamPi** = the RP2040 cable on a Raspberry Pi running DreamPi.
+
+## Contents
+
+* [Results so far](#results-so-far)
+* [Functions](#functions)
+* [Games](#games)
+* [Notes](#notes)
+* [To do](#to-do)
+
+## Results so far
+
+| Game / program | Serial | USB modem | BBA | W5500 | DreamPi |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Alien Front Online | 🔧 |  | — | — | 🔶 serial |
+| ChuChu Rocket! | 🔧 |  | — | — |  |
+| Quake III Arena | ✅ | ✅ |  | ✅ | ✅ W5500<br>🔶 serial |
+| Unreal Tournament | ✅ |  |  | ✅ | 🔶 W5500 |
+| Quake III Arena, 6/8-player mod | ✅ |  |  |  | ✅ W5500 |
+| RuneScape (homebrew) | — | — | — |  | ✅ W5500 |
+| DreamKarts (homebrew) | — | — | — |  | ✅ W5500 |
+| JaderFox network tester | — | — | — |  | ✅ W5500 |
+| openMenu online player lists | 🔧 |  | — | 🔶 |  |
+| dccheck (this project's test disc) | ✅ |  | — | ✅ |  |
+
+Serial, USB modem, BBA and W5500 are on the stack; the DreamPi column says which way the cable was used.
 
 ## Functions
 
-| Function | Stack | DreamPi | Notes / what to test |
-|---|---|---|---|
-| **Boards and link** | | | |
-| Powered from the Dreamcast's serial port (pin 1, Schottky diode, no fuse) | ✅ | – | with the SD card reader and a USB modem; current not measured, W5500 module not tried |
-| Link between the boards (SPI), self-test | ✅ | – | breadboard build |
-| Soldered stack | 🧪 | – | the first soldered one |
-| One RP2040 firmware for the Zero and the Pico (Pico found by GP29) | 🧪 | 🧪 | status line on a Pico: "power sense off (a Pico…)" |
-| LEDs: colours, blinking, both boards in step | 🧪 | – | the new scheme (README, LEDs) |
-| **ESP32: Internet and page** | | | |
-| Wi-Fi to the home network, setup network, web page | ✅ | – | |
-| Extra memory (PSRAM) found | 🧪 | – | a status line says so |
-| ESP32 update from the page | ✅ | – | now with the one `-esp32.bin` file: check the settings stay |
-| Cable update from the page (cable on the ESP32's USB) | 🧪 | – | |
-| Crash report kept over a restart | 🔧 | – | the header was missing; added |
-| **Serial cable** | | | |
-| dcload / dc-tool-ser, 115200 and 1.5 Mbaud | ⬜ | ✅ | |
-| KOS console | ⬜ | ✅ | |
-| Modem emulation + PPP (serial games) | ✅ | ✅ | DreamPi: through Netlink |
-| Serial at 57600 baud | ❌ | ⬜ | low priority |
-| Packet queue for game packets (UDP first) | 🔶 | – | the test branch runs without it, to compare |
-| **W5500 emulation (the cable pretends to be a W5500)** | | | |
-| W5500 network: DHCP, DNS, NAT | ✅ | ✅ | |
-| **SD card** | | | |
-| SD card from DreamPi's image | – | ✅ | KOS SD driver |
-| SD card reader on the cable (add-on A) | 🔧 | ⬜ | reads right after a write failed; fixed (busy hold), retest with dccheck |
-| SD card files on the web page | 🧪 | – | |
-| **Connections the ESP32 makes** | | | |
-| DNS (DreamPi's list, revival DNS) | ✅ | – | |
-| Dreamcast Live VPN | ✅ | ⬜ | DreamPi: the add-on's `dcusb0-vpn` for the W5500 |
-| UPnP port forwarding | ✅ | – | |
-| DCNow! reporting, dreampi.local:1998 | ✅ | 🔶 | DreamPi: DCNow! for the W5500 being tested |
-| Dreamcast on its own home address (.98) | ✅ | ⬜ | |
-| DCNet (`*69`, network switch) | 🧪 | – | |
-| Netlink (direct dial, matchmaking, XBAND, Capcom) | 🧪 | – | USB modem only |
-| Fixed address of any network, answer every DNS question | 🧪 | – | for BBA settings saved for another setup |
-| DreamPi BBA Link answer (DC99-patched BBA games) | 🧪 | – | |
-| **USB modem and BBA** | | | |
-| USB voice modem on the ESP32 | ✅ | – | Quake III Arena (Dec 2026) |
-| W5500 module: BBA socket (add-on B) | 🧪 | – | |
-| W5500 module: wired Internet (add-on B) | 🧪 | – | |
-| USB Ethernet adapter | – | – | not written yet ([to do](#to-do)) |
-| **Test programs** | | | |
-| dccheck (serial, W5500, modem, SD tests) | ✅ | ⬜ | back to its own menu after a test: 🔧 retest |
-| dctest | ⬜ | ⬜ | |
-| openMenu: online over W5500 | 🔶 | ⬜ | connected once |
-| openMenu: serial after W5500 | 🔧 | ⬜ | the cable stayed in W5500 mode; fixed in openMenu, retest |
-| openMenu: settings and VMU saves on the SD card | ⬜ | 🔶 | openMenu 1.7.1 didn't find the card |
+**Boards and power**
+
+| Function | Stack | DreamPi | Notes |
+|---|:-:|:-:|---|
+| Link between the boards (SPI), self-test | ✅ | — | breadboard build |
+| Soldered stack | 🧪 | — |  |
+| Power from the Dreamcast's serial port | ✅ | — | pin 1 through a Schottky diode, no fuse; with SD reader and USB modem |
+| One RP2040 firmware for the Zero and the Pico | 🧪 | 🧪 | on a Pico the status line says "power sense off (a Pico…)" |
+| LEDs: colours and patterns, both boards in step | 🧪 | — |  |
+
+**ESP32: Wi-Fi and web page**
+
+| Function | Stack | DreamPi | Notes |
+|---|:-:|:-:|---|
+| Wi-Fi, setup network, web page | ✅ | — |  |
+| Extra memory (PSRAM) found | 🧪 | — | shown in a status line |
+| ESP32 update from the page | ✅ | — | now one `-esp32.bin` file: check the settings stay |
+| Cable update from the page | 🧪 | — | cable on the ESP32's USB |
+| Crash report kept over a restart | 🔧 | — | the header line was missing |
+
+**Serial cable**
+
+| Function | Stack | DreamPi | Notes |
+|---|:-:|:-:|---|
+| Modem emulation and PPP (serial games) | ✅ | ✅ | DreamPi: through Netlink |
+| dcload / dc-tool-ser, 115200 and 1.5 Mbaud |  | ✅ |  |
+| KOS console |  | ✅ |  |
+| Serial at 57600 baud | ❌ |  | low priority |
+| Packet queue for game packets | 🔶 | — | off for now: games work without it |
+
+**W5500 emulation**
+
+| Function | Stack | DreamPi | Notes |
+|---|:-:|:-:|---|
+| W5500 network: DHCP, DNS, NAT | ✅ | ✅ |  |
+
+**SD card**
+
+| Function | Stack | DreamPi | Notes |
+|---|:-:|:-:|---|
+| SD card from DreamPi's image | — | ✅ | KOS SD driver |
+| SD card reader on the cable | 🔧 |  | reads right after a write failed; retest with dccheck |
+| SD card files on the web page | 🧪 | — |  |
+
+**Internet services**
+
+| Function | Stack | DreamPi | Notes |
+|---|:-:|:-:|---|
+| DNS (DreamPi's list, revival DNS) | ✅ | — |  |
+| Dreamcast Live VPN | ✅ |  | DreamPi: the add-on's `dcusb0-vpn` |
+| UPnP port forwarding | ✅ | — |  |
+| DCNow! reporting | ✅ | 🔶 | DreamPi: for the W5500, being tested |
+| Dreamcast on its own home address (.98) | ✅ |  |  |
+| DCNet (`*69`, network switch) | 🧪 | — |  |
+| Netlink (direct dial, matchmaking, XBAND) | 🧪 | — | USB modem only |
+| Any network's fixed address, every DNS answered | 🧪 | — | for BBA settings saved elsewhere |
+| DreamPi BBA Link answer | 🧪 | — | DC99-patched BBA games |
+
+**USB modem and BBA**
+
+| Function | Stack | DreamPi | Notes |
+|---|:-:|:-:|---|
+| USB voice modem | ✅ | — | Quake III Arena |
+| W5500 module as the BBA socket | 🧪 | — |  |
+| W5500 module as wired Internet | 🧪 | — |  |
+| USB Ethernet adapter | — | — | not written yet ([to do](#to-do)) |
+
+**Test programs and openMenu**
+
+| Function | Stack | DreamPi | Notes |
+|---|:-:|:-:|---|
+| dccheck tests | ✅ |  | back to its menu after a test: retest |
+| dctest |  |  |  |
+| openMenu online over W5500 | 🔶 |  | connected once |
+| openMenu serial after W5500 | 🔧 |  | fixed in openMenu |
+| openMenu settings and saves on the SD card |  | 🔶 | openMenu 1.7.1 didn't find the card |
 
 ## Games
 
-Every Dreamcast game known to go online, to report results against. The list, each game's server
-status and how the game itself connects come from [Dreamcast Live's games page](http://www.dreamcastlive.net/games.html)
-(checked 2026-12-05); regions from [Wikipedia's list of Dreamcast online games](https://en.wikipedia.org/wiki/List_of_Dreamcast_online_games).
+Every Dreamcast game known to go online, with a column per way of connecting.
+The game list, server status and each game's own connection come from
+[Dreamcast Live's games page](http://www.dreamcastlive.net/games.html); regions from
+[Wikipedia](https://en.wikipedia.org/wiki/List_of_Dreamcast_online_games) (both checked 2026-12-05).
 
-* **Server:** *online* = a revival server runs; *in progress* = being brought back; *no server* =
-  nothing to connect to yet (those rows are "–": nothing to test).
-* **Connects by:** what the game supports. *Modem* games can use the serial cable or the USB
-  modem; *BBA* games the BBA socket (the ESP32's W5500 module). Retail games don't know the W5500:
-  "–" there unless a patched version exists.
-* **DreamPi + cable:** the RP2040 cable on a DreamPi (serial or W5500, written in the cell).
-* To report a game: the game, the column, ✅ / ❌, and the cable's first status line.
+* **Serial / USB modem:** for games that use the modem. **BBA:** games with Broadband Adapter
+  support, through the ESP32's W5500 module. **W5500:** versions that drive a W5500 (homebrew,
+  patched releases).
+* "—" means the game can't connect that way, or has no server to connect to.
 
-### Games with online multiplayer
+### Multiplayer games
 
-| Game | Region | Server | Connects by | Serial (stack) | USB modem | BBA | W5500 (stack) | DreamPi + cable |
-|---|---|---|---|---|---|---|---|---|
-| 4x4 Evolution | NA | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Aero Dancing F (Todoroki Tsubasa no Hatsu Hikō) | JP | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Aero Dancing i | JP | online | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Aero Dancing i: Jikai Saku Made Matemasen | JP | online | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Alien Front Online | NA | online | modem | 🔧 | ⬜ | – | – | 🔶 serial |
-| Bomberman Online | NA | online | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Capcom vs. SNK | JP NA EU | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Capcom vs. SNK Pro | JP | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Capcom vs. SNK 2 | JP | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| ChuChu Rocket! | JP NA EU | online | modem | 🔧 | ⬜ | – | – | ⬜ |
-| Culdcept II | JP | online | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Cyber Troopers Virtual-On Oratorio Tangram | JP NA | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Daytona USA (2001) | JP NA EU | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Dee Dee Planet (prototype) | JP | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Driving Strikers | NA EU | online | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| F355 Challenge (online time trial) | JP NA EU | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Frame Gride | JP | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Golf Shiyouyo 2: The New Challenge | JP | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Gundam Battle Online | JP | no server | modem | – | – | – | – | – |
-| Guru Guru Onsen | JP | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Guru Guru Onsen 2 | JP | in progress | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Guru Guru Onsen 3 | JP | in progress | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Guru Guru Onsen BB | JP | in progress | BBA | – | – | ⬜ | – | ⬜ |
-| Hanagumi Taisen Columns 2 | JP | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Heavy Metal: Geomatrix | JP NA EU | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Hundred Swords | JP | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Internet Game Pack (prototype) | NA | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| JoJo's Bizarre Adventure (For Matching Service) | JP | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Kitahei Gold | JP | no server | modem | – | – | – | – | – |
-| Marvel vs. Capcom 2 | JP NA EU | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Maximum Pool | NA | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Mobile Suit Gundam: Federation vs. Zeon DX | JP | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Monaco Grand Prix Online | EU | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| NBA 2K1 | JP NA | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| NBA 2K2 | JP NA EU | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| NCAA College Football 2K2 | NA | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Net de Para: Nekosogi Paradise | JP | no server | modem | – | – | – | – | – |
-| Net Versus: Chess | JP | no server | modem | – | – | – | – | – |
-| Net Versus: Hanafuda | JP | no server | modem | – | – | – | – | – |
-| Net Versus: Igo | JP | no server | modem | – | – | – | – | – |
-| Net Versus: Mahjong | JP | no server | modem | – | – | – | – | – |
-| Net Versus: Renju Gomoku Narabe | JP | no server | modem | – | – | – | – | – |
-| Net Versus: Reversi | JP | no server | modem | – | – | – | – | – |
-| Net Versus: Shogi | JP | no server | modem | – | – | – | – | – |
-| Netto de Tennis | JP | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Nettou Golf | JP | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| The Next Tetris: On-line Edition | NA EU | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| NFL 2K1 | NA | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| NFL 2K2 | NA | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Nippon Pro Mahjong Renmei Dankurai Nintei | JP | no server | modem | – | – | – | – | – |
-| Ooga Booga | NA | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Outtrigger | JP NA EU | online | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| PBA Tour Bowling 2001 (prototype) | NA | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Phantasy Star Online (Ver. 1 and Ver. 2) | JP NA EU | online | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Planet Ring | EU | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| POD: Speedzone | NA EU | online | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Power Smash (Virtua Tennis, Japanese online) | JP | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Power Stone 2 | JP NA EU | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Pro Yakyuu Team de Asobou NET! | JP | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Project Justice (Rival Schools 2) | JP NA EU | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Propeller Arena (prototype) | NA | online | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Quake III Arena | NA EU | online | modem, BBA | ✅ | ✅ | ⬜ | ✅ | ✅ W5500, 🔶 serial |
-| QuakeWorld (prototype) | NA | in progress | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Rune Jade | NA | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Sakura Taisen Online: Paris no Nagai Hibi | JP | in progress | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Sakura Taisen Online: Teito no Yuugana Hibi | JP | in progress | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Sega Rally 2 | JP NA EU | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Sega Swirl | JP NA EU | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Sega Tetris | JP | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Spawn: In the Demon's Hand | JP NA EU | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Speed Devils Online Racing | NA EU | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| StarLancer | NA EU | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Street Fighter III: 3rd Strike | JP NA EU | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Street Fighter Zero 3 (For Matching Service) | JP | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Super Puzzle Fighter II X (For Matching Service) | JP | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Super Street Fighter II X (For Matching Service) | JP | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Taisen Net Gimmick: Capcom & Psikyo All Stars | JP | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Tech Romancer (For Matching Service) | JP | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Toukon Retsuden 4 | JP | no server | modem | – | – | – | – | – |
-| Toy Racer | EU | online | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Treasure Strike | JP | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Unreal Tournament | NA EU | in progress | modem, BBA | ✅ | ⬜ | ⬜ | ✅ | 🔶 W5500 |
-| Vampire Chronicle (For Matching Service) | JP | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
-| World Series Baseball 2K2 | JP NA | online | modem | ⬜ | ⬜ | – | – | ⬜ |
-| Worms World Party | NA EU | online | modem | ⬜ | ⬜ | – | – | ⬜ |
+43 with a server online, 30 in progress, 12 with no server yet.
+
+**Revival server online** (43 games)
+
+| Game | Region | Serial | USB modem | BBA | W5500 | DreamPi |
+|---|---|:-:|:-:|:-:|:-:|:-:|
+| 4x4 Evolution | NA |  |  | — | — |  |
+| Aero Dancing F (Todoroki Tsubasa no Hatsu Hikō) | JP |  |  | — | — |  |
+| Aero Dancing i | JP |  |  |  | — |  |
+| Aero Dancing i: Jikai Saku Made Matemasen | JP |  |  |  | — |  |
+| Alien Front Online | NA | 🔧 |  | — | — | 🔶 serial |
+| Bomberman Online | NA |  |  |  | — |  |
+| ChuChu Rocket! | JP · NA · EU | 🔧 |  | — | — |  |
+| Culdcept II | JP |  |  |  | — |  |
+| Daytona USA (2001) | JP · NA · EU |  |  | — | — |  |
+| Dee Dee Planet (prototype) | JP |  |  | — | — |  |
+| Driving Strikers | NA · EU |  |  |  | — |  |
+| F355 Challenge (online time trial) | JP · NA · EU |  |  | — | — |  |
+| Golf Shiyouyo 2: The New Challenge | JP |  |  | — | — |  |
+| Hundred Swords | JP |  |  | — | — |  |
+| Internet Game Pack (prototype) | NA |  |  | — | — |  |
+| Maximum Pool | NA |  |  | — | — |  |
+| Mobile Suit Gundam: Federation vs. Zeon DX | JP |  |  | — | — |  |
+| Monaco Grand Prix Online | EU |  |  | — | — |  |
+| NBA 2K1 | JP · NA |  |  | — | — |  |
+| NBA 2K2 | JP · NA · EU |  |  | — | — |  |
+| NCAA College Football 2K2 | NA |  |  | — | — |  |
+| The Next Tetris: On-line Edition | NA · EU |  |  | — | — |  |
+| NFL 2K1 | NA |  |  | — | — |  |
+| NFL 2K2 | NA |  |  | — | — |  |
+| Ooga Booga | NA |  |  | — | — |  |
+| Outtrigger | JP · NA · EU |  |  |  | — |  |
+| PBA Tour Bowling 2001 (prototype) | NA |  |  | — | — |  |
+| Phantasy Star Online (Ver. 1 and Ver. 2) | JP · NA · EU |  |  |  | — |  |
+| Planet Ring | EU |  |  | — | — |  |
+| POD: Speedzone | NA · EU |  |  |  | — |  |
+| Power Smash (Virtua Tennis, Japanese online) | JP |  |  | — | — |  |
+| Pro Yakyuu Team de Asobou NET! | JP |  |  | — | — |  |
+| Propeller Arena (prototype) | NA |  |  |  | — |  |
+| Quake III Arena | NA · EU | ✅ | ✅ |  | ✅ | ✅ W5500<br>🔶 serial |
+| Rune Jade | NA |  |  | — | — |  |
+| Sega Rally 2 | JP · NA · EU |  |  | — | — |  |
+| Sega Swirl | JP · NA · EU |  |  | — | — |  |
+| Sega Tetris | JP |  |  | — | — |  |
+| Speed Devils Online Racing | NA · EU |  |  | — | — |  |
+| StarLancer | NA · EU |  |  | — | — |  |
+| Toy Racer | EU |  |  |  | — |  |
+| World Series Baseball 2K2 | JP · NA |  |  | — | — |  |
+| Worms World Party | NA · EU |  |  | — | — |  |
+
+<details>
+<summary><b>Revival in progress</b> (30 games)</summary>
+
+| Game | Region | Serial | USB modem | BBA | W5500 | DreamPi |
+|---|---|:-:|:-:|:-:|:-:|:-:|
+| Capcom vs. SNK | JP · NA · EU |  |  | — | — |  |
+| Capcom vs. SNK Pro | JP |  |  | — | — |  |
+| Capcom vs. SNK 2 | JP |  |  | — | — |  |
+| Cyber Troopers Virtual-On Oratorio Tangram | JP · NA |  |  | — | — |  |
+| Frame Gride | JP |  |  | — | — |  |
+| Guru Guru Onsen | JP |  |  | — | — |  |
+| Guru Guru Onsen 2 | JP |  |  |  | — |  |
+| Guru Guru Onsen 3 | JP |  |  |  | — |  |
+| Guru Guru Onsen BB | JP | — | — |  | — |  |
+| Hanagumi Taisen Columns 2 | JP |  |  | — | — |  |
+| Heavy Metal: Geomatrix | JP · NA · EU |  |  | — | — |  |
+| JoJo's Bizarre Adventure (For Matching Service) | JP |  |  | — | — |  |
+| Marvel vs. Capcom 2 | JP · NA · EU |  |  | — | — |  |
+| Netto de Tennis | JP |  |  | — | — |  |
+| Nettou Golf | JP |  |  | — | — |  |
+| Power Stone 2 | JP · NA · EU |  |  | — | — |  |
+| Project Justice (Rival Schools 2) | JP · NA · EU |  |  | — | — |  |
+| QuakeWorld (prototype) | NA |  |  |  | — |  |
+| Sakura Taisen Online: Paris no Nagai Hibi | JP |  |  |  | — |  |
+| Sakura Taisen Online: Teito no Yuugana Hibi | JP |  |  |  | — |  |
+| Spawn: In the Demon's Hand | JP · NA · EU |  |  | — | — |  |
+| Street Fighter III: 3rd Strike | JP · NA · EU |  |  | — | — |  |
+| Street Fighter Zero 3 (For Matching Service) | JP |  |  | — | — |  |
+| Super Puzzle Fighter II X (For Matching Service) | JP |  |  | — | — |  |
+| Super Street Fighter II X (For Matching Service) | JP |  |  | — | — |  |
+| Taisen Net Gimmick: Capcom & Psikyo All Stars | JP |  |  | — | — |  |
+| Tech Romancer (For Matching Service) | JP |  |  | — | — |  |
+| Treasure Strike | JP |  |  | — | — |  |
+| Unreal Tournament | NA · EU | ✅ |  |  | ✅ | 🔶 W5500 |
+| Vampire Chronicle (For Matching Service) | JP |  |  | — | — |  |
+
+</details>
+
+<details>
+<summary><b>No server yet</b> (12 games)</summary>
+
+| Game | Region | Serial | USB modem | BBA | W5500 | DreamPi |
+|---|---|:-:|:-:|:-:|:-:|:-:|
+| Gundam Battle Online | JP | — | — | — | — | — |
+| Kitahei Gold | JP | — | — | — | — | — |
+| Net de Para: Nekosogi Paradise | JP | — | — | — | — | — |
+| Net Versus: Chess | JP | — | — | — | — | — |
+| Net Versus: Hanafuda | JP | — | — | — | — | — |
+| Net Versus: Igo | JP | — | — | — | — | — |
+| Net Versus: Mahjong | JP | — | — | — | — | — |
+| Net Versus: Renju Gomoku Narabe | JP | — | — | — | — | — |
+| Net Versus: Reversi | JP | — | — | — | — | — |
+| Net Versus: Shogi | JP | — | — | — | — | — |
+| Nippon Pro Mahjong Renmei Dankurai Nintei | JP | — | — | — | — | — |
+| Toukon Retsuden 4 | JP | — | — | — | — | — |
+
+</details>
 
 ### Homebrew, patched versions and test programs
 
-| Game | Region | Server | Connects by | Serial (stack) | USB modem | BBA | W5500 (stack) | DreamPi + cable |
-|---|---|---|---|---|---|---|---|---|
-| ClassiCube (homebrew) | – | online | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Quake III Arena, 6/8-player mod | – | online | modem, BBA | ✅ | ⬜ | ⬜ | – | ✅ W5500 |
-| RuneScape (homebrew) | – | online | W5500 | – | – | – | ⬜ | ✅ W5500 |
-| DreamKarts (homebrew) | – | online | W5500 | – | – | – | ⬜ | ✅ W5500 |
-| JaderFox network tester | – | – | W5500 | – | – | – | ⬜ | ✅ W5500 |
-| openMenu online player lists | – | – | W5500 | 🔧 | – | – | 🔶 | ⬜ |
-| dccheck (this project's test disc) | – | – | W5500 | ✅ | – | – | ✅ | ⬜ |
-| PowerSmash with DC99's BBA Link patch | – | online | BBA (patched) | – | – | ⬜ | ⬜ | ⬜ |
-| Sega Tetris with DC99's BBA Link patch | – | online | BBA (patched) | – | – | ⬜ | ⬜ | ⬜ |
+| Program | Serial | USB modem | BBA | W5500 | DreamPi |
+|---|:-:|:-:|:-:|:-:|:-:|
+| ClassiCube (homebrew) |  |  |  | — |  |
+| Quake III Arena, 6/8-player mod | ✅ |  |  |  | ✅ W5500 |
+| RuneScape (homebrew) | — | — | — |  | ✅ W5500 |
+| DreamKarts (homebrew) | — | — | — |  | ✅ W5500 |
+| JaderFox network tester | — | — | — |  | ✅ W5500 |
+| openMenu online player lists | 🔧 |  | — | 🔶 |  |
+| dccheck (this project's test disc) | ✅ |  | — | ✅ |  |
+| PowerSmash with DC99's BBA Link patch | — | — |  |  |  |
+| Sega Tetris with DC99's BBA Link patch | — | — |  |  |  |
 
-### Games with other online features (leaderboards, downloads, chat)
+### Games with other online features
 
-These go online over the modem only.
+Leaderboards, downloads and chat, over the modem.
 
-| Game | What is online | Server | Serial (stack) | USB modem | DreamPi + cable |
-|---|---|---|---|---|---|
-| Cool Cool Toon | – | online | ⬜ | ⬜ | ⬜ |
-| Cosmic Smash | – | online | ⬜ | ⬜ | ⬜ |
-| Crazy Taxi 2 | – | online | ⬜ | ⬜ | ⬜ |
-| Derby Tsuku 2 | Leaderboards | no server | – | – | – |
-| Floigan Bros. Episode 1 | Chat, downloads | online | ⬜ | ⬜ | ⬜ |
-| Jet Grind Radio / Jet Set Radio | Leaderboards, downloads | online | ⬜ | ⬜ | ⬜ |
-| Metropolis Street Racer | Leaderboards, downloads | online | ⬜ | ⬜ | ⬜ |
-| Monkey Ball | – | online | ⬜ | ⬜ | ⬜ |
-| Rayman 2 | Downloads | online | ⬜ | ⬜ | ⬜ |
-| Samba de Amigo | Leaderboards, downloads | online | ⬜ | ⬜ | ⬜ |
-| San Francisco Rush 2049 | Leaderboards, downloads | online | ⬜ | ⬜ | ⬜ |
-| Sega GT | Leaderboards | online | ⬜ | ⬜ | ⬜ |
-| Sega Marine Fishing | Leaderboards, messages | online | ⬜ | ⬜ | ⬜ |
-| Shenmue Passport | – | online | ⬜ | ⬜ | ⬜ |
-| Sonic Adventure | Leaderboards, downloads | online | ⬜ | ⬜ | ⬜ |
-| Sonic Adventure 2 | Downloads | online | ⬜ | ⬜ | ⬜ |
-| Star Wars Episode I: Racer | Leaderboards | online | ⬜ | ⬜ | ⬜ |
-| Tokyo Xtreme Racer 2 | Leaderboards, downloads | no server | – | – | – |
-| Vanishing Point | Leaderboards | online | ⬜ | ⬜ | ⬜ |
-| Virtua Athlete 2000 | Leaderboards | no server | – | – | – |
-| World Neverland Plus | Chat, mail, downloads | no server | – | – | – |
-| World Neverland 2 Plus | Chat, mail, downloads | no server | – | – | – |
+<details>
+<summary><b>Show the list</b> (22 games)</summary>
 
+| Game | Online feature | Server | Serial | USB modem | DreamPi |
+|---|---|---|:-:|:-:|:-:|
+| Cool Cool Toon |  | online |  |  |  |
+| Cosmic Smash |  | online |  |  |  |
+| Crazy Taxi 2 |  | online |  |  |  |
+| Derby Tsuku 2 | Leaderboards | none | — | — | — |
+| Floigan Bros. Episode 1 | Chat, downloads | online |  |  |  |
+| Jet Grind Radio / Jet Set Radio | Leaderboards, downloads | online |  |  |  |
+| Metropolis Street Racer | Leaderboards, downloads | online |  |  |  |
+| Monkey Ball |  | online |  |  |  |
+| Rayman 2 | Downloads | online |  |  |  |
+| Samba de Amigo | Leaderboards, downloads | online |  |  |  |
+| San Francisco Rush 2049 | Leaderboards, downloads | online |  |  |  |
+| Sega GT | Leaderboards | online |  |  |  |
+| Sega Marine Fishing | Leaderboards, messages | online |  |  |  |
+| Shenmue Passport |  | online |  |  |  |
+| Sonic Adventure | Leaderboards, downloads | online |  |  |  |
+| Sonic Adventure 2 | Downloads | online |  |  |  |
+| Star Wars Episode I: Racer | Leaderboards | online |  |  |  |
+| Tokyo Xtreme Racer 2 | Leaderboards, downloads | none | — | — | — |
+| Vanishing Point | Leaderboards | online |  |  |  |
+| Virtua Athlete 2000 | Leaderboards | none | — | — | — |
+| World Neverland Plus | Chat, mail, downloads | none | — | — | — |
+| World Neverland 2 Plus | Chat, mail, downloads | none | — | — | — |
 
-Notes:
-* **Quake III, W5500 (stack):** works (Dec 2026): joined a server (31.214.141.112:27967, maps
-  DC_MAP02 and DC_MAP07) and played, as over serial on the stack. Serial (DreamPi): the server list
-  works; map pictures still being tested.
-* **Unreal Tournament, W5500 (DreamPi):** needs the server's address typed in.
-* **Alien Front Online:** stack: the ESP32 crashed during the call (memory); fixed, retest.
-  DreamPi: drops while fetching the game information.
-* **ChuChu Rocket!:** the ESP32 crashed while dialling (memory); fixed, retest.
-* **Serial games** that don't have their own W5500 or BBA version show "–" in those columns.
-  A dash under BBA means the game has no BBA version; DC99's BBA Link patches add one to some.
+</details>
+
+## Notes
+
+| Game | Connection | Note |
+|---|---|---|
+| Quake III Arena | W5500 (stack) | joined a server and played on DC_MAP02 and DC_MAP07 (Dec 2026) |
+| Quake III Arena | Serial (DreamPi) | server list works; map pictures not showing yet |
+| Unreal Tournament | W5500 (DreamPi) | the server's address has to be typed in |
+| Alien Front Online | Serial (stack) | the ESP32 ran out of memory during the call; fixed, retest |
+| Alien Front Online | Serial (DreamPi) | drops while fetching the game information |
+| ChuChu Rocket! | Serial (stack) | the ESP32 ran out of memory while dialling; fixed, retest |
+| dccheck | W5500 (stack) | its Quake III master check fails to look up the master's name, while the game finds it |
 
 ## To do
 
 * **USB Ethernet adapters** on the ESP32's USB socket (CDC-ECM/NCM; Realtek RTL8152/8153 in ECM
-  mode) as a wired Internet connection or a BBA socket.
+  mode), as wired Internet or a BBA socket.
 * In-game ping on the web page (on hold).
 * Retest everything marked 🔧, then try the 🧪 rows.
-* Merge the test branch into `main` and tag a release once the retests pass.
-* Bring the packet queue for the serial line back, or decide to leave it out.
+* Decide about the serial packet queue (off for now).
 * More: [ROADMAP.md](ROADMAP.md).
