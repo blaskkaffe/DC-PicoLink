@@ -48,6 +48,7 @@ static inline uint32_t dc_pads_sig(uint32_t g) {
     return s;
 }
 extern volatile uint8_t dc_sense;           /* 1: the sense wire is in use (set by core0) */
+extern volatile uint8_t dc_sense_off;       /* 1: no sense wire on this board (a Pico: GP29 is its VSYS divider, board_model.h) */
 #define DC_ONLINE_DELAY_SENSE_US  700000u   /* 3.3V -> GRESN release is >= 400 ms */
 #define DC_OFFLINE_SENSE_US        20000u
 #define DC_ONLINE_DELAY_US         20000u
