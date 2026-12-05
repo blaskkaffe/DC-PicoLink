@@ -13,6 +13,7 @@
 #include "nvs.h"
 #include "app.h"
 #include "leds_model.h"
+#include "link_model.h"
 #if CONFIG_DCL_LED_GPIO >= 0
 #include "driver/rmt_tx.h"
 static rmt_channel_handle_t ch;
