@@ -7,11 +7,16 @@
 ## What does it do?
 
 The Dreamcast came out in 1998 and went online with a phone modem. The phone servers are long
-gone, but fans run new servers, and games can still play online if something gives the Dreamcast
+gone, but fans run new servers, and games can still connect online if something gives the Dreamcast
 a way to the Internet.
 
-DC-PicoLink is that something. Think of it as a **translator**: the Dreamcast thinks it is
-talking to a modem, a network card or an SD card, as it did in 1999. Really it is talking to a
+There are multiple ways to connect and one of the most popular is the [DreamPi](https://github.com/Kazade/dreampi).
+
+DC-PicoLink does almost the same thing but at a fraction of the cost, size and power consumption of a DreamPi setup. 
+It also has many features that don’t exist on DreamPi by default like the serial cable, W5500, BBA routing and switching between the default network (DCNow!) and DCNet, the network used by Flycast.
+
+Think of it as a **translator**: the Dreamcast thinks it is
+talking to a modem, a network card or an SD card. Really it is talking to a
 tiny modern board that passes everything on to your home Wi-Fi.
 
 It is made of two small boards. You can use either alone, or both together:
@@ -24,7 +29,7 @@ It is made of two small boards. You can use either alone, or both together:
 
 Which one do you want?
 
-* **I have a Broadband Adapter or the original modem and want Wi-Fi, no computer:** the [ESP32 alone](#build-1-the-esp32-alone).
+* **I have a Broadband Adapter or the original modem and a USB modem, and want Wi-Fi, no computer:** the [ESP32 alone](#build-1-the-esp32-alone).
 * **I already have a DreamPi or a PC and want a fast serial cable / W5500 / SD card:** the [RP2040 alone](#build-2-the-rp2040-alone).
 * **I want one small box on the serial port that does everything:** [the stack](#build-3-the-stack).
 
@@ -100,7 +105,7 @@ the way a DreamPi does it.
 * an **ESP32-S3 SuperMini** (the common one, ESP32-S3FH4R2, has 2 MB of extra memory, PSRAM: get that one)
 * a USB-C cable and a USB phone charger
 * for the **modem**: a USB **voice** modem (the Conexant-based ones used with DreamPi), a USB-C OTG
-  adapter, a phone cord (and a line voltage inducer, if your Dreamcast needs one)
+  adapter, a phone cord and a line voltage inducer
 * for the **BBA**: a **W5500 Ethernet module**, 7 jumper wires, a network cable
 * a soldering iron, or a breadboard and jumper wires
 
