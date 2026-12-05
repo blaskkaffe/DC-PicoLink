@@ -1,5 +1,7 @@
 # DC-PicoLink
 
+New here? **[docs/GUIDE.md](docs/GUIDE.md)** explains in plain words what this is, what to buy and how to build and set up each version.
+
 > **Part of the DC- Dreamcast family** (branch `unified`): [DC-DreamDash](https://github.com/blaskkaffe/DC-DreamDash/tree/unified) · [DC-PicoLink](https://github.com/blaskkaffe/DC-PicoLink/tree/unified) · [DC-iBlueControlMod](https://github.com/blaskkaffe/DC-iBlueControlMod/tree/unified) · [DC-BlueRetro](https://github.com/blaskkaffe/DC-BlueRetro/tree/unified) · [DC-openMenu-Virtual-Folder-Bundle](https://github.com/blaskkaffe/DC-openMenu-Virtual-Folder-Bundle/tree/unified) · [DC-Pico2Maple](https://github.com/blaskkaffe/DC-Pico2Maple/tree/unified). They work alone and together. The shared plan, feature list, vocabulary and licenses overview are in [docs/unified/](docs/unified/README.md).
 
 > ⚠️ **Under development. No guarantee that anything here works.**
@@ -152,8 +154,8 @@ insulation (Kapton) between the two boards' backs.
 Left 4-9 are the Zero's power sense (GP29), SD slot pins (GP28, GP26, GP15, GP14) and the free GP27 over the ESP32's W5500 pins (GPIO9-13):
 all used, each from the outside (the Zero's edge pads, the SuperMini's holes from its outer face), none joined.
 The same pin map serves the stripboard layout ([hardware/STRIPBOARD.md](hardware/STRIPBOARD.md)): there the boards stand side by side. The Zero's bottom
-edge GP9-13 is the Dreamcast (table above). GP16 is the Zero's own RGB LED (red: no ESP32,
-yellow: damaged link packets, green: link up, blue: link up and the Dreamcast on).
+edge GP9-13 is the Dreamcast (table above). GP16 is the Zero's own RGB LED: it shows the same as the
+ESP32's ([LEDs](#leds)).
 
 ### SD card slot (optional)
 
@@ -200,33 +202,41 @@ socket for the Dreamcast's Broadband Adapter.
 
 ## LEDs
 
-The four ways onto the network have the colours of the Dreamcast menu's captions, on both boards.
-While data passes, the LED goes dark for a moment (up to ~6 times a second).
+Both LEDs (the cable's and the box's) show the same thing at the same time: the box works out the
+state and the cable follows it. **Colour = how the Dreamcast is connected** (the colours of the
+Dreamcast menu); **brightness and blinking = status**, after the usual conventions (steady = a
+condition, flicker = traffic, slow blink = in progress, breathing = standby, red = fault).
 
-| Box (ESP32) | meaning |
+| Colour | Connection |
 |---|---|
-| orange | a call over the serial cable |
-| green | a call through the USB modem |
-| blue | the Dreamcast on the cable's W5500 network |
-| magenta | the Dreamcast on the BBA socket |
-| ... + a white flash every 3 s | online through this box (DCNow!) |
-| ... + a sky-blue flash every 3 s | online through DCNet |
-| the way's colour blinking fast | a call being set up |
-| the way's colour alternating with red | the Dreamcast is connected, the box has no Internet |
-| dim white / dim sky blue, steady | ready, DCNow! / DCNet chosen on the page |
-| white / sky blue flashing once a second | Internet up, no link to the cable |
-| red flashing once a second | no Internet |
+| orange | USB modem |
+| green | serial cable |
+| blue | W5500 over the cable |
+| magenta | BBA socket |
 
-| Cable (RP2040) | meaning |
+| What you see | Meaning |
 |---|---|
-| orange | the Dreamcast uses the serial port |
-| blue | the Dreamcast uses the W5500 network |
-| cyan | the Dreamcast reads or writes the SD card |
-| white | link to the ESP32 up, Dreamcast off or idle |
-| red flashing once a second | no link to the ESP32 |
-| red double flash | the link to the ESP32 is damaged |
+| dim white, breathing slowly | ready, nothing connected (DCNow! chosen) |
+| ... with two short white ticks at the top of each breath | ready, DCNet chosen |
+| colour, slow blink (½ s on, ½ s off) | connecting (dialling, PPP starting) |
+| colour, bright and steady | online through this box (DCNow!) |
+| ... with two short white ticks every 3 s | online through DCNet |
+| brief dips to dim | data passing |
+| short white flickers on top | the Dreamcast reads or writes the SD card |
+| orange, green, blue, magenta once at power-on | lamp test |
+| white, slow blink | firmware updating: don't unplug |
 
-The SuperMini's red LED is its power LED; a blinking blue one is the battery charger's (no battery).
+**Faults** are red flashes, counted, then a 2 s pause (a connection's colour stays on in the pause):
+
+| Red flashes | Fault |
+|---|---|
+| 1 | no Internet |
+| 2 | no link between the cable and the box (only on a box that has had a cable; an ESP32 used alone never shows it) |
+| 3 | the link is damaged (data arrives but fails its checks) |
+
+Two white ticks always mean DCNet. The SuperMini's red LED is its power LED; a blinking blue one is
+the battery charger's (no battery). Cable and box need firmware from the same build (the LED state
+travels on its own link channel).
 
 ## IP plan
 

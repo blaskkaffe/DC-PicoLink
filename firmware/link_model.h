@@ -37,7 +37,7 @@
 #define LINK_MAX_WIRE     (LINK_MAX_PACKET + LINK_MAX_PACKET / 254u + 2u)
 #define LINK_BAUD         3000000u
 
-enum { LINK_CH_API = 0, LINK_CH_STAT = 1, LINK_CH_SER = 2, LINK_CH_ETH = 3, LINK_CH_SD = 4, LINK_CH_TEST = 5, LINK_CH_COUNT };
+enum { LINK_CH_API = 0, LINK_CH_STAT = 1, LINK_CH_SER = 2, LINK_CH_ETH = 3, LINK_CH_SD = 4, LINK_CH_TEST = 5, LINK_CH_LED = 6, LINK_CH_COUNT };
 
 static inline uint32_t link_crc32(uint32_t crc, const uint8_t *p, size_t n) {
     crc = ~crc;
