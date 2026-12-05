@@ -158,7 +158,8 @@ USB. With a **DreamPi** (a Raspberry Pi with the DreamPi software) the Dreamcast
 
 ### Steps
 
-1. **Wire** the board to the SD sniffer's contacts (the same pins as the stack):
+1. **Wire** the board to the SD sniffer's contacts (the same pins as the stack; the
+   [picture in build 3](#the-whole-wiring-in-one-picture) shows them on the Zero's bottom edge):
 
    | RP2040-Zero | Pico (pin) | SD contact (full-size) | Dreamcast signal |
    |---|---|---|---|
@@ -204,6 +205,14 @@ modem added, it does build 1's jobs too.
 * a USB-C cable and a phone charger
 * optional: a microSD module (the Dreamcast's SD card, files on the page), a W5500 module (BBA or
   wired Internet), a USB voice modem
+
+### The whole wiring in one picture
+
+![RP2040-Zero + ESP32-S3 SuperMini: complete wiring and pinout](images/wiring-stack.png)
+
+The boards are drawn side by side; in the real stack the SuperMini lies face down under the Zero,
+so each soldered pin sits right under its partner. The SD card module and the W5500 module are the
+optional [add-ons](#add-on-a-an-sd-card-reader-on-the-rp2040).
 
 ### Steps
 
