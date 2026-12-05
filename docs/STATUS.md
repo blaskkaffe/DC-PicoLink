@@ -146,7 +146,7 @@ status and how the game itself connects come from [Dreamcast Live's games page](
 | Pro Yakyuu Team de Asobou NET! | JP | online | modem | ⬜ | ⬜ | – | – | ⬜ |
 | Project Justice (Rival Schools 2) | JP NA EU | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
 | Propeller Arena (prototype) | NA | online | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Quake III Arena | NA EU | online | modem, BBA | ✅ | ⬜ | ⬜ | 🔶 | ✅ W5500, 🔶 serial |
+| Quake III Arena | NA EU | online | modem, BBA | ✅ | ⬜ | ⬜ | ✅ | ✅ W5500, 🔶 serial |
 | QuakeWorld (prototype) | NA | in progress | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
 | Rune Jade | NA | online | modem | ⬜ | ⬜ | – | – | ⬜ |
 | Sakura Taisen Online: Paris no Nagai Hibi | JP | in progress | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
@@ -216,11 +216,9 @@ These go online over the modem only.
 
 
 Notes:
-* **Quake III, W5500 (stack):** tried in November: it reached no servers (the master's name
-  resolved to a wrong address at home; DNS now falls back to TCP when a router answers port 53
-  itself). No result since those fixes. dccheck's Quake III master check over W5500 still fails
-  to look up `master.id-q3a.games.sega.net`; the next log has the DNS answer that shows why. Serial (DreamPi):
-  the server list works; map pictures still being tested.
+* **Quake III, W5500 (stack):** works (Dec 2026): joined a server (31.214.141.112:27967, maps
+  DC_MAP02 and DC_MAP07) and played, as over serial on the stack. Serial (DreamPi): the server list
+  works; map pictures still being tested.
 * **Unreal Tournament, W5500 (DreamPi):** needs the server's address typed in.
 * **Alien Front Online:** stack: the ESP32 crashed during the call (memory); fixed, retest.
   DreamPi: drops while fetching the game information.
