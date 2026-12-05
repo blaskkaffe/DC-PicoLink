@@ -102,6 +102,7 @@ sd_host_t sdh;
 volatile int dc_mode = MODE_OFFLINE;
 volatile uint8_t dc_force = FORCE_AUTO;
 volatile uint8_t dc_sense;
+volatile uint8_t dc_sense_off;
 volatile uint32_t rts_stamp;
 volatile uint32_t core1_beat;
 
@@ -157,9 +158,11 @@ static inline uint32_t dc_online_delay_us(void) { return dc_sense ? DC_ONLINE_DE
 
 void w5500_spi_init(void) {
 #if DC_POWER_PIN >= 0
-    gpio_init(DC_POWER_PIN);
-    gpio_set_dir(DC_POWER_PIN, GPIO_IN);
-    gpio_pull_down(DC_POWER_PIN);
+    if (!dc_sense_off) {                    /* a Pico's GP29 stays an analog pad: its input reads 0 */
+        gpio_init(DC_POWER_PIN);
+        gpio_set_dir(DC_POWER_PIN, GPIO_IN);
+        gpio_pull_down(DC_POWER_PIN);
+    }
 #endif
     w5.rx_mask = w5.tx_mask = 2047;
     /* core1 (the W5500 answer path) wins bus contention against core0 and DMA */

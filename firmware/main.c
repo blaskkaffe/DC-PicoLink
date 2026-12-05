@@ -883,7 +883,8 @@ static void hello_task(void) {
         status_to(new_usb, new_link,
                   "DC-PicoLink firmware " DC_VERSION " (" __DATE__ " " __TIME__ ") ready; mode %s; VERSIONR on the wire %02x; power sense %s",
                   names[dc_mode], w5.common[W5C_VERSIONR],
-                  DC_POWER_PIN < 0 ? "off (DC_POWER_PIN=-1)" : dc_sense ? "wire in use" : "wire not seen (auto)");
+                  DC_POWER_PIN < 0 ? "off (DC_POWER_PIN=-1)" : dc_sense_off ? "off (a Pico: its GP29 is not a pin)"
+                  : dc_sense ? "wire in use" : "wire not seen (auto)");
         return;
     }
     /* offline: once after 10 s, then only when a pin changes or core1 stops */
@@ -1002,6 +1003,7 @@ static const char *sense_note;              /* for the log, sent once dcsd is th
 
 static void power_sense_task(void) {
 #if DC_POWER_PIN >= 0
+    if (dc_sense_off) return;
     sense_step(time_us_32(), gpio_get_all());
 #endif
 }
@@ -1685,6 +1687,31 @@ xport_done:
     }
 }
 
+#if DC_POWER_PIN == 29
+/* A Pico or an RP2040-Zero? (board_model.h) Before the pads are set up; ~5 ms. */
+#include "hardware/adc.h"
+#include "board_model.h"
+static uint16_t gp29_mv(void) {
+    busy_wait_us(2000);                     /* 66.7 kΩ and the pad: settled in well under 1 ms */
+    uint32_t sum = 0;
+    for (int i = 0; i < 16; i++) sum += adc_read();
+    return (uint16_t)(sum / 16 * 3300u / 4096u);
+}
+static void board_check(void) {
+    adc_init();
+    adc_gpio_init(29);
+    adc_select_input(3);
+    gpio_pull_down(29);
+    uint16_t lo = gp29_mv();
+    gpio_pull_up(29);
+    uint16_t hi = gp29_mv();
+    gpio_disable_pulls(29);
+    dc_sense_off = board_gp29_is_vsys_divider(lo, hi);
+}
+#else
+static void board_check(void) {}
+#endif
+
 int main(void) {
 #ifdef DC_SYS_KHZ
     /* optional overclock for more SPI reply headroom, e.g. -DDC_SYS_KHZ=250000 */
@@ -1692,6 +1719,7 @@ int main(void) {
     busy_wait_us(1000);
     set_sys_clock_khz(DC_SYS_KHZ, true);
 #endif
+    board_check();
     serial_init();
     w5500_spi_init();
     cap_init();
