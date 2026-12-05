@@ -56,7 +56,7 @@ soldered stack is not tried yet). "DreamPi" is the RP2040 cable on a Raspberry P
 | Fixed address of any network, answer every DNS question | 🧪 | – | for BBA settings saved for another setup |
 | DreamPi BBA Link answer (DC99-patched BBA games) | 🧪 | – | |
 | **USB modem and BBA** | | | |
-| USB voice modem on the ESP32 | 🧪 | – | |
+| USB voice modem on the ESP32 | ✅ | – | Quake III Arena (Dec 2026) |
 | W5500 module: BBA socket (add-on B) | 🧪 | – | |
 | W5500 module: wired Internet (add-on B) | 🧪 | – | |
 | USB Ethernet adapter | – | – | not written yet ([to do](#to-do)) |
@@ -146,7 +146,7 @@ status and how the game itself connects come from [Dreamcast Live's games page](
 | Pro Yakyuu Team de Asobou NET! | JP | online | modem | ⬜ | ⬜ | – | – | ⬜ |
 | Project Justice (Rival Schools 2) | JP NA EU | in progress | modem | ⬜ | ⬜ | – | – | ⬜ |
 | Propeller Arena (prototype) | NA | online | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
-| Quake III Arena | NA EU | online | modem, BBA | ✅ | ⬜ | ⬜ | ✅ | ✅ W5500, 🔶 serial |
+| Quake III Arena | NA EU | online | modem, BBA | ✅ | ✅ | ⬜ | ✅ | ✅ W5500, 🔶 serial |
 | QuakeWorld (prototype) | NA | in progress | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
 | Rune Jade | NA | online | modem | ⬜ | ⬜ | – | – | ⬜ |
 | Sakura Taisen Online: Paris no Nagai Hibi | JP | in progress | modem, BBA | ⬜ | ⬜ | ⬜ | – | ⬜ |
