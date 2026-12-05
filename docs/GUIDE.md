@@ -33,6 +33,8 @@ Which one do you want?
 * **I already have a DreamPi or a PC and want a fast serial cable / W5500 / SD card:** the [RP2040 alone](#build-2-the-rp2040-alone).
 * **I want one small box on the serial port that does everything:** [the stack](#build-3-the-stack).
 
+What has been tried on real hardware so far, and which games work: [STATUS.md](STATUS.md).
+
 Two add-ons fit on top, each on its own:
 
 * **[Add-on A: an SD card reader](#add-on-a-an-sd-card-reader-on-the-rp2040)** on the RP2040: a real microSD card becomes
@@ -265,6 +267,10 @@ optional [add-ons](#add-on-a-an-sd-card-reader-on-the-rp2040).
 
 ## Add-on A: an SD card reader on the RP2040
 
+> 🧪 Partly tried on hardware: the Dreamcast has read and written a card in the reader (a fix for
+> reads right after a write is waiting for its retest); the card's files on the ESP32's page are not
+> tried yet. See [STATUS.md](STATUS.md).
+
 **What it does:** a microSD card in a reader on the RP2040 becomes the Dreamcast's SD card. openMenu
 keeps its settings and per-game VMU saves there, and other SD programs use it too. With the ESP32
 (the stack), the page's *SD card* section shows the card's files: download saves to your phone or
@@ -316,6 +322,9 @@ Good to know:
 ---
 
 ## Add-on B: a W5500 Ethernet module on the ESP32
+
+> 🧪 Not tried on hardware yet (written and tested on a computer only), neither as the BBA socket
+> nor as the wired Internet connection. See [STATUS.md](STATUS.md).
 
 **What it does:** gives the ESP32 a network socket. The box decides by itself what the socket is for:
 
