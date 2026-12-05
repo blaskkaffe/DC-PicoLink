@@ -31,7 +31,7 @@ first status line (it carries the firmware version). The step-by-step checklist 
 | ChuChu Rocket! | 🔧 |  | — | — |  |
 | Quake III Arena | ✅ | ✅ |  | ✅ | ✅ W5500<br>🔶 serial |
 | Unreal Tournament | ✅ |  |  | ✅ | 🔶 W5500 |
-| Quake III Arena, 6/8-player mod | ✅ |  |  | — | ✅ W5500 |
+| Quake III Arena, 6/8-player mod | ✅ |  |  |  | ✅ W5500 |
 | RuneScape (homebrew) | — | — | — |  | ✅ W5500 |
 | DreamKarts (homebrew) | — | — | — |  | ✅ W5500 |
 | JaderFox network tester | — | — | — |  | ✅ W5500 |
@@ -246,7 +246,7 @@ The game list, server status and each game's own connection come from
 | Program | Serial | USB modem | BBA | W5500 | DreamPi |
 |---|:-:|:-:|:-:|:-:|:-:|
 | ClassiCube (homebrew) |  |  |  | — |  |
-| Quake III Arena, 6/8-player mod | ✅ |  |  | — | ✅ W5500 |
+| Quake III Arena, 6/8-player mod | ✅ |  |  |  | ✅ W5500 |
 | RuneScape (homebrew) | — | — | — |  | ✅ W5500 |
 | DreamKarts (homebrew) | — | — | — |  | ✅ W5500 |
 | JaderFox network tester | — | — | — |  | ✅ W5500 |
