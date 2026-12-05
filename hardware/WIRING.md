@@ -1,5 +1,10 @@
 # Wiring the RP2040 to the Dreamcast
 
+> **Older layout.** New builds, a Pico alone included, use the stack's pins (the Dreamcast on
+> GP9-13): [README, Wiring](../README.md#wiring-full-pinout) and [docs/GUIDE.md](../docs/GUIDE.md).
+> This page stays for boards already wired on GPIO2-7 (firmware `...-250mhz.uf2`) and for what it
+> explains (the SD contacts, the 1 kΩ resistor, the sense wire).
+
 The RP2040 connects to the Dreamcast's serial port through a **DC SD Adapter V2**.
 The adapter has no electronics of its own on these lines: it just maps the serial
 port's signals to the contacts of its SD slot. So you wire the RP2040 to the SD
