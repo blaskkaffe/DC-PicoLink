@@ -171,7 +171,7 @@ Rough budget at 5 V, from datasheet typicals, not measured:
 | ESP32-S3 with Wi-Fi | 100-150 mA, bursts to ~350 mA |
 | W5500 module | ~130 mA |
 | USB modem on the ESP32's USB-C | 100-250 mA |
-| USB Ethernet adapter | 100-300 mA (gigabit adapters the most) |
+| USB Ethernet adapter (planned, not supported yet) | 100-300 mA (gigabit adapters the most) |
 | USB MIDI keyboard on the Zero | ~100 mA (bus-powered devices may take up to 500 mA) |
 
 That is ~0.4 A typical and ~0.7 A at the peaks without USB devices, 1.0-1.3 A with a modem or

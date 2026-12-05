@@ -32,6 +32,8 @@ device with three functions. It works out by itself which one the Dreamcast is u
 
 ## Status
 
+**What is tested and what is not, function by function and game by game: [docs/STATUS.md](docs/STATUS.md).**
+
 Working on hardware with DreamPi (Raspberry Pi, Linux):
 
 * Serial: dc-tool-ser / dcload-serial 1.0.6 uploads clean at 115200 and 1.5 Mbaud
@@ -197,8 +199,9 @@ socket for the Dreamcast's Broadband Adapter.
 * **Today:** 5V and GND are joined, so either board's USB powers both. **Plug in one USB at a
   time** (the Zero has no diode on its USB 5 V). The Zero's USB is for updates and for a
   computer (it then takes the serial and network traffic, as with DreamPi); the ESP32's USB-C
-  is its console, or in the modem build the socket for a USB modem, a USB Ethernet adapter or a
-  DC-PicoLink cable (then the link runs over USB and needs no link wires; the ESP32 powers it).
+  is its console, or in the modem build the socket for a USB modem or a DC-PicoLink cable (then
+  the link runs over USB and needs no link wires; the ESP32 powers it). USB Ethernet adapters are
+  not supported yet (on the to-do list: [docs/STATUS.md](docs/STATUS.md#to-do)).
 * **From the Dreamcast (serial port pin 1, +5 V):** not measured yet, so not recommended. Any
   such feed goes through a Schottky diode (e.g. SS14) so a USB cable plugged in later can't push
   power back into the console. Current budget and options: [hardware/ESP32.md](hardware/ESP32.md#power).
