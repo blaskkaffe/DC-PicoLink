@@ -110,7 +110,7 @@ def image_mounted(path):
 
 
 # ---- logic capture decoding (dcsd-capture) ---------------------------------
-CLK, MOSI, MISO, CS = 1, 2, 4, 8          # bits of each 4-bit sample (GPIO2..5)
+CLK, MOSI, MISO, CS = 1, 2, 4, 8          # bits of each 4-bit sample (the four Dreamcast pins from DC_PIN_BASE: GP9-12, older layout GPIO2-5)
 
 
 def capture_samples(raw):

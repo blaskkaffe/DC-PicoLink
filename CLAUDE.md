@@ -10,7 +10,7 @@ Cross-repo plan, vocabulary, decisions and licenses of the DC- family: `docs/uni
 - `tools/run-tests.sh [build-dir]`: C model tests; with a build dir also the PIO simulations (both pin layouts); with IDF_PATH set also the SD-over-link test with ESP-IDF's FatFs.
 - Board layouts: `-DDC_BOARD=pico` (default) or `zero-stack` (DC on GPIO9-14, ESP32 link over SPI). ESP32: `sdkconfig.zero-stack` for the SPI link.
 - `tools/make-dreampi-setup.sh`: the one-file DreamPi installer (never commit the generated file).
-- CI (.github/workflows/build.yml) builds release (250 MHz, diag off) and debug UF2s; tags `v*` make a GitHub release.
+- CI (.github/workflows/build.yml) publishes two firmware files, `dc-picolink-<ver>-rp2040.uf2` (Zero or Pico, the stack's pins, diag on) and `dc-picolink-<ver>-esp32.bin` (merged; the page takes it too), plus the DreamPi installer; other builds and ELFs go to the `more-*` artifacts. Tags `v*` make a GitHub release of the three.
 - The firmware's first status line carries `git describe`; always check it in a user's log before analysing.
 
 ## Rules learned the hard way

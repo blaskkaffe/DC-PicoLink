@@ -6,6 +6,7 @@
 # Same ID and rules as dcnow.py (appspot ignored; shared-host games sent once per session), and
 # off when ~pi/.dreampi.json says "enabled": false. Online = packets from the Dreamcast on dcusb0
 # in the last 60 s. While DreamPi has a modem/serial call up (ppp0), DreamPi reports, not this.
+# Python 3.5 (DreamPi's Raspbian Stretch): no f-strings, no subprocess capture_output/text.
 import hashlib, json, os, re, subprocess, sys, time, urllib.parse, urllib.request, uuid
 
 API = "https://dcnow-2016.appspot.com/api/update/{}/"
@@ -45,12 +46,13 @@ def newest_domain(since, prefix, sent_shared):
     """Newest A query from the Dreamcast in the journal since `since`; rules as dcnow.py."""
     try:
         out = subprocess.run(["journalctl", "-u", "dnsmasq", "--since", "@%d" % since, "-o", "cat", "--no-pager"],
-                             capture_output=True, text=True, timeout=10).stdout
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True, timeout=10).stdout
     except Exception:
         out = ""
     if "query[" not in out:          # no journal for dnsmasq: syslog, as dcnow.py reads it
         try:
-            out = subprocess.run(["tail", "-n", "200", "/var/log/syslog"], capture_output=True, text=True, timeout=5).stdout
+            out = subprocess.run(["tail", "-n", "200", "/var/log/syslog"], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, universal_newlines=True, timeout=5).stdout
         except Exception:
             return None
     return pick_domain(out, prefix, sent_shared)

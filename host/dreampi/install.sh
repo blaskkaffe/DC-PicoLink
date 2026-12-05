@@ -98,6 +98,6 @@ else
 fi
 . /etc/dcusb0.conf
 echo "Done. Serial port: /dev/dccable   Network: dcusb0 ($PI_ADDR)"
-echo "      Dreamcast network settings: DHCP, or by hand: IP ${PI_ADDR%.*}.60  netmask 255.255.255.0"
+echo "      Dreamcast network settings: DHCP, or by hand: IP ${PI_ADDR%.*}.100  netmask 255.255.255.0"
 echo "      gateway $PI_ADDR  DNS ${DNS:-$(awk '$1=="nameserver" && $2 !~ /^127\./ && $2 !~ /:/ {print $2; exit}' /etc/resolv.conf 2>/dev/null)}"
 echo "      SD card image: $(. /etc/dcsd.conf; echo $DCSD_IMAGE)  (sudo dcsd-mount / sudo dcsd-umount to edit)"

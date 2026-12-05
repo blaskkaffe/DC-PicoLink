@@ -182,8 +182,8 @@ USB. With a **DreamPi** (a Raspberry Pi with the DreamPi software) the Dreamcast
    the Pi and run `sudo bash dc-picolink-<version>-dreampi-setup.sh`. It adds its own files and leaves DreamPi's alone.
 5. **For serial games** (Netlink, Quake III over serial): in DreamPi's `netlink_config.ini` set
    `port = /dev/dccable`.
-6. **For W5500 programs:** DHCP, or IP `192.168.98.100`, mask `255.255.255.0`, gateway and DNS
-   `192.168.98.1`.
+6. **For W5500 programs:** DHCP, or IP `192.168.98.100`, mask `255.255.255.0`, gateway
+   `192.168.98.1` and the DNS the installer printed at the end (usually `192.168.98.1`, DreamPi's own).
 7. **Check:** `sudo dreampi-snapshot` shows what is going on; `journalctl -fu dcsd` shows the cable's own lines.
 
 **Adding the ESP32 later:** the board is already wired for it. Join the six link pins GP3-GP8 to
