@@ -106,6 +106,8 @@ layout (the Dreamcast on GPIO2-7, a UART link to the ESP32) is only kept for boa
 that way: [hardware/WIRING.md](hardware/WIRING.md). More detail:
 [hardware/ESP32.md](hardware/ESP32.md), [hardware/SD-SLOT.md](hardware/SD-SLOT.md).
 
+![RP2040-Zero + ESP32-S3 SuperMini: complete wiring and pinout](docs/images/wiring-stack.png)
+
 ### Dreamcast side
 
 The usual way in is a **DC SD Adapter V2** in the serial port with an SD extender / sniffer
