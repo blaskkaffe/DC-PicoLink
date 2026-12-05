@@ -101,7 +101,7 @@ Test before trusting it: [docs/TESTING.md](docs/TESTING.md).
 The stack: an RP2040-Zero and an ESP32-S3 SuperMini, back to back. Every signal below is 3.3 V
 logic. **One wiring for every build:** an RP2040 alone (RP2040-Zero or Pico, with DreamPi or a
 computer) uses the same pins, so an ESP32 can be added later without moving a wire. A Pico has no
-sense wire (its GP29 is used inside the Pico; firmware `...-pico-250mhz-debug.uf2`). The older
+sense wire (its GP29 is used inside the Pico; the same firmware notices it is on a Pico). The older
 layout (the Dreamcast on GPIO2-7, a UART link to the ESP32) is only kept for boards already wired
 that way: [hardware/WIRING.md](hardware/WIRING.md). More detail:
 [hardware/ESP32.md](hardware/ESP32.md), [hardware/SD-SLOT.md](hardware/SD-SLOT.md).
@@ -282,10 +282,10 @@ and every DNS question is answered by the box whatever DNS server is saved (a sw
 
 1. **Wire it** to the Dreamcast serial port with the stack's pins ([Dreamcast side](#dreamcast-side);
    step by step: [docs/GUIDE.md](docs/GUIDE.md#build-2-the-rp2040-alone)).
-2. **Flash** it: hold BOOT (BOOTSEL), plug in, copy `dc-picolink-<version>-zero-stack-250mhz-debug.uf2`
-   (RP2040-Zero) or `dc-picolink-<version>-pico-250mhz-debug.uf2` (Pico) from the [releases](../../releases).
-3. **Install the DreamPi side**: copy `dc-picolink-dreampi-setup.sh` to the Pi and run
-   `sudo bash dc-picolink-dreampi-setup.sh`.
+2. **Flash** it: hold BOOT (BOOTSEL), plug in, copy `dc-picolink-<version>-rp2040.uf2` (RP2040-Zero or
+   Pico) from the [releases](../../releases).
+3. **Install the DreamPi side**: copy `dc-picolink-<version>-dreampi-setup.sh` to the Pi and run
+   `sudo bash dc-picolink-<version>-dreampi-setup.sh`.
 4. **Serial PPP** (Netlink): in DreamPi's `netlink_config.ini` set `port = /dev/dccable`.
 5. **W5500**: the Dreamcast gets an address by DHCP (192.168.98.x). Static settings:
    IP 192.168.98.100, mask 255.255.255.0, gateway 192.168.98.1, DNS 192.168.98.1 (DreamPi's DNS;
@@ -315,10 +315,9 @@ boot a dcload-serial CDI, then `dc-tool-ser -t /dev/dccable -b 1500000 -x progra
 Cable (RP2040), Pico SDK 2.1.1 and `gcc-arm-none-eabi`:
 
 ```sh
-# RP2040-Zero, alone or in the stack (Dreamcast on GP9-13, ESP32 link over SPI on GP3-8)
-cmake -S firmware -B build-zero -DPICO_BOARD=pico -DDC_SYS_KHZ=250000 -DDC_BOARD=zero-stack && make -C build-zero
-# Raspberry Pi Pico with the same wiring (no sense wire: the Pico's GP29 is its VSYS divider)
-cmake -S firmware -B build-pico -DPICO_BOARD=pico -DDC_SYS_KHZ=250000 -DDC_BOARD=zero-stack -DDC_POWER_PIN=-1 && make -C build-pico
+# the RP2040 firmware: RP2040-Zero or Pico, alone or with the ESP32 (Dreamcast on GP9-13, ESP32
+# link over SPI on GP3-8; a Pico is recognised at start by its GP29, board_model.h)
+cmake -S firmware -B build-rp2040 -DPICO_BOARD=pico -DDC_SYS_KHZ=250000 -DDC_DIAG=1 -DDC_BOARD=zero-stack && make -C build-rp2040
 # older layout, only for boards already wired that way (Dreamcast on GPIO2-7, ESP32 link on UART GPIO12-15)
 cmake -S firmware -B build -DPICO_BOARD=pico -DDC_SYS_KHZ=250000 && make -C build
 ```
@@ -340,8 +339,11 @@ idf.py -B build-modem -D SDKCONFIG=build-modem/sdkconfig \
 Tests (host, no hardware): `tools/run-tests.sh` runs the C model tests, including the SPI
 link's timing simulation; `tools/run-tests.sh build` adds the PIO simulations for both
 Dreamcast pin layouts. More options: [docs/REFERENCE.md#build](docs/REFERENCE.md#build).
-CI builds every push; tagged versions (`v*`) become releases with the UF2 files and the
-DreamPi installer.
+CI builds every push; tagged versions (`v*`) become releases with three files:
+`dc-picolink-<version>-rp2040.uf2` (the cable, any RP2040 board with this wiring),
+`dc-picolink-<version>-esp32.bin` (the ESP32: over USB at 0x0, and the page's *Firmware update*
+takes the same file and keeps the settings) and `dc-picolink-<version>-dreampi-setup.sh`. Other
+builds (the older pin layout, ELFs for crash reports) are in the run's `more-*` artifacts.
 
 Part of a family of `DC-` Dreamcast projects.
 

@@ -1,7 +1,7 @@
 # Hardware test checklist (zero-stack: RP2040-Zero + ESP32-S3 SuperMini)
 
-Firmware: Zero `dc-picolink-zero-stack-250mhz.uf2` (release; the `-debug` one logs more),
-ESP32 `dc-picolink-esp32-zero-stack-modem-merged.bin` (USB modem port) or `-nomodem-`
+Firmware: the cable `dc-picolink-<version>-rp2040.uf2` (Zero or Pico), the ESP32
+`dc-picolink-<version>-esp32.bin` (USB modem port) or, from the `more-esp32` artifact, `-esp32-nomodem`
 (USB socket stays the ESP32's console). Everything is read on the page (`http://192.168.4.1`
 on the setup network, or the box's home-network address). Send the status lines of anything
 that fails.

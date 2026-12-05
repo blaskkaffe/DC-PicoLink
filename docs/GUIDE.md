@@ -57,14 +57,16 @@ Two add-ons fit on top, each on its own:
 ## Where to get the firmware
 
 Ready-made files are on the [Releases page](https://github.com/blaskkaffe/DC-PicoLink/releases) (and newer test builds on the
-`ci-binaries` branch). You need:
+`ci-binaries` branch). There are only two firmware files, one per board:
 
 | For | File |
 |---|---|
-| RP2040-Zero (alone or in the stack) | `dc-picolink-<version>-zero-stack-250mhz-debug.uf2` |
-| Raspberry Pi Pico (same wiring) | `dc-picolink-<version>-pico-250mhz-debug.uf2` |
-| ESP32 alone or in the stack | `dc-picolink-esp32-zero-stack-modem-<version>-merged.bin` (first time) |
-| ESP32, later updates from its page | the `...-app.bin` of the same build |
+| the RP2040 (RP2040-Zero or Pico, alone or in the stack) | `dc-picolink-<version>-rp2040.uf2` |
+| the ESP32 (alone or in the stack; first flash and every update) | `dc-picolink-<version>-esp32.bin` |
+
+The same RP2040 file works on a Zero and on a Pico: it sees which board it is on. The ESP32 file
+is the whole firmware; the ESP32's page takes the same file for updates and keeps your settings.
+The release also has `dc-picolink-<version>-dreampi-setup.sh`, for a DreamPi (build 2).
 
 You can also build them yourself: [Building from source](#building-from-source).
 
@@ -81,13 +83,14 @@ You can also build them yourself: [Building from source](#building-from-source).
 1. Hold the **BOOT** button and plug the board into a computer.
 2. Open Espressif's web flasher in Chrome or Edge: <https://espressif.github.io/esptool-js/>.
    Click *Connect* and pick the board.
-3. Add the `...-merged.bin` file at address **0x0** and click *Program*.
+3. Add the `...-esp32.bin` file at address **0x0** and click *Program*.
    (Or on the command line: `pip install esptool`, then
-   `esptool.py --chip esp32s3 write_flash 0x0 dc-picolink-esp32-...-merged.bin`.)
+   `esptool.py --chip esp32s3 write_flash 0x0 dc-picolink-<version>-esp32.bin`.)
 4. Unplug and plug in again.
 
-After that, update the ESP32 from its own page (*Firmware update*, the `...-app.bin`): no button,
-and your settings stay. The merged file erases the saved settings (Wi-Fi, DCNow! ID, switches).
+After that, update the ESP32 from its own page (*Firmware update*, the same kind of `...-esp32.bin`
+file): no button, and your settings stay. Flashing over USB erases the saved settings (Wi-Fi,
+DCNow! ID, switches); the page never does.
 
 ## First setup of the ESP32 (builds 1 and 3)
 
@@ -118,7 +121,7 @@ the way a DreamPi does it.
 
 ### Steps
 
-1. **Flash** the ESP32 with the `...-modem-merged.bin` ([how](#how-to-flash)).
+1. **Flash** the ESP32 with `dc-picolink-<version>-esp32.bin` ([how](#how-to-flash)).
 2. **For the BBA**, wire a W5500 module to the ESP32: [Add-on B](#add-on-b-a-w5500-ethernet-module-on-the-esp32).
    Plug a network cable from the module into the Dreamcast's BBA.
 3. **For the modem**, plug the USB modem into the ESP32's USB-C socket with the OTG adapter, and
@@ -168,14 +171,12 @@ USB. With a **DreamPi** (a Raspberry Pi with the DreamPi software) the Dreamcast
    | GP29 → **10 kΩ** → | – (none on a Pico) | 4 VDD | "is the Dreamcast on?" (optional) |
 
    Never join the Dreamcast's 3.3 V straight to the board's 3V3. A Pico has no sense wire (its
-   GP29 is used inside the Pico); it then sees the Dreamcast switched on by its signals. The microSD
+   GP29 is used inside the Pico; the firmware notices); it sees the Dreamcast switched on by its signals. The microSD
    contact numbers: [WIRING.md](../hardware/WIRING.md).
-2. **Flash** the board ([how](#how-to-flash)): an RP2040-Zero with
-   `dc-picolink-<version>-zero-stack-250mhz-debug.uf2`, a Pico with
-   `dc-picolink-<version>-pico-250mhz-debug.uf2`.
+2. **Flash** the board with `dc-picolink-<version>-rp2040.uf2` ([how](#how-to-flash)).
 3. **Plug** the board into the Raspberry Pi with DreamPi.
-4. **Install the DreamPi add-on:** copy `dc-picolink-dreampi-setup.sh` (from Releases) to the Pi and
-   run `sudo bash dc-picolink-dreampi-setup.sh`. It adds its own files and leaves DreamPi's alone.
+4. **Install the DreamPi add-on:** copy `dc-picolink-<version>-dreampi-setup.sh` (from Releases) to
+   the Pi and run `sudo bash dc-picolink-<version>-dreampi-setup.sh`. It adds its own files and leaves DreamPi's alone.
 5. **For serial games** (Netlink, Quake III over serial): in DreamPi's `netlink_config.ini` set
    `port = /dev/dccable`.
 6. **For W5500 programs:** DHCP, or IP `192.168.98.100`, mask `255.255.255.0`, gateway and DNS
@@ -207,7 +208,7 @@ modem added, it does build 1's jobs too.
 ### Steps
 
 1. **Flash both boards first** (easier before soldering): the Zero with
-   `...-zero-stack-...uf2`, the ESP32 with `...-modem-merged.bin` ([how](#how-to-flash)).
+   `...-rp2040.uf2`, the ESP32 with `...-esp32.bin` ([how](#how-to-flash)).
 2. **Stack them:** the Zero on top, face up; the ESP32 under it, face down; both USB sockets at the
    same end. Kapton tape between them.
 3. **Solder only these pins** (counting from the USB end):
@@ -394,13 +395,11 @@ Most people can skip this and use the ready files. You need a Linux computer (or
 **RP2040** (Pico SDK 2.1.1 and `gcc-arm-none-eabi`):
 
 ```sh
-# RP2040-Zero (alone or in the stack)
-cmake -S firmware -B build-zero -DPICO_BOARD=pico -DDC_SYS_KHZ=250000 -DDC_BOARD=zero-stack && make -C build-zero
-# Raspberry Pi Pico, the same wiring (no sense wire on a Pico)
-cmake -S firmware -B build-pico -DPICO_BOARD=pico -DDC_SYS_KHZ=250000 -DDC_BOARD=zero-stack -DDC_POWER_PIN=-1 && make -C build-pico
+# the RP2040 firmware (RP2040-Zero or Pico)
+cmake -S firmware -B build-rp2040 -DPICO_BOARD=pico -DDC_SYS_KHZ=250000 -DDC_DIAG=1 -DDC_BOARD=zero-stack && make -C build-rp2040
 ```
 
-The file to flash is `build*/dc_usb_serial.uf2`.
+The file to flash is `build-rp2040/dc_usb_serial.uf2`.
 
 **ESP32-S3** (ESP-IDF 5.4):
 
@@ -409,7 +408,7 @@ cd esp32
 idf.py set-target esp32s3
 idf.py -B build-modem -D SDKCONFIG=build-modem/sdkconfig \
        -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.zero-stack;sdkconfig.modem" build
-idf.py -B build-modem -p /dev/ttyACM0 flash
+idf.py -B build-modem -p /dev/ttyACM0 flash         # or: the page takes build-modem/dc_picolink_esp32.bin
 ```
 
 Tests without hardware: `tools/run-tests.sh`. More detail: [README](../README.md#building) and

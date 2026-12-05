@@ -61,7 +61,7 @@ Minimum: 5V, GND and the six link pins (right, 4-9: one straight run GP3..GP8 ov
 header through both boards, **every position that has a header pin is joined**: fit pins only
 where the table says solder (or pull/clip the others), never at 3-9 on the left.
 Corners: 5V/GND top left, GP0/GP1 top right, GP14 bottom left, the SPI pins bottom right.
-The **stripboard layout** ([STRIPBOARD.md](STRIPBOARD.md)) uses exactly the same pin map: only the
+A **PCB** between the two modules, with an SD-card plug for the DC SD adapter's slot (or a ribbon cable) and the slot card's microSD socket: [stack-pcb/README.md](stack-pcb/README.md). The **stripboard layout** ([STRIPBOARD.md](STRIPBOARD.md)) uses exactly the same pin map: only the
 physical joining differs (strips instead of a stack), so one firmware and one `sdkconfig` serve both.
 
 **Insulate between the boards.** The two backs face each other: the SuperMini's back has about
@@ -87,7 +87,7 @@ there, moved to GPIO9-13):
 | GP29 | optional: 10k to the Dreamcast's 3.3 V (sense wire) |
 
 **Wired Ethernet (optional, in the firmware, not yet tried on hardware):** a W5500 module on
-the ESP32's own pins, all on the row next to 3V3 and GND:
+the ESP32's own pins, all on the row next to 3V3 and GND (on the stack PCB it uses other pins: IO43/IO44/IO1/IO11, `sdkconfig.stack-pcb`, see [stack-pcb/README.md](stack-pcb/README.md)):
 
 | ESP32-S3 | W5500 module |
 |---|---|
@@ -278,7 +278,7 @@ or a cable); a hub in between works.
 
 ## USB modem on the ESP32's USB socket
 
-Build with `sdkconfig.modem` (image `...-modem-merged.bin`). The Dreamcast's own modem is joined
+Build with `sdkconfig.modem` (the released `...-esp32.bin` is this build). The Dreamcast's own modem is joined
 to a USB voice modem by a phone cord (plus a line voltage inducer if your Dreamcast needs one),
 as with a DreamPi; the USB modem plugs into the ESP32's USB-C socket through an OTG adapter.
 
@@ -304,7 +304,7 @@ as with a DreamPi; the USB modem plugs into the ESP32's USB-C socket through an 
 ## Updating a finished (soldered, closed) stack
 
 On the page, *Firmware update*:
-- **ESP32**: choose `dc-picolink-esp32-...-merged.bin` (or the app-only `dc_picolink_esp32.bin`)
+- **ESP32**: choose `dc-picolink-<version>-esp32.bin` (or the app-only `dc_picolink_esp32.bin`)
   and *Update*. It is written to the other app slot and the box restarts into it. The new image
   is kept once Wi-Fi or the cable link has worked for 30 s; if it crashes or restarts before
   that, the bootloader goes back to the old one by itself.
