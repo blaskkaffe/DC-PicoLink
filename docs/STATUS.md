@@ -22,6 +22,7 @@ soldered stack is not tried yet). "DreamPi" is the RP2040 cable on a Raspberry P
 | Function | Stack | DreamPi | Notes / what to test |
 |---|---|---|---|
 | **Boards and link** | | | |
+| Powered from the Dreamcast's serial port (pin 1, Schottky diode, no fuse) | ✅ | – | with the SD card reader and a USB modem; current not measured, W5500 module not tried |
 | Link between the boards (SPI), self-test | ✅ | – | breadboard build |
 | Soldered stack | 🧪 | – | the first soldered one |
 | One RP2040 firmware for the Zero and the Pico (Pico found by GP29) | 🧪 | 🧪 | status line on a Pico: "power sense off (a Pico…)" |

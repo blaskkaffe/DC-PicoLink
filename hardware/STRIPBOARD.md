@@ -44,10 +44,11 @@ your module (the drawing assumes both headers start at the same end).
 ## Power from the Dreamcast, protection
 
 The 5V comes from the Dreamcast's serial pin 1 through a **1N5819 (bar towards the boards)** so a
-USB cable plugged in later can't push power into the console. Optional but recommended: a
-resettable fuse (PTC, about 0.5 A hold) in series before the diode, since the Dreamcast's 5V rail
-is rated for controllers, not for a Wi-Fi board, an SD card, a W5500 and a USB modem; measure the
-real peak current with a USB power meter first. Put 220-470 µF and 10 µF across the 5V and GND
+USB cable plugged in later can't push power into the console. The stack with an SD card reader and a USB modem
+has run this way without a fuse (Dec 2026). A resettable fuse (PTC, about 0.5 A hold) in series
+before the diode is optional extra protection, since the Dreamcast's 5V rail is rated for
+controllers; with more on it (a W5500 module, a keyboard) measure the peak current with a USB
+power meter first. Put 220-470 µF and 10 µF across the 5V and GND
 strips next to the ESP32 (Wi-Fi bursts). Never connect the Dreamcast's 3.3 V to a board's 3V3
 pin. Plug in only one USB at a time.
 

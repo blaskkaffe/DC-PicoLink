@@ -202,9 +202,11 @@ socket for the Dreamcast's Broadband Adapter.
   is its console, or in the modem build the socket for a USB modem or a DC-PicoLink cable (then
   the link runs over USB and needs no link wires; the ESP32 powers it). USB Ethernet adapters are
   not supported yet (on the to-do list: [docs/STATUS.md](docs/STATUS.md#to-do)).
-* **From the Dreamcast (serial port pin 1, +5 V):** not measured yet, so not recommended. Any
-  such feed goes through a Schottky diode (e.g. SS14) so a USB cable plugged in later can't push
-  power back into the console. Current budget and options: [hardware/ESP32.md](hardware/ESP32.md#power).
+* **From the Dreamcast (serial port pin 1, +5 V):** works. The stack with the SD card reader and
+  a USB modem has run from pin 1 through a Schottky diode (no fuse), Wi-Fi on (Dec 2026). The
+  diode (e.g. SS14 or 1N5819, bar towards the boards) is required, so a USB cable plugged in later
+  can't push power back into the console. The current itself is not measured yet; a W5500 module
+  on top is not tried. Budget and options: [hardware/ESP32.md](hardware/ESP32.md#power).
 * Never join the Dreamcast's 3.3 V (port pin 10 / SD VDD) to a board's 3V3: it goes only to the
   sense pin, through 10 kΩ.
 

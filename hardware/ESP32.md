@@ -116,7 +116,7 @@ reasoning: `firmware/link_spi_model.h`; the timing simulation in `firmware/tests
 **Power:** 5V and GND are shared, so either board's USB powers both. **Plug in only one USB
 port at a time** (the RP2040-Zero has no diode on its USB 5 V). Power from the Dreamcast
 (serial pin 1, +5 V) goes through a Schottky diode (e.g. SS14) into the 5V rail, pins 3 and 8
-to GND; the current budget is not measured yet (see Power below).
+to GND; tried and working with the SD card reader and a USB modem (see Power below).
 
 **Firmware:** cable `-DDC_BOARD=zero-stack`; ESP32 with `sdkconfig.zero-stack` (link: SPI; pins
 MOSI 6, MISO 3, SCLK 5, CS 4, HS 2, DR 1). Build commands: [../README.md#building](../README.md#building).
@@ -157,10 +157,13 @@ the SPI link (about 300 on the UART link).
 
 ## Power
 
-For now, power the stack over a USB port (a phone charger is fine). Powering it from the
-Dreamcast's serial port (+5 V on pin 1) is **not measured yet**: nobody knows what that pin can
-supply, so measure first (a 10 Ω / 5 W resistor from pin 1 to GND draws 0.5 A; the voltage must
-stay above ~4.7 V; 4.7 Ω for 1 A).
+Two ways work: a USB port (a phone charger is fine), or the Dreamcast's serial port (+5 V on
+pin 1). **Tried (Dec 2026):** the stack with the SD card reader and a USB modem on the ESP32's
+USB-C, Wi-Fi on, powered from pin 1 through a Schottky diode on one rail (stack position 1
+soldered), no fuse: everything ran, the Dreamcast too. Not measured yet: the current itself and
+the voltage at the boards during Wi-Fi bursts; not tried: a W5500 module or a USB keyboard on
+top. To measure what your console's pin 1 gives: a 10 Ω / 5 W resistor from pin 1 to GND draws
+0.5 A, the voltage must stay above ~4.7 V (4.7 Ω for 1 A).
 
 Rough budget at 5 V, from datasheet typicals, not measured:
 
@@ -178,12 +181,13 @@ That is ~0.4 A typical and ~0.7 A at the peaks without USB devices, 1.0-1.3 A wi
 adapter and a keyboard. The Dreamcast's 3.3 V (pin 10, the SD adapter's VDD) is sized for an SD
 card: it stays on the sense wire only.
 
-Whatever the source, a Schottky diode (e.g. SS14, ~0.3 V drop) sits between it and the board
+Whatever the source, a Schottky diode (e.g. SS14 or 1N5819, ~0.3 V drop) sits between it and the board
 5V: the anode on the Dreamcast pin, so a USB cable plugged in later can't push power into the
 console. Two ways:
 
 * **One rail:** pin 1 → diode → the stack's 5V (stack position 1 soldered). Simple, but pin 1
-  carries everything, including the USB devices.
+  carries everything, including the USB devices. This is the way that was tried (with an SD card
+  reader and a USB modem).
 * **Two rails:** pin 1 → diode → the Zero's 5V pin only (Zero, SD card, a USB keyboard on the
   Zero, whose 5V pin is its USB VBUS); stack position 1 (5V ↔ 5V) is **not** soldered and the
   ESP32's 5V pin gets its own feed (a stiff 5V point in the console, or a charger through its own

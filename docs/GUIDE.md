@@ -251,7 +251,12 @@ optional [add-ons](#add-on-a-an-sd-card-reader-on-the-rp2040).
 
 5. **Optional:** an SD card reader ([Add-on A](#add-on-a-an-sd-card-reader-on-the-rp2040)) and/or a W5500
    module ([Add-on B](#add-on-b-a-w5500-ethernet-module-on-the-esp32)).
-6. **Power it** from **one** USB socket only (a phone charger). Never two USB cables at once.
+6. **Power it** from **one** USB socket only (a phone charger), never two USB cables at once.
+   **Or from the Dreamcast itself:** serial port pin 1 (+5 V) → a Schottky diode (SS14 or
+   1N5819, the bar/stripe towards the boards) → the stack's 5V. This has worked with the SD card
+   reader and a USB modem attached (no fuse needed in that test). The diode is a must: without it
+   a USB cable plugged in later would push power into the Dreamcast. While the Dreamcast powers
+   the stack, don't plug the Zero's USB into a computer.
 7. **Check the link:** both LEDs show the lamp test (orange, green, blue, magenta), then breathe
    dim white together. Red flashing in twos means the boards don't hear each other: check the six
    link wires.
