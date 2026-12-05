@@ -39,10 +39,10 @@
 #include "ipplan_model.h"
 #include "app.h"
 
-/* TEST BUILD (branch test/serial-no-queue): the serial line takes the simple path of the UART/USB builds
-   (a packet goes out only if the link has room, no packet queues, no pacing) to find out whether the
-   SPI link's serial queue (serq_model.h) is what keeps Quake III's master list from loading over serial.
-   Set to 0 to bring the queue back. */
+/* The serial line takes the simple path of the UART/USB builds (a packet goes out only if the link has
+   room, no packet queues, no pacing). Tried first on the branch test/serial-no-queue: with it, Quake III's
+   master list loads over serial and Quake III, UT and AFO play (Dec 2026). The SPI link's serial queue
+   (serq_model.h, UDP before TCP) stays in the code: set to 0 to bring it back (docs/STATUS.md, to do). */
 #define DCL_NO_SERQ 1
 #define DCL_SERQ (CONFIG_DCL_LINK_SPI && !DCL_NO_SERQ)
 
