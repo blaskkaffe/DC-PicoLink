@@ -419,10 +419,10 @@ Dreamcast baud rounding. `-DDC_AUTOBAUD=0` measures but never follows the DC's r
 the logic capture, the per-frame list and the late-read detail. The counters in the
 status lines (frames, late reads, underruns, bad RECV pointers, framing errors) stay.
 
-Release files (GitHub releases, built by CI): `dc-picolink-<version>-250mhz.uf2`
-(release: diagnostics off), `-250mhz-debug.uf2` and `-200mhz-debug.uf2` (diagnostics on), and for the
-stack `-zero-stack-250mhz-debug.uf2`.
-The DreamPi installer `dc-picolink-dreampi-setup.sh` is a release file too.
+Release files (GitHub releases, built by CI): `dc-picolink-<version>-rp2040.uf2` (the cable: the stack's
+pins, RP2040-Zero or Pico, diagnostics on), `dc-picolink-<version>-esp32.bin` and the DreamPi installer
+`dc-picolink-<version>-dreampi-setup.sh`. The older layout (GPIO2-7: `-oldpins-250mhz.uf2`, diagnostics off,
+and `-oldpins-250mhz-debug.uf2`) and the ELFs are in the run's `more-rp2040` / `more-esp32` artifacts.
 All work with or without the sense wire. The first log line after connecting
 (`cable: DC-PicoLink firmware <version> (<date> <time>) ready; ...; power sense ...`)
 shows which build is running and whether the wire is in use.

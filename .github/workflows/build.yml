@@ -48,30 +48,36 @@ jobs:
         run: |
           export PICO_SDK_PATH=$PWD/pico-sdk
           ver=$(git describe --tags --always --dirty)
-          mkdir -p dist
+          # dist/: what users need (the release). dist-more/: older layout, comparison builds, ELFs.
+          mkdir -p dist dist-more
           build() {   # name, cmake options
             cmake -S firmware -B "build-$1" -DPICO_BOARD=pico "${@:2}"
             make -C "build-$1" -j"$(nproc)"
-            cp "build-$1/dc_usb_serial.uf2" "dist/dc-picolink-$ver-$1.uf2"
+            cp "build-$1/dc_usb_serial.uf2" "dist-more/dc-picolink-$ver-$1.uf2"
+            cp "build-$1/dc_usb_serial.elf" "dist-more/dc-picolink-$ver-$1.elf"
           }
-          build 250mhz       -DDC_SYS_KHZ=250000 -DDC_DIAG=0
-          build 250mhz-debug -DDC_SYS_KHZ=250000 -DDC_DIAG=1
-          build 200mhz-debug -DDC_DIAG=1
-          # RP2040-Zero + ESP32-S3 SuperMini stack (tried on a breadboard build; the soldered stack is not)
-          build zero-stack-250mhz-debug        -DDC_SYS_KHZ=250000 -DDC_DIAG=1 -DDC_BOARD=zero-stack
-          # a Raspberry Pi Pico wired like the stack (GP9-13, SD GP14/15/26/28, ESP32 link GP3-8); no sense wire:
-          # the Pico's GP29 is its own VSYS divider (~1.7 V, neither high nor low), not a pin
-          build pico-250mhz-debug              -DDC_SYS_KHZ=250000 -DDC_DIAG=1 -DDC_BOARD=zero-stack -DDC_POWER_PIN=-1
-          build zero-stack-250mhz-debug-sd1    -DDC_SYS_KHZ=250000 -DDC_DIAG=1 -DDC_BOARD=zero-stack -DDC_SD_WRITE_AHEAD=0   # comparison: SD writes one block at a time
-          tools/run-tests.sh "$PWD/build-250mhz"
-          tools/run-tests.sh "$PWD/build-250mhz-debug"
-          tools/make-dreampi-setup.sh dist/dc-picolink-dreampi-setup.sh
-          ls -l dist
+          # THE cable firmware: RP2040-Zero or Pico, alone or with the ESP32 (one wiring; a Pico is
+          # found by its GP29 at start, board_model.h)
+          build rp2040 -DDC_SYS_KHZ=250000 -DDC_DIAG=1 -DDC_BOARD=zero-stack
+          mv "dist-more/dc-picolink-$ver-rp2040.uf2" "dist/dc-picolink-$ver-rp2040.uf2"
+          # older layout (the Dreamcast on GPIO2-7), only for boards already wired that way
+          build oldpins-250mhz       -DDC_SYS_KHZ=250000 -DDC_DIAG=0
+          build oldpins-250mhz-debug -DDC_SYS_KHZ=250000 -DDC_DIAG=1
+          build rp2040-sd1 -DDC_SYS_KHZ=250000 -DDC_DIAG=1 -DDC_BOARD=zero-stack -DDC_SD_WRITE_AHEAD=0   # comparison: SD writes one block at a time
+          tools/run-tests.sh "$PWD/build-oldpins-250mhz"
+          tools/run-tests.sh "$PWD/build-oldpins-250mhz-debug"
+          tools/run-tests.sh "$PWD/build-rp2040"
+          tools/make-dreampi-setup.sh dist/dc-picolink-$ver-dreampi-setup.sh
+          ls -l dist dist-more
 
       - uses: actions/upload-artifact@v4
         with:
           name: dc-picolink
           path: dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: more-rp2040
+          path: dist-more/*
 
   # The Dreamcast test program: needs the KallistiOS toolchain, taken from the image KOS itself
   # publishes for its CI (Docker Hub: pcercuei/dreamcast-toolchain). KOS is pinned so a build
@@ -153,24 +159,30 @@ jobs:
           idf.py set-target esp32s3
           idf.py build
           ver=$(git describe --tags --always --dirty)
-          mkdir -p ../dist-esp32
-          (cd build && esptool.py --chip esp32s3 merge_bin -o ../../dist-esp32/dc-picolink-esp32-$ver-merged.bin @flash_args)
-          # the RP2040-Zero + SuperMini stack: SPI link
+          # dist-esp32/: THE ESP32 firmware, one file: the merged image (bootloader, partitions, app).
+          # Over USB at 0x0 the first time; on the page's Firmware update it is taken too (the app part,
+          # settings kept). dist-esp32-more/: the other configurations, app-only images, ELFs.
+          mkdir -p ../dist-esp32 ../dist-esp32-more
+          (cd build && esptool.py --chip esp32s3 merge_bin -o ../../dist-esp32-more/dc-picolink-$ver-esp32-oldpins-uart.bin @flash_args)
           idf.py -B build-zero -D SDKCONFIG=build-zero/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.zero-stack" build
-          (cd build-zero && esptool.py --chip esp32s3 merge_bin -o ../../dist-esp32/dc-picolink-esp32-zero-stack-$ver-merged.bin @flash_args)
-          cp build-zero/dc_picolink_esp32.bin ../dist-esp32/dc-picolink-esp32-zero-stack-$ver-app.bin   # for the page's Firmware update (keeps settings)
+          (cd build-zero && esptool.py --chip esp32s3 merge_bin -o ../../dist-esp32-more/dc-picolink-$ver-esp32-nomodem.bin @flash_args)
+          cp build-zero/dc_picolink_esp32.elf ../dist-esp32-more/dc-picolink-$ver-esp32-nomodem.elf
+          # the full firmware: the stack's SPI link, the USB modem socket, the W5500 module
           idf.py -B build-modem -D SDKCONFIG=build-modem/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.zero-stack;sdkconfig.modem" build
-          (cd build-modem && esptool.py --chip esp32s3 merge_bin -o ../../dist-esp32/dc-picolink-esp32-zero-stack-modem-$ver-merged.bin @flash_args)
-          cp build-modem/dc_picolink_esp32.bin ../dist-esp32/dc-picolink-esp32-zero-stack-modem-$ver-app.bin
-          cp build-modem/dc_picolink_esp32.elf ../dist-esp32/dc-picolink-esp32-zero-stack-modem-$ver.elf   # crash addresses -> source lines
-          cp build-zero/dc_picolink_esp32.elf ../dist-esp32/dc-picolink-esp32-zero-stack-$ver.elf
+          (cd build-modem && esptool.py --chip esp32s3 merge_bin -o ../../dist-esp32/dc-picolink-$ver-esp32.bin @flash_args)
+          cp build-modem/dc_picolink_esp32.bin ../dist-esp32-more/dc-picolink-$ver-esp32-app-only.bin
+          cp build-modem/dc_picolink_esp32.elf ../dist-esp32-more/dc-picolink-$ver-esp32.elf   # crash addresses -> source lines
           # the ESP32-only probe (hardware/ESP32-ONLY.md)
-          (cd probe && idf.py build && cd build && esptool.py --chip esp32s3 merge_bin -o ../../../dist-esp32/dc-picolink-esp32-probe-$ver-merged.bin @flash_args)
-          ls -l ../dist-esp32
+          (cd probe && idf.py build && cd build && esptool.py --chip esp32s3 merge_bin -o ../../../dist-esp32-more/dc-picolink-$ver-esp32-probe.bin @flash_args)
+          ls -l ../dist-esp32 ../dist-esp32-more
       - uses: actions/upload-artifact@v4
         with:
           name: dc-picolink-esp32
           path: dist-esp32/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: more-esp32
+          path: dist-esp32-more/*
 
   release:
     needs: [build, dctest, esp32]
@@ -181,6 +193,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: dc-picolink*        # the release: the cable's .uf2, the ESP32's .bin, the DreamPi installer
           merge-multiple: true
       - name: Release
         env:

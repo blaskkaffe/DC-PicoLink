@@ -29,8 +29,9 @@ idf.py -B build-modem -D SDKCONFIG=build-modem/sdkconfig \
 idf.py -B build-zero -p /dev/ttyACM0 flash monitor
 ```
 
-CI builds merged images (Actions → build → artifact `dc-picolink-esp32`), flashed with
-`esptool.py --chip esp32s3 write_flash 0x0 <image>-merged.bin`. If the board isn't found
+CI builds one image, `dc-picolink-<version>-esp32.bin` (the stack's SPI link, the USB modem socket and
+the W5500 module; Actions → build → artifact `dc-picolink-esp32`; the other configurations and the
+ELF are in `more-esp32`), flashed with `esptool.py --chip esp32s3 write_flash 0x0 dc-picolink-<version>-esp32.bin`. If the board isn't found
 (always with the modem build), hold BOOT while plugging it in. The merged image **erases the
 saved settings** (Wi-Fi, DCNow! ID, switches), so the box starts as new; the uploaded VPN
 profiles stay (own partition, `partitions.csv`). Updating from the page (*Firmware update*, the

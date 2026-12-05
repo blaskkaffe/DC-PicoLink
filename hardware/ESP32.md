@@ -278,7 +278,7 @@ or a cable); a hub in between works.
 
 ## USB modem on the ESP32's USB socket
 
-Build with `sdkconfig.modem` (image `...-modem-merged.bin`). The Dreamcast's own modem is joined
+Build with `sdkconfig.modem` (the released `...-esp32.bin` is this build). The Dreamcast's own modem is joined
 to a USB voice modem by a phone cord (plus a line voltage inducer if your Dreamcast needs one),
 as with a DreamPi; the USB modem plugs into the ESP32's USB-C socket through an OTG adapter.
 
@@ -304,7 +304,7 @@ as with a DreamPi; the USB modem plugs into the ESP32's USB-C socket through an 
 ## Updating a finished (soldered, closed) stack
 
 On the page, *Firmware update*:
-- **ESP32**: choose `dc-picolink-esp32-...-merged.bin` (or the app-only `dc_picolink_esp32.bin`)
+- **ESP32**: choose `dc-picolink-<version>-esp32.bin` (or the app-only `dc_picolink_esp32.bin`)
   and *Update*. It is written to the other app slot and the box restarts into it. The new image
   is kept once Wi-Fi or the cable link has worked for 30 s; if it crashes or restarts before
   that, the bootloader goes back to the old one by itself.
