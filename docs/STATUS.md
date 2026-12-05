@@ -217,8 +217,10 @@ These go online over the modem only.
 
 
 Notes:
-* **Quake III, W5500 (stack):** the console can't look up the master server's name
-  (`master.id-q3a.games.sega.net`). The next log has the DNS answer that shows why. Serial (DreamPi):
+* **Quake III, W5500 (stack):** tried in November: it reached no servers (the master's name
+  resolved to a wrong address at home; DNS now falls back to TCP when a router answers port 53
+  itself). No result since those fixes. dccheck's Quake III master check over W5500 still fails
+  to look up `master.id-q3a.games.sega.net`; the next log has the DNS answer that shows why. Serial (DreamPi):
   the server list works; map pictures still being tested.
 * **Unreal Tournament, W5500 (DreamPi):** needs the server's address typed in.
 * **Alien Front Online:** stack: the ESP32 crashed during the call (memory); fixed, retest.
