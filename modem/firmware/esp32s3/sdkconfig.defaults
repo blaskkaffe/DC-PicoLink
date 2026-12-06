@@ -1,5 +1,8 @@
 CONFIG_IDF_TARGET="esp32s3"
 
+# The link to the RP2350 is on GPIO43/44 (UART1): the console goes to the USB socket.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
 # PPP server for the Dreamcast
 CONFIG_LWIP_PPP_SUPPORT=y
 CONFIG_LWIP_PPP_SERVER_SUPPORT=y

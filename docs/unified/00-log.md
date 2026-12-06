@@ -12,7 +12,7 @@ Newest first. "Done" is what actually happened; "To do" is what is still open.
 **Limits**
 - Nothing has run on hardware. Handshake details of V.32bis that could not be verified are listed in `modem/docs/spec-verify.md`.
 - V.34 is only at Phase 2 (INFO frames); V.42 error correction is not implemented, and the Dreamcast uses it with real modems (`modem/docs/dreamcast-notes.md`).
-- Separate pin map (`modem/firmware/rp2350/src/board.h`) and separate firmware from PicoLink's; merging is planned in `modem/docs/merge-option-a.md`.
+- Separate firmware from PicoLink's; merging is planned in `modem/docs/merge-option-a.md`. The pin map (`modem/firmware/rp2350/src/board.h`) targets an RP2350-Zero in place of the zero-stack's RP2040-Zero, on the pins PicoLink leaves free (GP0-2, GP27, pads GP17-25; link to the ESP32 on GP0/GP1 over GPIO43/44, so not together with the stack PCB's W5500); `modem/sim/test_pinmap.c` checks it against PicoLink's map.
 
 **To do**
 - Build the hardware in the stages of `modem/docs/hardware-build-plan.md`; capture a Dreamcast call; continue V.34 (tones A/B, line probing) or V.42 first.

@@ -14,11 +14,16 @@ config DCM_LINK_UART_NUM
 
 config DCM_LINK_TX_PIN
     int "Link TX GPIO (to RP2350 RX)"
-    default 17
+    default 43
+    help
+        ESP32-S3 SuperMini under an RP2350-Zero (DC-PicoLink's zero-stack): GPIO43
+        sits under the Zero's GP0, the RP2350's link RX.
 
 config DCM_LINK_RX_PIN
     int "Link RX GPIO (from RP2350 TX)"
-    default 18
+    default 44
+    help
+        GPIO44 sits under the Zero's GP1, the RP2350's link TX.
 
 config DCM_LINK_BAUD
     int "Link baud rate"

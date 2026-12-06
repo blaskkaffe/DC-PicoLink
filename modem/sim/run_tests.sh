@@ -1,6 +1,7 @@
 #!/bin/bash
 # Regression suite: V.22bis modem-to-modem matrix, stress runs, long run and
 # end-to-end calls. Exits non-zero if anything fails.
+FW_ARG=${1:+$(cd "$1" && pwd)}
 cd "$(dirname "$0")/.."
 B=build
 fail=0
@@ -102,6 +103,20 @@ done
 
 echo "== link framing"
 r=$($B/test_link | tail -1); echo "  $r"; [ "$r" = PASS ] || fail=1
+
+echo "== pin map (RP2350-Zero in PicoLink's zero-stack)"
+r=$($B/test_pinmap | tail -1); echo "  $r"; [ "$r" = "pin map OK" ] || fail=1
+
+# The PIO UART check needs the RP2350 firmware's generated header:
+#   sim/run_tests.sh <rp2350-build-dir>   (or RP2350_BUILD=<dir>)
+FW=${FW_ARG:-$RP2350_BUILD}
+echo "== link PIO UART (cycle-level, real opcodes)"
+if [ -n "$FW" ] && [ -f "$FW/link_uart.pio.h" ]; then
+  r=$(python3 -I sim/pio_uart_sim.py "$FW/link_uart.pio.h" | tail -1); echo "  $r"
+  echo "$r" | grep -qE "^([0-9]+) / \1 checks passed" || fail=1
+else
+  echo "  skipped (give the RP2350 build dir to run it)"
+fi
 
 [ $fail -eq 0 ] && echo "ALL PASS" || echo "SOME TESTS FAILED"
 exit $fail

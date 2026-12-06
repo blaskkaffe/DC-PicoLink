@@ -4,7 +4,7 @@
  * core 0: real-time only. Polls the audio DMA ring, runs the line controller
  *         (dial tone, DTMF/pulse, V.22bis answer modem) on 5 ms blocks.
  *         No interrupts are enabled on this core.
- * core 1: link to the ESP32-S3 over UART (framed, see lib/link.h), moves
+ * core 1: link to the ESP32-S3 over a PIO UART (framed, see lib/link.h), moves
  *         Dreamcast data between the line FIFOs and the link, forwards
  *         events, applies configuration.
  *
@@ -15,7 +15,8 @@
 #include "pico/stdlib.h"
 #include "pico/multicore.h"
 #include "hardware/clocks.h"
-#include "hardware/uart.h"
+#include "hardware/pio.h"
+#include "hardware/sync.h"
 #include "hardware/dma.h"
 #include "hardware/regs/dma.h"
 #include "hardware/watchdog.h"
@@ -25,6 +26,7 @@
 #include "linectl.h"
 #include "link.h"
 #include "spsc.h"
+#include "link_uart.pio.h"
 
 #define FW_ID "dcmodem-rp2350 m2"
 
@@ -101,11 +103,11 @@ static inline bool hook_offhook(void)
 }
 
 static void core1_main(void);
+static volatile bool codec_found;
 
 int main(void)
 {
     /* GPIO */
-    gpio_init(PIN_LED);       gpio_set_dir(PIN_LED, GPIO_OUT);
     gpio_init(PIN_DSP_LOAD);  gpio_set_dir(PIN_DSP_LOAD, GPIO_OUT);
     gpio_init(PIN_LINE_FEED); gpio_set_dir(PIN_LINE_FEED, GPIO_OUT); gpio_put(PIN_LINE_FEED, 1);
     gpio_init(PIN_HOOK);      gpio_set_dir(PIN_HOOK, GPIO_IN);       gpio_pull_up(PIN_HOOK);
@@ -125,6 +127,7 @@ int main(void)
     cfg.line_feed = line_feed;
     line_init(&line, &cfg);
 
+    codec_found = codec_ok;
     multicore_launch_core1(core1_main);
     on_line_event(NULL, LEV_STATE, codec_ok ? 1 : -1, codec_ok ? "codec ok" : "CODEC NOT RESPONDING");
 
@@ -149,12 +152,7 @@ int main(void)
             spsc_write(&tap_q, (const uint8_t *)line.clean, 2 * AUDIO_BLOCK);
         }
         apply_config();
-
-        /* LED: off on-hook, on while off-hook, blinking in data mode */
         blocks++;
-        bool led = line.state != LINE_ONHOOK;
-        if (line.state == LINE_DATA) led = (blocks / 50) & 1;
-        gpio_put(PIN_LED, led);
     }
 }
 
@@ -165,12 +163,50 @@ static uint8_t urx_ring[1u << URX_BITS] __attribute__((aligned(1u << URX_BITS)))
 static int urx_dma;
 static uint32_t urx_pos;
 static link_dec_t dec;
+static uint utx_sm, urx_sm;
 
 static void link_send(uint8_t type, const uint8_t *p, size_t n)
 {
     static uint8_t wire[LINK_MAX_WIRE];
     size_t len = link_encode(type, p, n, wire);
-    uart_write_blocking(LINK_UART, wire, len);
+    for (size_t i = 0; i < len; i++)
+        pio_sm_put_blocking(LINK_PIO, utx_sm, wire[i]);
+}
+
+/* The Zero's RGB LED (WS2812 on PIN_LED_WS2812), bit-banged on this core like
+ * PicoLink does it: 24 bits in ~30 us, only when the colour changes.
+ *   red: codec not answering   dim blue: on-hook   amber: off-hook, dialling,
+ *   training   green: data mode   off: disconnected */
+static void led_put(uint32_t grb)
+{
+    uint32_t c = clock_get_hz(clk_sys) / 1000000u;               /* cycles per us */
+    uint32_t t0h = c * 35u / 100u, t1h = c * 80u / 100u, tb = c * 125u / 100u;
+    uint32_t irq = save_and_disable_interrupts();
+    for (int i = 23; i >= 0; i--) {
+        uint32_t h = (grb >> i) & 1u ? t1h : t0h;
+        sio_hw->gpio_set = 1u << PIN_LED_WS2812;
+        busy_wait_at_least_cycles(h);
+        sio_hw->gpio_clr = 1u << PIN_LED_WS2812;
+        busy_wait_at_least_cycles(tb - h);
+    }
+    restore_interrupts(irq);
+}
+
+static void led_task(void)
+{
+    static uint32_t shown = 0xFFFFFFFFu;
+    static absolute_time_t next;
+    if (!time_reached(next)) return;
+    next = make_timeout_time_ms(20);                              /* also keeps the >280 us reset gap */
+    uint32_t grb;                                                 /* G, R, B */
+    if (!codec_found)                        grb = 0x002000;
+    else switch (line.state) {
+        case LINE_ONHOOK:       grb = 0x000004; break;
+        case LINE_DATA:         grb = 0x200000; break;
+        case LINE_DISCONNECTED: grb = 0x000000; break;
+        default:                grb = 0x0C1800; break;
+    }
+    if (grb != shown) { led_put(grb); shown = grb; }
 }
 
 static void send_status(void)
@@ -218,8 +254,9 @@ static void uart_rx_dma_init(void)
     channel_config_set_read_increment(&c, false);
     channel_config_set_write_increment(&c, true);
     channel_config_set_ring(&c, true, URX_BITS);
-    channel_config_set_dreq(&c, uart_get_dreq(LINK_UART, false));
-    dma_channel_configure((uint)urx_dma, &c, urx_ring, &uart_get_hw(LINK_UART)->dr,
+    channel_config_set_dreq(&c, pio_get_dreq(LINK_PIO, urx_sm, false));
+    /* the byte is in bits 31..24 of the FIFO word: read just that byte lane */
+    dma_channel_configure((uint)urx_dma, &c, urx_ring, (const volatile uint8_t *)&LINK_PIO->rxf[urx_sm] + 3,
                           (DMA_CH0_TRANS_COUNT_MODE_VALUE_ENDLESS << DMA_CH0_TRANS_COUNT_MODE_LSB) | 1u, true);
     urx_pos = 0;
 }
@@ -236,15 +273,14 @@ static void poll_uart_rx(void)
 
 static void core1_main(void)
 {
-    uart_init(LINK_UART, LINK_BAUD);
-    gpio_set_function(PIN_LINK_TX, GPIO_FUNC_UART);
-    gpio_set_function(PIN_LINK_RX, GPIO_FUNC_UART);
-#if LINK_USE_FLOW_CONTROL
-    gpio_set_function(PIN_LINK_CTS, GPIO_FUNC_UART);
-    gpio_set_function(PIN_LINK_RTS, GPIO_FUNC_UART);
-    uart_set_hw_flow(LINK_UART, true, true);
-#endif
-    uart_set_fifo_enabled(LINK_UART, true);
+    gpio_init(PIN_LED_WS2812);
+    gpio_set_dir(PIN_LED_WS2812, GPIO_OUT);
+    gpio_put(PIN_LED_WS2812, 0);
+
+    utx_sm = (uint)pio_claim_unused_sm(LINK_PIO, true);
+    urx_sm = (uint)pio_claim_unused_sm(LINK_PIO, true);
+    link_uart_tx_program_init(LINK_PIO, utx_sm, pio_add_program(LINK_PIO, &link_uart_tx_program), PIN_LINK_TX, LINK_BAUD);
+    link_uart_rx_program_init(LINK_PIO, urx_sm, pio_add_program(LINK_PIO, &link_uart_rx_program), PIN_LINK_RX, LINK_BAUD);
     uart_rx_dma_init();
     link_dec_init(&dec);
 
@@ -258,6 +294,7 @@ static void core1_main(void)
     uint32_t last_credit = 0;
     for (;;) {
         poll_uart_rx();
+        led_task();
 
         /* Dreamcast -> network. Sent as soon as bytes exist: at 2400 bit/s a
          * byte arrives every 4 ms, so batching would only add latency. */

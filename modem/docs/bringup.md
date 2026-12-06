@@ -21,8 +21,9 @@ cd firmware/rp2350 && mkdir -p build && cd build
 PICO_SDK_PATH=/path/to/pico-sdk cmake .. && make -j
 ```
 
-Hold BOOTSEL, plug in the Pico 2, copy `dcmodem_fw.uf2`. Put a 3.3 V
-USB-serial adapter on GP4/GP5 and run:
+Hold BOOT, plug in the RP2350-Zero, copy `dcmodem_fw.uf2`. Before it is
+stacked, put a 3.3 V USB-serial adapter on GP0 (adapter TX) and GP1 (adapter RX)
+and run:
 
 ```
 python3 tools/capture.py /dev/ttyUSB0 --seconds 10 --out boot
@@ -30,7 +31,8 @@ python3 tools/capture.py /dev/ttyUSB0 --seconds 10 --out boot
 
 You should see the HELLO line, then `STATE 1 codec ok`. If it says
 `CODEC NOT RESPONDING`, check I2C wiring, CSB/MODE and that MCLK is
-reaching the codec (12 MHz on GP21).
+reaching the codec (12 MHz on GP21). The RGB LED is red without a codec and
+dim blue when the codec answers and the line is on-hook.
 
 ## 3. Test with an ordinary telephone first
 
@@ -46,7 +48,7 @@ to debug than a modem because you can hear it.
 - Hang up: ONHOOK.
 
 No dial tone usually means no loop current (check the 24 V feed and the
-LM317) or no hook detection (check the opto, and GP14 going low).
+LM317) or no hook detection (check the opto, and GP22 going low).
 
 ## 4. The Dreamcast
 
@@ -87,6 +89,6 @@ cd firmware/esp32s3
 idf.py set-target esp32s3 && idf.py menuconfig && idf.py build flash monitor
 ```
 
-Connect the link (RP GP4 → ESP GPIO18, RP GP5 ← ESP GPIO17, GND). The ESP
-log should show the modem HELLO. A Dreamcast call should then go
+Stack the boards with GP0↔GPIO43 and GP1↔GPIO44 joined (docs/hardware.md §0);
+the ESP32's log is on its USB socket. It should show the modem HELLO. A Dreamcast call should then go
 OFFHOOK → dialled → CONNECT 2400 → "PPP up: Dreamcast is 192.168.167.2".

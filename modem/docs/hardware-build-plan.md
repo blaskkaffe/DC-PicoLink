@@ -11,8 +11,9 @@ Circuit details are in docs/hardware.md; this is the order of work.
 
 | Qty | Part | Notes |
 | --- | --- | --- |
-| 1 | Raspberry Pi Pico 2 (RP2350) | Pico 2 W later for the single-chip build |
-| 1 | ESP32-S3 dev board (e.g. DevKitC-1) | Any with GPIO17/18 free |
+| 1 | Waveshare RP2350-Zero | In place of PicoLink's RP2040-Zero in the zero-stack (pin map: docs/hardware.md §0) |
+| 1 | ESP32-S3 SuperMini | The zero-stack's ESP32; the modem link is on its GPIO43/44 |
+| — | 30 AWG wire-wrap wire or 1 mm ribbon, Kapton tape | For the Zero's pads underneath (GP17-25) |
 | 1 | WM8731 codec breakout | Must expose MCLK, BCLK, ADCLRC, ADCDAT, DACDAT, SDIN/SCLK, LINEIN, LOUT |
 | 1 | MT3608 boost module | Set to 24 V before connecting anything |
 | 1 | LM317L (or LM317) + 51 Ω resistor | 25 mA current source |
@@ -27,13 +28,15 @@ Circuit details are in docs/hardware.md; this is the order of work.
 | 1 | Any analog telephone | Stage 4 test |
 | — | Multimeter; a scope or logic analyser is useful for stages 3 and 7 | |
 
-## Stage 1: Pico 2 alone (no circuit)
+## Stage 1: the RP2350-Zero alone (no circuit, not stacked yet)
 
-1. Flash `prebuilt/dcmodem_fw.uf2` (or build it).
-2. Connect the USB-serial adapter to GP4/GP5, run
+1. Solder the wires to the pads underneath (GP17-25) now, while the back is
+   reachable; label them.
+2. Build the firmware (README) and flash `dcmodem_fw.uf2`.
+3. Connect the USB-serial adapter: adapter TX → GP0, adapter RX ← GP1, GND. Run
    `python3 tools/capture.py /dev/ttyUSB0 --seconds 5 --out t`.
-3. **Check:** HELLO appears, then "CODEC NOT RESPONDING" (expected without a
-   codec). The LED stays off. GP21 shows 12 MHz on a scope, if you have one.
+4. **Check:** HELLO appears, then "CODEC NOT RESPONDING" (expected without a
+   codec), and the RGB LED is red. GP21 shows 12 MHz on a scope, if you have one.
 
 ## Stage 2: codec
 
@@ -85,7 +88,9 @@ Circuit details are in docs/hardware.md; this is the order of work.
 ## Stage 6: ESP32-S3 and the internet
 
 1. Configure Wi-Fi in `idf.py menuconfig` (DNS defaults are the Dreamcast Live
-   servers), flash, connect GP4→GPIO18, GP5←GPIO17, GND.
+   servers), flash the SuperMini, then stack it under the Zero as PicoLink's
+   hardware/ESP32.md describes, with GP0↔GPIO43 and GP1↔GPIO44 soldered as well
+   (never GP2 or GP27: those are the codec's I2C).
 2. **Check:** the ESP log shows the modem HELLO; a call ends with
    "PPP up: Dreamcast is 192.168.167.2"; the Dreamcast browser loads a page.
 3. If the game refuses to connect after CONNECT: try
@@ -97,19 +102,20 @@ Circuit details are in docs/hardware.md; this is the order of work.
 
 - Line levels: peak values in `dc1_rx.wav` (Dreamcast signal) and the echo level.
 - Echo delay from the events file ("echo delay N").
-- CPU load: duty cycle on GP16 during a V.32bis call.
+- CPU load: duty cycle on GP24 during a V.32bis call.
 - Rates reached, and any game that does not connect.
 
 ## Stage 8: PCB (after stage 6 works)
 
-- One board: Pico 2 (or RP2350 directly), ESP32-S3 module, WM8731, line
-  interface, RJ11, USB-C for power. Keep the 24 V section and the RJ11 at one
+- One board under the zero-stack (like PicoLink's stack PCB): WM8731, line
+  interface, RJ11, with pads for the Zero's GP17-25 and GP2/GP27. Or, later, the
+  RP2350 directly with everything else. Keep the 24 V section and the RJ11 at one
   edge, away from the codec's analog inputs.
-- Add test points: TIP/RING voltage, GP14, GP16 (load), I2S, UART.
+- Add test points: TIP/RING voltage, GP22 (hook), GP24 (load), I2S, the link.
 - Leave footprints for a hybrid trimmer and for a second-order low-pass on
   LINEIN.
-- When merging into PicoLink later, `firmware/rp2350/src/board.h` holds every
-  pin assignment.
+- `firmware/rp2350/src/board.h` holds every pin assignment; it already avoids
+  every pin PicoLink's zero-stack uses (`sim/test_pinmap.c`).
 
 ## Safety
 

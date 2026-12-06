@@ -1,5 +1,21 @@
 # Changes
 
+## Pin map: RP2350-Zero in DC-PicoLink's zero-stack
+
+- `firmware/rp2350/src/board.h` now targets a Waveshare RP2350-Zero in place of the
+  RP2040-Zero in PicoLink's zero-stack, on the pins PicoLink leaves free: link GP0/GP1
+  (over the SuperMini's GPIO43/44), codec I2C GP2/GP27, and I2S, MCLK, hook, feed and the
+  load pin on the pads underneath (GP17-24). The RGB LED (GP16) shows the line state.
+  Build target `waveshare_rp2350_zero`; the old Pico 2 map does not fit that board.
+- The link is a PIO UART (no hardware UART has RX on GP0), checked cycle by cycle by
+  `sim/pio_uart_sim.py` (ESP32 at +-3 % baud, back-to-back bytes, framing errors, a break,
+  the ESP32's 115200 boot log). The ESP32 transmits on the pin over the RP2350's input,
+  so nothing drives against its ROM boot log.
+- ESP32-S3: link on UART1 TX GPIO43 / RX GPIO44; console on the USB socket.
+- The modem's PIO use moved to PIO2, leaving PIO0/PIO1 to PicoLink for the merge.
+- `sim/test_pinmap.c` checks the map against PicoLink's zero-stack pins, the RP2350's pin
+  functions and the stack geometry.
+
 ## Milestone 3 (first slice), fact-check, smoke test, build plan
 
 ### New

@@ -51,5 +51,5 @@ V.32bis, V.22bis and V.8 callers.
   handshake (docs/spec-verify.md).
 - Real analog behaviour: transformer saturation, ground loops, the actual hybrid
   balance, codec levels.
-- CPU time on the RP2350 (measure with the load pin, GP16).
+- CPU time on the RP2350 (measure with the load pin, GP24).
 - V.42: the fake Dreamcast does not try it; the real one will (docs/dreamcast-notes.md).

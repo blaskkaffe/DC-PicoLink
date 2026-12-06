@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.13)
 
-# Pico 2 (RP2350, Arm cores). For a Pico 2 W use PICO_BOARD=pico2_w.
-set(PICO_BOARD pico2 CACHE STRING "Board type")
+# Waveshare RP2350-Zero (RP2350A, Arm cores): the pin map in src/board.h is for this
+# board in DC-PicoLink's zero-stack. It does not fit a Pico 2 (GP23-25 are on-board there).
+set(PICO_BOARD waveshare_rp2350_zero CACHE STRING "Board type")
 set(PICO_PLATFORM rp2350-arm-s CACHE STRING "Platform")
 
 include(pico_sdk_import.cmake)
@@ -28,6 +29,7 @@ add_executable(dcmodem_fw
 )
 target_include_directories(dcmodem_fw PRIVATE src ${DCM_LIB})
 pico_generate_pio_header(dcmodem_fw ${CMAKE_CURRENT_LIST_DIR}/src/i2s_duplex.pio)
+pico_generate_pio_header(dcmodem_fw ${CMAKE_CURRENT_LIST_DIR}/src/link_uart.pio)
 
 # DSP code runs from RAM: no flash cache misses in the real-time loop.
 pico_set_binary_type(dcmodem_fw copy_to_ram)
@@ -39,13 +41,12 @@ target_link_libraries(dcmodem_fw
     hardware_pio
     hardware_dma
     hardware_i2c
-    hardware_uart
     hardware_clocks
     hardware_watchdog
 )
 
-# The UART is the link to the ESP32-S3, so no stdio on it. USB stdio is off
-# because it needs interrupts on core 0.
+# No stdio: GP0/GP1 are the link to the ESP32-S3, and USB stdio needs
+# interrupts on core 0.
 pico_enable_stdio_uart(dcmodem_fw 0)
 pico_enable_stdio_usb(dcmodem_fw 0)
 pico_add_extra_outputs(dcmodem_fw)

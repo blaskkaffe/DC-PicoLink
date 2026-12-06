@@ -1,0 +1,65 @@
+;
+; 8N1 UART for the link to the ESP32-S3, 8 PIO cycles per bit.
+; Two programs so RX and TX can sit on any pins (GP0 is RX here, which no
+; hardware UART offers).
+;
+
+; TX: one byte per FIFO word (bits 7..0), LSB first. The pin idles high.
+.program link_uart_tx
+.side_set 1 opt
+    pull       side 1 [7]   ; stop bit / idle, and wait for the next byte
+    set x, 7   side 0 [7]   ; start bit
+bitloop:
+    out pins, 1
+    jmp x-- bitloop   [6]
+
+; RX: sample in the middle of each bit; autopush after 8 bits puts the byte in
+; bits 31..24 of the FIFO word. The stop bit is checked at 9.5 bits and the next
+; start bit is hunted one cycle later: a separate push there would cost a cycle
+; per byte and lose sync on back-to-back bytes from a sender 3 % fast. So a byte
+; without a stop bit (framing error, break) is delivered too; the link's CRC
+; drops the frame it lands in. After one, the program waits for the line to idle.
+.program link_uart_rx
+start:
+    wait 0 pin 0            ; start bit
+    set x, 7          [10]  ; to the middle of the first data bit (12 cycles)
+bitloop:
+    in pins, 1              ; autopush after the 8th bit
+    jmp x-- bitloop   [6]
+    jmp pin start           ; good stop bit: hunt for the next start bit
+    wait 1 pin 0            ; framing error or break: wait for idle
+
+% c-sdk {
+#include "hardware/clocks.h"
+#include "hardware/gpio.h"
+
+static inline void link_uart_tx_program_init(PIO pio, uint sm, uint offset, uint pin, uint baud)
+{
+    pio_sm_set_pins_with_mask(pio, sm, 1u << pin, 1u << pin);      /* idle high before the pin is ours */
+    pio_sm_set_pindirs_with_mask(pio, sm, 1u << pin, 1u << pin);
+    pio_gpio_init(pio, pin);
+    pio_sm_config c = link_uart_tx_program_get_default_config(offset);
+    sm_config_set_out_shift(&c, true, false, 32);                  /* LSB first, no autopull */
+    sm_config_set_out_pins(&c, pin, 1);
+    sm_config_set_sideset_pins(&c, pin);
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+    sm_config_set_clkdiv(&c, (float)clock_get_hz(clk_sys) / (8.0f * (float)baud));
+    pio_sm_init(pio, sm, offset, &c);
+    pio_sm_set_enabled(pio, sm, true);
+}
+
+static inline void link_uart_rx_program_init(PIO pio, uint sm, uint offset, uint pin, uint baud)
+{
+    pio_sm_set_consecutive_pindirs(pio, sm, pin, 1, false);
+    pio_gpio_init(pio, pin);
+    gpio_pull_up(pin);                                             /* idle high with no ESP32 */
+    pio_sm_config c = link_uart_rx_program_get_default_config(offset);
+    sm_config_set_in_pins(&c, pin);
+    sm_config_set_jmp_pin(&c, pin);
+    sm_config_set_in_shift(&c, true, true, 8);                     /* shift right, autopush 8 bits */
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_RX);
+    sm_config_set_clkdiv(&c, (float)clock_get_hz(clk_sys) / (8.0f * (float)baud));
+    pio_sm_init(pio, sm, offset, &c);
+    pio_sm_set_enabled(pio, sm, true);
+}
+%}

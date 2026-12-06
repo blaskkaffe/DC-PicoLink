@@ -23,7 +23,7 @@ the bench.
                      |        |                            |
                RING o--------[2N7000 feed switch]--GND    T1 600:600 transformer
                                     ^                      |
-                                 GP15                  secondary
+                                 GP23                  secondary
                                                            |
                                                      op-amp hybrid
                                                     /            \
@@ -31,8 +31,60 @@ the bench.
                                                     \            /
                                                  WM8731 (I2S master, 8 kHz)
                                                            |
-                                                       RP2350 (Pico 2)
+                                                 RP2350-Zero (PicoLink stack)
 ```
+
+## 0. Where it goes: the RP2350-Zero in PicoLink's zero-stack
+
+The modem uses an RP2350-Zero (Waveshare; same size and pinout as the RP2040-Zero) in
+place of the RP2040-Zero in DC-PicoLink's zero-stack ([../../hardware/ESP32.md](../../hardware/ESP32.md)),
+with the ESP32-S3 SuperMini underneath, and only the pins PicoLink leaves free.
+`firmware/rp2350/src/board.h` has the map; `sim/test_pinmap.c` checks it against
+PicoLink's (`make test`).
+
+| Zero | Modem signal | Where | In the stack (over the SuperMini) |
+| --- | --- | --- | --- |
+| GP0 | link RX (from the ESP32) | right edge, position 1 | **solder** to GPIO43 (the ESP32's link TX) |
+| GP1 | link TX (to the ESP32) | right edge, position 2 | **solder** to GPIO44 (the ESP32's link RX) |
+| GP2 | codec I2C SDA (I2C1) | right edge, position 3 | **never** join (GPIO1 under it) |
+| GP27 | codec I2C SCL (I2C1) | left edge, position 6 | **never** join (GPIO11, the W5500's MOSI) |
+| GP17 | I2S ADCDAT (codec → RP2350) | pad underneath | |
+| GP18 | I2S BCLK | pad underneath | |
+| GP19 | I2S LRCLK (ADCLRC) | pad underneath | |
+| GP20 | I2S DACDAT (RP2350 → codec) | pad underneath | |
+| GP21 | MCLK 12 MHz (CLK_GPOUT0) | pad underneath | |
+| GP22 | hook detect in | pad underneath | |
+| GP23 | line feed switch out | pad underneath | |
+| GP24 | DSP load (test point, optional) | pad underneath | |
+| GP25 | free | pad underneath | |
+| GP16 | the on-board RGB LED, shared with PicoLink | on the board | |
+
+PicoLink keeps all of its zero-stack pins: GP3-8 (link to the ESP32), GP9-13 (the
+Dreamcast), GP14, GP15, GP26, GP28 (slot card), GP29 (sense wire).
+
+**The pads underneath (GP17-25)** face the SuperMini in the stack. Solder thin
+wires (30 AWG wire-wrap or a 10-way 1 mm ribbon) to them *before* stacking and lead
+them out at the side, between the boards, to the codec and line board. Keep the
+Kapton tape between the boards ([../../hardware/ESP32.md](../../hardware/ESP32.md)) and the
+wires flat under it. The I2S and MCLK wires should stay under ~15 cm with a ground
+wire beside them.
+
+**The link** is two straight pairs through both boards (GP0↔GPIO43, GP1↔GPIO44),
+the positions PicoLink lists as optional. The ESP32 transmits on GPIO43, where its
+ROM also prints the boot log at reset; the RP2350's pin there is an input, so nothing
+ever drives against it, and the link's CRC drops the garbage. The ESP32's console
+moves to its USB socket (`sdkconfig.defaults`).
+
+**Clashes to know about:**
+- The stack PCB ([../../hardware/stack-pcb/README.md](../../hardware/stack-pcb/README.md)) and
+  `sdkconfig.stack-pcb` put the W5500 on IO43/IO44/IO1/IO11. The modem link needs
+  IO43/IO44: on that PCB, use the W5500 or the modem, not both, and join GP0/GP1 to
+  IO43/IO44 (long pins through all three boards).
+- PicoLink's USB-modem build (`sdkconfig.modem`) uses GPIO43/44 as the ESP32's console.
+  The software modem replaces the USB modem, so the two are not used together.
+- Today the RP2350-Zero runs either PicoLink's firmware or this modem firmware, and the
+  ESP32 either PicoLink's or `firmware/esp32s3`. The pin map lets one board be wired
+  once for both; merging the firmwares is the next step (docs/merge-option-a.md).
 
 ## 1. Loop feed
 
@@ -41,7 +93,7 @@ the bench.
 | Boost module | MT3608 or similar, set to 24 V | From the 5 V USB supply |
 | U1 | LM317 (TO-92 LM317L is enough) | Wired as a current source |
 | R1 | 51 ohm | Sets I = 1.25 V / R1 ≈ 25 mA |
-| Q1 | 2N7000 N-MOSFET | Low-side switch in the RING return, gate from GP15 via 100 ohm, 100 k pull-down |
+| Q1 | 2N7000 N-MOSFET | Low-side switch in the RING return, gate from GP23 via 100 ohm, 100 k pull-down |
 
 **PAL consoles:** DIY line voltage inducers for European Dreamcasts use 18 V
 instead of 9 V (docs/dreamcast-notes.md). With nothing connected this feed
@@ -64,7 +116,7 @@ RING to ground and the firmware still works.
 | D1 | 1N4148 | Reverse-parallel across the LED (protects it if polarity flips) |
 | R2 | 10 k pull-up to 3.3 V | On the transistor side, or use the RP2350's internal pull-up |
 
-Transistor output to GP14. Current flowing = Dreamcast off-hook = GP14 low.
+Transistor output to GP22. Current flowing = Dreamcast off-hook = GP22 low.
 The firmware debounces the input, detects hang-up (> 400 ms without current)
 and counts dial pulses (20–150 ms breaks).
 
@@ -105,30 +157,32 @@ Any WM8731 board that exposes these pins:
 | WM8731 pin | Connect to |
 | --- | --- |
 | XTI/MCLK | GP21 (12.000 MHz from the RP2350 crystal) |
-| BCLK | GP11 |
-| ADCLRC | GP12 |
+| BCLK | GP18 |
+| ADCLRC | GP19 |
 | DACLRC | leave unconnected (same clock as ADCLRC in this mode), or tie to ADCLRC if the board requires it |
-| ADCDAT | GP10 |
-| DACDAT | GP13 |
-| SDIN / SCLK | GP2 / GP3 (I2C1) |
+| ADCDAT | GP17 |
+| DACDAT | GP20 |
+| SDIN / SCLK | GP2 / GP27 (I2C1) |
 | CSB | GND (I2C address 0x1A) |
 | MODE | GND (2-wire control) |
 | LLINEIN | hybrid receive output |
 | LOUT | hybrid transmit input |
 
 The codec is the I2S clock master in USB mode (12 MHz MCLK, exact 8 kHz).
-GP10–GP12 must stay consecutive because the PIO program reads them as a group.
+GP17–GP19 must stay consecutive because the PIO program reads them as a group.
 
 ## 5. Link to the ESP32-S3
 
-| RP2350 | ESP32-S3 (defaults) |
+| RP2350-Zero | ESP32-S3 SuperMini (defaults) |
 | --- | --- |
-| GP4 (UART1 TX) | GPIO18 (RX) |
-| GP5 (UART1 RX) | GPIO17 (TX) |
-| GND | GND |
+| GP0 (link RX, PIO) | GPIO43 (UART1 TX) |
+| GP1 (link TX, PIO) | GPIO44 (UART1 RX) |
+| GND | GND (already joined in the stack) |
 
-921600 baud, 3.3 V logic on both sides. To capture audio for analysis,
-disconnect the ESP32-S3 and put a 3.3 V USB-serial adapter on GP4/GP5
+921600 baud 8N1, 3.3 V logic on both sides. The RP2350 side is a PIO UART (no
+hardware UART has RX on GP0); `sim/pio_uart_sim.py` checks it cycle by cycle.
+To capture audio for analysis without the ESP32-S3 (a Zero on its own, before
+stacking), put a 3.3 V USB-serial adapter on GP0 (adapter TX) and GP1 (adapter RX)
 instead (see `tools/capture.py`).
 
 ## Levels

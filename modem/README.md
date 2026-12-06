@@ -89,13 +89,16 @@ Host tests:
 make test
 ```
 
-RP2350 (Pico 2):
+RP2350-Zero (the board in DC-PicoLink's zero-stack; pins in docs/hardware.md §0):
 
 ```
 cd firmware/rp2350 && mkdir build && cd build
 PICO_SDK_PATH=/path/to/pico-sdk cmake .. && make -j
-# flash dcmodem_fw.uf2 via BOOTSEL
+# flash dcmodem_fw.uf2: hold BOOT while plugging in
 ```
+
+`sim/run_tests.sh firmware/rp2350/build` also runs the cycle-level check of
+the link's PIO UART on the generated program.
 
 ESP32-S3:
 

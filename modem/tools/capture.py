@@ -2,8 +2,8 @@
 """
 Record line audio from the RP2350 modem for offline analysis.
 
-Connect a 3.3 V USB-serial adapter to the RP2350 link UART (adapter RX <- GP4,
-adapter TX -> GP5, GND), with the ESP32-S3 disconnected, then:
+Connect a 3.3 V USB-serial adapter to the RP2350-Zero's link pins (adapter RX <- GP1,
+adapter TX -> GP0, GND), with the Zero not stacked on the ESP32-S3, then:
 
     pip install pyserial
     python3 tools/capture.py /dev/ttyUSB0 --seconds 40 --out call1

@@ -17,7 +17,7 @@ static uint32_t overruns;
 
 void audio_init(void)
 {
-    PIO pio = pio0;
+    PIO pio = AUDIO_PIO;
     uint sm = (uint)pio_claim_unused_sm(pio, true);
     uint offset = pio_add_program(pio, &i2s_duplex_program);
     i2s_duplex_program_init(pio, sm, offset, PIN_I2S_ADCDAT, PIN_I2S_DACDAT);

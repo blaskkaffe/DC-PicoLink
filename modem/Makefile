@@ -8,7 +8,7 @@ CFLAGS  ?= -O2 -Wall -Wextra -Wno-unused-parameter -std=c11
 LIB_SRC := lib/dsp.c lib/tones.c lib/async.c lib/v22bis.c lib/v32bis.c lib/echo.c lib/fsk.c lib/v8.c lib/v34_info.c lib/linectl.c lib/link.c
 BUILD   := build
 
-all: $(BUILD)/smoke_system $(BUILD)/test_v22 $(BUILD)/test_v32 $(BUILD)/test_v8 $(BUILD)/test_v34_info $(BUILD)/test_e2e $(BUILD)/test_link $(BUILD)/bench $(BUILD)/replay
+all: $(BUILD)/smoke_system $(BUILD)/test_v22 $(BUILD)/test_v32 $(BUILD)/test_v8 $(BUILD)/test_v34_info $(BUILD)/test_e2e $(BUILD)/test_link $(BUILD)/bench $(BUILD)/replay $(BUILD)/test_pinmap
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -39,6 +39,9 @@ $(BUILD)/test_e2e: sim/test_e2e.c sim/channel.c $(LIB_SRC) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $^ -lm
 
 $(BUILD)/test_link: sim/test_link.c lib/link.c | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ $^
+
+$(BUILD)/test_pinmap: sim/test_pinmap.c | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $^
 
 $(BUILD)/replay: sim/replay.c $(LIB_SRC) | $(BUILD)
