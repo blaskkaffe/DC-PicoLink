@@ -2,6 +2,21 @@
 
 Newest first. "Done" is what actually happened; "To do" is what is still open.
 
+## 2026-12-06: `experimental-modem` branch: software modem for the Dreamcast's built-in modem
+
+**Done**
+- New self-contained folder `modem/` on branch `experimental-modem` (nothing outside it changes, apart from this entry and a ROADMAP pointer). An RP2350 + WM8731 + line-feed circuit answers the Dreamcast's modem directly: dial tone, DTMF/pulse digits, V.25 answer tone, automode V.32bis (4800–14400) with V.22bis fallback, optional V.8; the bytes go over a framed UART link to an ESP32-S3 PPP server with NAT. Dialled digits are collected but not used for anything (consistent with D-3).
+- V.22bis, V.32bis tables, V.8 framing and the V.34 INFO CRC were verified against spandsp (LGPL; used as a reference only, no code copied; `modem/lib/v32bis_tables.h` holds the standard's constellation coordinates).
+- Host tests: `cd modem && make test` (V.22bis and V.32bis matrices and stress runs, V.8, V.34 Phase 2, end-to-end calls, capture/replay, a system smoke test with hardware models). RP2350 firmware builds with Pico SDK 2.1.1, ESP32-S3 firmware with ESP-IDF 5.3.2.
+
+**Limits**
+- Nothing has run on hardware. Handshake details of V.32bis that could not be verified are listed in `modem/docs/spec-verify.md`.
+- V.34 is only at Phase 2 (INFO frames); V.42 error correction is not implemented, and the Dreamcast uses it with real modems (`modem/docs/dreamcast-notes.md`).
+- Separate pin map (`modem/firmware/rp2350/src/board.h`) and separate firmware from PicoLink's; merging is planned in `modem/docs/merge-option-a.md`.
+
+**To do**
+- Build the hardware in the stages of `modem/docs/hardware-build-plan.md`; capture a Dreamcast call; continue V.34 (tones A/B, line probing) or V.42 first.
+
 ## 2026-11-19: `unified` merged into DC-PicoLink `main`; PicoLink documents checked against the code
 
 **Done**

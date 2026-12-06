@@ -1,0 +1,6 @@
+build/
+firmware/rp2350/build/
+firmware/esp32s3/build/
+firmware/esp32s3/sdkconfig
+firmware/esp32s3/sdkconfig.old
+__pycache__/

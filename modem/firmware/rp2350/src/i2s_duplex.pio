@@ -1,0 +1,62 @@
+;
+; Full-duplex I2S slave, left channel only, 16-bit samples.
+;
+; The codec drives BCLK and LRCLK. Pins (all relative to the "in" base):
+;   in base + 0 : ADCDAT (codec -> us)
+;   in base + 1 : BCLK
+;   in base + 2 : LRCLK   (low = left channel in I2S format)
+;   out base    : DACDAT (us -> codec)
+;
+; I2S: LRCLK changes on a falling BCLK edge; the MSB follows one BCLK later.
+; Data changes on falling edges and is sampled on rising edges.
+;
+; TX FIFO words: sample in bits 31..16 (shift left, MSB first).
+; RX FIFO words: sample in bits 15..0.
+; If the TX FIFO is empty the previous sample is repeated (pull noblock
+; copies X into OSR), so an underrun never desynchronises the frame.
+;
+; Synchronising on every LRCLK edge makes the program independent of how
+; many BCLK cycles the codec puts in a frame.
+
+.program i2s_duplex
+.wrap_target
+    pull noblock            ; OSR <- next TX sample, or X (last sample) if empty
+    mov x, osr              ; remember it for a possible underrun
+    wait 1 pin 2            ; wait for the right channel ...
+    wait 0 pin 2            ; ... to end: left channel starts here
+    wait 1 pin 1            ; skip the delay bit's rising edge
+    set y, 15
+bitloop:
+    wait 0 pin 1            ; falling edge: drive our bit
+    out pins, 1
+    wait 1 pin 1            ; rising edge: sample the codec's bit
+    in pins, 1
+    jmp y-- bitloop
+    out pins, 1             ; OSR now holds zeros: drive 0 for the right channel
+    push noblock            ; RX FIFO <- 16-bit sample
+.wrap
+
+% c-sdk {
+#include "hardware/clocks.h"
+#include "hardware/gpio.h"
+
+static inline void i2s_duplex_program_init(PIO pio, uint sm, uint offset, uint pin_in_base, uint pin_dacdat)
+{
+    pio_sm_config c = i2s_duplex_program_get_default_config(offset);
+    sm_config_set_in_pins(&c, pin_in_base);
+    sm_config_set_out_pins(&c, pin_dacdat, 1);
+    sm_config_set_in_shift(&c, false, false, 32);   /* shift left, no autopush */
+    sm_config_set_out_shift(&c, false, false, 32);  /* shift left (MSB first), no autopull */
+    sm_config_set_clkdiv(&c, 1.0f);                 /* full system clock: edges are polled */
+
+    for (uint i = 0; i < 3; i++) {
+        pio_gpio_init(pio, pin_in_base + i);
+        gpio_set_pulls(pin_in_base + i, false, true);   /* weak pull-down on inputs */
+    }
+    pio_gpio_init(pio, pin_dacdat);
+    pio_sm_set_consecutive_pindirs(pio, sm, pin_in_base, 3, false);
+    pio_sm_set_consecutive_pindirs(pio, sm, pin_dacdat, 1, true);
+
+    pio_sm_init(pio, sm, offset, &c);
+}
+%}

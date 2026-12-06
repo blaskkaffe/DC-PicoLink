@@ -1,0 +1,94 @@
+menu "dcmodem"
+
+config DCM_WIFI_SSID
+    string "Wi-Fi SSID"
+    default "myssid"
+
+config DCM_WIFI_PASSWORD
+    string "Wi-Fi password"
+    default "mypassword"
+
+config DCM_LINK_UART_NUM
+    int "UART used for the link to the RP2350"
+    default 1
+
+config DCM_LINK_TX_PIN
+    int "Link TX GPIO (to RP2350 RX)"
+    default 17
+
+config DCM_LINK_RX_PIN
+    int "Link RX GPIO (from RP2350 TX)"
+    default 18
+
+config DCM_LINK_BAUD
+    int "Link baud rate"
+    default 921600
+
+config DCM_PPP_LOCAL_IP
+    string "PPP address of this device"
+    default "192.168.167.1"
+
+config DCM_PPP_REMOTE_IP
+    string "PPP address given to the Dreamcast"
+    default "192.168.167.2"
+
+config DCM_DNS_SERVER
+    string "Primary DNS server given to the Dreamcast (empty = use the Wi-Fi network's DNS)"
+    default "46.101.91.123"
+    help
+        Revival game servers are found through the Dreamcast Live DNS servers.
+        These defaults are the ones DreamPi's dnsmasq forwards to
+        (etc/dnsmasq.conf in the DreamPi repository).
+
+config DCM_DNS_SERVER2
+    string "Secondary DNS server given to the Dreamcast"
+    default "209.50.50.129"
+
+config DCM_PPP_REQUIRE_PAP
+    bool "Require PAP login from the Dreamcast"
+    default n
+    help
+        DreamPi runs pppd with "auth" and accepts any login. lwIP can only
+        accept one fixed user name and password, so this is off by default
+        (no authentication is requested, which standard PPP clients accept).
+        Turn it on, with matching settings in the game, if a title refuses
+        to connect without being asked to log in.
+
+config DCM_PPP_USER
+    string "PAP user name (when PAP is required)"
+    default "dream"
+    depends on DCM_PPP_REQUIRE_PAP
+
+config DCM_PPP_PASSWORD
+    string "PAP password (when PAP is required)"
+    default "dreamcast"
+    depends on DCM_PPP_REQUIRE_PAP
+
+config DCM_MAX_RATE
+    int "Highest modem rate: 1200/2400 = V.22bis only; 4800..14400 = V.32bis with V.22bis fallback"
+    default 14400
+
+config DCM_V8_ENABLE
+    bool "Negotiate with V.8 (ANSam); off = plain answer tone + automode"
+    default n
+    help
+        V.8 is required for V.34 (Milestone 3). For V.32bis and below the
+        plain answer tone with automode is the long-proven path.
+
+config DCM_DIALTONE_REGION
+    int "Dial tone region (0 US, 1 EU/Sweden, 2 JP, 3 UK)"
+    default 1
+
+config DCM_INFLIGHT_CAP
+    int "Upper limit for bytes in flight to the modem"
+    default 512
+
+config DCM_INFLIGHT_MS
+    int "Line time allowed in flight to the modem, ms (latency vs throughput; min 64 bytes)"
+    default 150
+
+config DCM_TX_BUFFER
+    int "Bulk PPP output queue on this side, bytes (small frames have their own 1 KB queue)"
+    default 512
+
+endmenu

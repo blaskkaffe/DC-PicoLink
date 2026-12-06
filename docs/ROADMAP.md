@@ -72,4 +72,9 @@
   (not every build has an SD card); everything stays on when nothing arrives.
 * Experimental, later: an I2S audio codec + software modem on the Pi Zero instead of a
   USB modem (realistically V.32bis-class speeds).
+* **Branch `experimental-modem`, folder `modem/`:** a software answering modem on an
+  RP2350 (Pico 2) with a WM8731 codec and its own line feed, so the Dreamcast's built-in
+  modem dials straight into the board: V.22bis and V.32bis (14.4k) with automode, V.8,
+  the first part of V.34, and an ESP32-S3 PPP server. Simulation-tested only; not yet on
+  hardware. See `modem/README.md` and `modem/docs/hardware-build-plan.md`.
 
