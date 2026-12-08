@@ -91,6 +91,7 @@ static void sd_flush(void) {
 #define SD_DMA_BUSY()    dma_channel_is_busy(sd_dma)
 #define SD_FLUSH()       sd_flush()
 #define SD_FILL(v)       sd_set_fill(v)
+#define SD_NOW_US()      (timer_hw->timerawl)
 #define HOST_WRITE(p, n) false          /* core0-only helpers, unused here */
 #define HOST_WRITE_AVAIL() 0u
 #include "sd_model.h"

@@ -24,6 +24,9 @@
  * A read always comes after the writes before it (core0 writes first).
  */
 #pragma once
+#ifndef SD_NOW_US
+#define SD_NOW_US() 0u                       /* a microsecond clock (the firmware's timer; host tests: none) */
+#endif
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
@@ -62,7 +65,15 @@ typedef struct {
     volatile uint8_t  src_busy;     /* core0's card source: a write run open or the card programming (0 = settled; the Pi path never sets it) */
     uint32_t wr_lbas[SD_WR_SLOTS];
     uint8_t wr_ring[SD_WR_SLOTS][514];  /* data + CRC as received */
+    /* how long the Dreamcast waited for a read block not fetched yet (core1 writes, core0 reports).
+       KallistiOS gives a block about 50000 byte times (~50-100 ms), then counts the read as failed. */
+    volatile uint32_t wait_max_us;      /* longest wait that ended with the block */
+    volatile uint32_t wait_long;        /* waits over SD_WAIT_LONG_US */
+    volatile uint32_t gave_up;          /* the Dreamcast stopped waiting (new command or CS high) after over SD_WAIT_LONG_US */
+    volatile uint32_t gave_up_max_us;
+    volatile uint32_t reinits;          /* CMD0 after the card was set up: KallistiOS starts over after a failed read or write */
 } sd_shared_t;
+#define SD_WAIT_LONG_US 40000u
 
 extern sd_shared_t sd;
 static inline uint8_t *sd_wr_data(uint32_t s) { return sd.wr_ring[(s - 1u) % SD_WR_SLOTS]; }
@@ -98,6 +109,7 @@ enum { SDS_CMD, SDS_WR_TOKEN, SDS_WR_DATA };
 typedef struct {
     uint8_t  state, n, idle, app, multi, busy, rd_active, rd_dma;
     uint8_t  hold;                  /* busy until every written block is on the card and the card settled (not just room in the ring) */
+    uint32_t wait_t;                /* SD_NOW_US()|1 since the Dreamcast waits for the next read block; 0 = not waiting */
     uint8_t  cmd[6];
     uint32_t wr_lba, rd_sent, rd_count;
     uint16_t wr_idx;
@@ -117,7 +129,22 @@ static inline void sd_card_init(void) {
     }
 }
 
+/* a wait for a read block ended: with the block (got) or without (the Dreamcast moved on) */
+static inline void sd_wait_end(bool got) {
+    if (!sdc.wait_t) return;
+    uint32_t d = SD_NOW_US() - (sdc.wait_t & ~1u);
+    sdc.wait_t = 0;
+    if (got) {
+        if (d > sd.wait_max_us) sd.wait_max_us = d;
+        if (d > SD_WAIT_LONG_US) sd.wait_long++;
+    } else if (d > SD_WAIT_LONG_US) {
+        sd.gave_up++;
+        if (d > sd.gave_up_max_us) sd.gave_up_max_us = d;
+    }
+}
+
 static inline void sd_stop_stream(void) {
+    sd_wait_end(false);
     sdc.rd_active = 0;
     sdc.rd_dma = 0;
     sd.rd_count = 0;
@@ -133,6 +160,7 @@ static inline void sd_start_stream(uint32_t lba, uint32_t count) {
     sd.rd_start = lba;
     sd.rd_count = count;
     sd.rd_consumed = 0;
+    sdc.wait_t = SD_NOW_US() | 1u;
     __sync_synchronize();
     sd.rd_gen++;
 }
@@ -171,6 +199,7 @@ static inline void sd_exec(void) {
 
     switch (cmd) {
     case 0:                                         /* GO_IDLE_STATE */
+        if (!sdc.idle) sd.reinits++;
         sd_frame_end();
         SD_FLUSH();
         sdc.idle = 1;
@@ -304,6 +333,7 @@ static inline void sd_poll(void) {
         sdc.rd_dma = 0;
         sd.rd_consumed++;
         if (++sdc.rd_sent == sdc.rd_count) { sdc.rd_active = 0; return; }
+        sdc.wait_t = SD_NOW_US() | 1u;              /* the next block: is it there yet? */
     }
     uint32_t r = sd.rd_ready;
     if ((r >> 16) != (sd.rd_gen & 0xFFFF)) return;
@@ -311,6 +341,7 @@ static inline void sd_poll(void) {
     __sync_synchronize();
     SD_DMA(sd.slot[sd.rd_consumed % SD_SLOTS], SD_SLOT_LEN);
     sdc.rd_dma = 1;
+    sd_wait_end(true);
 }
 
 /* ---- USB side (core0): block link to the Pi daemon ------------------------

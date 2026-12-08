@@ -40,6 +40,8 @@ static bool host_write(const uint8_t *p, uint32_t n) {
 }
 #define HOST_WRITE(p,n) host_write((const uint8_t *)(p), (n))
 
+static long bytes_clocked;                /* SPI bytes so far: the clock below (1 us each) */
+#define SD_NOW_US() ((uint32_t)bytes_clocked)
 #include "../sd_model.h"
 sd_shared_t sd; sd_card_t sdc; sd_host_t sdh;
 
@@ -107,7 +109,6 @@ static void core0(void) {
 /* ---- the SPI wire ---- */
 static bool cs;
 static uint8_t osr = 0xFF;                /* MISO byte for the current slot */
-static long bytes_clocked;
 #include <time.h>
 static uint8_t spi_rw_byte(uint8_t mosi) {
     bytes_clocked++;
@@ -298,6 +299,29 @@ int main(int argc, char **argv) {
             if (r) { printf("read fail round %d r %d\n", round, r); return 1; }
             if (real_fd < 0 && memcmp(buf, img[lba], cnt * 512)) { printf("data mismatch round %d\n", round); return 1; }
         }
+    }
+    if (real_fd < 0) {
+        /* how long the Dreamcast waited for its read blocks (the cable reports it): short here */
+        printf("waits: longest %u us, %u over 40 ms, %u given up, %u restarts\n", sd.wait_max_us, sd.wait_long, sd.gave_up, sd.reinits);
+        assert(sd.wait_max_us > 0 && sd.wait_max_us < 40000 && !sd.wait_long && !sd.gave_up && !sd.reinits);
+        /* a block 45 ms late: KallistiOS still takes it (its limit is 50000 byte times) and it counts as long */
+        pi_latency = 0;
+        for (int i = 0; i < 100; i++) core0();      /* the last round's read-ahead answered */
+        pi_latency = 45000; pi_clock = 0;
+        r = sd_read_blocks(100, 1, buf);
+        assert(r == 0 && !memcmp(buf, img[100], 512));
+        assert(sd.wait_long == 1 && sd.wait_max_us >= 45000 && !sd.gave_up);
+        /* 60 ms late: KallistiOS gives up; the cable counts that */
+        pi_latency = 0;
+        for (int i = 0; i < 100; i++) core0();
+        pi_latency = 60000; pi_clock = 0;
+        r = sd_read_blocks(200, 1, buf);
+        printf("a block 60 ms late -> %d; given up %u (after %u us)\n", r, sd.gave_up, sd.gave_up_max_us);
+        assert(r != 0 && sd.gave_up == 1 && sd.gave_up_max_us >= 49000);
+        pi_latency = 0;
+        for (int i = 0; i < 200; i++) core0();
+        r = sd_read_blocks(300, 4, buf);
+        assert(r == 0 && !memcmp(buf, img[300], 4 * 512));
     }
     printf("OK: %d rounds of KOS reads/writes (1..40 blocks, Pi latency 0..400 byte-times), %ld SPI bytes\n",
            rounds, bytes_clocked);

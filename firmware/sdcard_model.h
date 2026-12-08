@@ -42,6 +42,8 @@ typedef struct {
     uint32_t busy_since;        /* when the last write started programming */
     uint32_t blocks;            /* 512-byte blocks */
     uint32_t reads, writes, errors, crc_bad, cmds;
+    uint32_t tok_max_us;        /* the longest wait for a block's data token (the card's read latency) */
+    uint32_t tok_long;          /* waits over 40 ms (KallistiOS gives a block about 50-100 ms in all) */
     uint8_t  last_r1;
     const char *why;            /* why the last init failed */
 } sdl_card_t;
@@ -155,10 +157,13 @@ static inline bool sdl_init(sdl_card_t *c) {
 }
 
 /* the data token of a block, then 512 data + 2 CRC bytes into dst (CS low) */
-static inline bool sdl_get_block(uint8_t *dst) {
+static inline bool sdl_get_block(sdl_card_t *c, uint8_t *dst) {
     uint32_t t0 = SDL_NOW_US();
     uint8_t t;
     while ((t = SDL_XFER(0xFF)) == 0xFF && (uint32_t)(SDL_NOW_US() - t0) < 200000u) { }
+    uint32_t d = SDL_NOW_US() - t0;
+    if (d > c->tok_max_us) c->tok_max_us = d;
+    if (d > 40000u) c->tok_long++;
     if (t != 0xFE) return false;
     SDL_READ(dst, 514);
     return true;
@@ -205,7 +210,7 @@ static inline bool sdl_read(sdl_card_t *c, uint32_t lba, uint8_t *dst) {
         SDL_CS(true);
         c->cmds++;
         r = sdl_cmd(17, c->sdhc ? lba : lba * 512u);
-        bool got = r == 0x00 && sdl_get_block(dst);
+        bool got = r == 0x00 && sdl_get_block(c, dst);
         sdl_deselect();
         if (!got) break;
         if (sdl_block_ok(dst)) ok = true; else c->crc_bad++;
@@ -228,7 +233,7 @@ static inline bool sdl_stream_read(sdl_card_t *c, uint32_t lba, uint8_t *dst) {
         c->streaming = true;
         c->st_next = lba;
     }
-    if (!sdl_get_block(dst)) { sdl_stream_stop(c); c->errors++; return false; }
+    if (!sdl_get_block(c, dst)) { sdl_stream_stop(c); c->errors++; return false; }
     c->st_next++;
     if (!sdl_block_ok(dst)) { c->crc_bad++; sdl_stream_stop(c); return false; }
     c->reads++;
