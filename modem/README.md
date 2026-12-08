@@ -17,6 +17,19 @@ Dreamcast modem ──RJ11──> line interface ──> codec ──I2S──> 
                                                             ESP32-S3 (PPP server, NAT, Wi-Fi)
 ```
 
+## Two builds
+
+- **USB modem (the first hardware target): `firmware/rp2350-usb`, docs/usb-modem.md.** One
+  RP2350 with about 15 parts and no codec: PWM out, its own ADC in, an LM317 for loop current.
+  It looks like a USB voice modem to DreamPi or to DC-PicoLink's ESP32, so either can test
+  it unchanged. Later the same RP2350 replaces the RP2040 in PicoLink's zero-stack (its
+  pins are already chosen from the stack's free ones).
+- **Codec build (the fallback if the ADC/PWM front end is not good enough):
+  `firmware/rp2350` + `firmware/esp32s3`.** A WM8731 codec and an op-amp hybrid, with a UART
+  link to an ESP32-S3 that does PPP and NAT (docs/hardware.md).
+
+The modem itself (`lib/`) is the same in both.
+
 ## Status: Milestone 2 (V.32bis, 14.4 kbit/s) + Milestone 3 groundwork
 
 | Part | State |
@@ -26,7 +39,8 @@ Dreamcast modem ──RJ11──> line interface ──> codec ──I2S──> 
 | V.22bis / V.22 (2400 / 1200 bit/s) | Done, verified against spandsp, tested |
 | V.8 negotiation (needed for V.34) | Done, tested; off by default until tried on hardware |
 | Call control: loop, dial tone, DTMF + pulse, ringback, answer, hang-up | Done, tested in simulation |
-| RP2350 firmware | Compiles (Pico SDK 2.1.1), ~100 KB RAM; not run on hardware yet |
+| USB modem firmware (AT commands, voice mode, PWM/ADC front end) | Compiles, ~73 KB RAM; simulated end to end with DreamPi's and PicoLink's command sequences (14400 through the PWM/ADC model without a hybrid); not run on hardware yet |
+| RP2350 firmware, codec build | Compiles (Pico SDK 2.1.1), ~100 KB RAM; not run on hardware yet |
 | ESP32-S3 firmware (Wi-Fi, PPP server, NAT, flow control) | Compiles (ESP-IDF 5.3.2); not run on hardware yet |
 | Line interface hardware | Designed (docs/hardware.md), not built yet |
 | Milestone 3: V.34 | Phase 2 INFO layer done and tested; rest planned (docs/milestone3-v34-plan.md) |

@@ -1,5 +1,32 @@
 # Changes
 
+## USB modem build: RP2350, PWM out, ADC in, no codec
+
+- **`firmware/rp2350-usb`**: the RP2350 is a USB voice modem (TinyUSB CDC-ACM, `cafe:4dc6`)
+  for DreamPi or DC-PicoLink's ESP32 USB host, and drives the Dreamcast's line itself.
+  Pins are from the zero-stack's free ones (GP0 hook, GP1 feed, GP2 PWM, GP27 ADC).
+- **`lib/pwmfe.c`**: codec-less front end.
+  - Out: 240 kHz PWM with interpolation and second-order noise shaping (~100 dB in band, simulated).
+  - In: 480 kHz ADC through a CIC and an FIR to 8 kHz (~65 dB with 2 LSB ADC noise).
+- **`lib/atmodem.c`**: the AT command set DreamPi and PicoLink use.
+  - Commands: ATZ0, AT&F0, ATE0W2, FCLASS=8, VLS, VSM, VTX with DLE digits and DLE ETX, ATA,
+    +++ with guard time, ATO, ATH0.
+  - Lines: DCD by CDC notification; DTR hangs up after 2 s (dreampi.py closes the port between
+    CONNECT and pppd).
+  - Status: ATI1/ATI2 show the line state and the last events.
+- **`lib/linectl`**: `host_control` mode.
+  - The host plays the dial tone and decides when to answer.
+  - DTMF and pulse digits are reported.
+  - Our own dial tone is filtered out before DTMF detection (no hybrid).
+- **Tests:**
+  - `sim/test_pwmfe.c`: the front end.
+  - `sim/test_atmodem.c`: AT commands, read back with PicoLink's own `usbmodem_model.h` parsers.
+  - `sim/test_usbmodem.c`: whole calls through the AT layer, the PWM/ADC models and the minimal
+    circuit's echo. V.32bis 14400, V.22bis and pulse dialling, DreamPi's and PicoLink's sequences.
+- docs/usb-modem.md (circuit, bring-up order) and `tools/usbmodem_test.py` (DreamPi's voice-mode
+  steps for bring-up).
+- `sim/fake_dc.c`: the fake Dreamcast, shared by the simulations.
+
 ## Pin map: RP2350-Zero in DC-PicoLink's zero-stack
 
 - `firmware/rp2350/src/board.h` now targets a Waveshare RP2350-Zero in place of the

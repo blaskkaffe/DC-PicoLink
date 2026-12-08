@@ -1,0 +1,143 @@
+#include "fake_dc.h"
+#include <stdio.h>
+#include <string.h>
+
+long dc_now;
+
+/* ---------------- fake Dreamcast ---------------- */
+bool dc_in_data(dc_t *d) { return d->use32 ? d->m32.state == V32_DATA : d->m.state == V22_DATA; }
+
+static int dc_get_byte(void *u)
+{
+    dc_t *d = u;
+    if (!dc_in_data(d) || !d->payload[d->sent]) return -1;
+    return (uint8_t)d->payload[d->sent++];
+}
+static void dc_put_byte(void *u, uint8_t b) { dc_t *d = u; if (d->ngot < 4095) d->got[d->ngot++] = (char)b; }
+static int dc_get_bit(void *u) { return async_tx_bit(&((dc_t *)u)->atx); }
+static void dc_put_bit(void *u, int b) { async_rx_bit(&((dc_t *)u)->arx, b); }
+static void dc_status(void *u, v22_state_t s, int rate)
+{
+    dc_t *d = u;
+    if (s == V22_DATA) {
+        d->connected_rate = rate;
+        printf("  %7.3f s  [DC]   modem CONNECT %d\n", dc_now / 8000.0, rate);
+    }
+}
+
+static void dc_status32(void *u, v32_state_t s, int rate)
+{
+    dc_t *d = u;
+    if (s == V32_DATA) {
+        d->connected_rate = rate;
+        printf("  %7.3f s  [DC]   modem CONNECT %d (V.32bis)\n", dc_now / 8000.0, rate);
+    }
+}
+
+static void dc_modem_start(dc_t *d)
+{
+    if (d->use_v8 && !d->v8_done) { v8_start(&d->v8); return; }
+    if (d->use32) v32_start(&d->m32); else v22_start(&d->m);
+}
+static void dc_modem_process(dc_t *d, const int16_t *rx, int16_t *tx, int n)
+{
+    if (d->use_v8 && !d->v8_done) {
+        v8_process(&d->v8, rx, tx, n);
+        if (d->v8.state == V8_DONE) {
+            printf("  %7.3f s  [DC]   V.8 selected %s\n", dc_now / 8000.0, v8_mod_name(d->v8.selected));
+            d->v8_done = true;
+            d->use32 = d->v8.selected == V8_MOD_V32;
+            if (d->use32) v32_start(&d->m32);
+            else { v22_start(&d->m); }
+        }
+        return;
+    }
+    if (d->use32) v32_process(&d->m32, rx, tx, n); else v22_process(&d->m, rx, tx, n);
+}
+
+void dc_init(dc_t *d, int mode, bool use32, bool use_v8)
+{
+    memset(d, 0, sizeof(*d));
+    d->mode = mode;
+    d->number = "0123456789";
+    d->payload = "~}#!}!}!} }4}\"}&} } } } }%}&\\x9a}'}\"}(}\"~ Hello from the Dreamcast! 0123456789 "
+                 "The quick brown fox jumps over the lazy dog.";
+    tonedet_init(&d->dt, 425.0f, 160);
+    async_tx_init(&d->atx, dc_get_byte, d);
+    async_rx_init(&d->arx, dc_put_byte, d);
+    v22_config_t c = { .role = V22_CALL, .max_rate = 2400, .tx_dbfs = -10.0f,
+                       .get_bit = dc_get_bit, .put_bit = dc_put_bit, .status = dc_status, .user = d };
+    v22_init(&d->m, &c);
+    d->use32 = use32;
+    v32_config_t c32 = { .role = V32_CALL, .rates = V32_RATE_ALL, .tx_dbfs = -10.0f, .echo_bulk = -1,
+                         .get_bit = dc_get_bit, .put_bit = dc_put_bit, .status = dc_status32, .user = d };
+    v32_init(&d->m32, &c32);
+    d->use_v8 = use_v8;
+    v8_config_t v8c = { .role = V8_CALL, .modulations = V8_MOD_V34 | V8_MOD_V32 | V8_MOD_V22, .tx_dbfs = -10.0f, .lapm = true };
+    v8_init(&d->v8, &v8c);
+    d->hold_ms = 1000;
+    d->dial_dbfs = -8.0f;
+    d->dt_ratio = 0.6f;
+}
+
+/* Runs one block of the Dreamcast; returns its hook state. */
+void dc_run(dc_t *d, const int16_t *rx, int16_t *tx, int n)
+{
+    d->t += n;
+    switch (d->st) {
+    case DC_IDLE:
+        memset(tx, 0, sizeof(int16_t) * n);
+        if (d->t >= 4000) { d->offhook = true; d->st = DC_WAIT_DIALTONE; d->t = 0;
+            printf("  %7.3f s  [DC]   off-hook\n", dc_now / 8000.0); }
+        break;
+    case DC_WAIT_DIALTONE:
+        memset(tx, 0, sizeof(int16_t) * n);
+        for (int i = 0; i < n; i++) tonedet_sample(&d->dt, rx[i], d->dt_ratio, 200.0f);
+        if (d->dt.hits >= 15) {                     /* 300 ms of dial tone */
+            printf("  %7.3f s  [DC]   dial tone heard, dialling (%s)\n", dc_now / 8000.0,
+                   d->mode == 0 ? "DTMF" : d->mode == 1 ? "pulse" : "blind");
+            d->st = d->mode == 2 ? DC_MODEM : DC_DIAL;
+            d->t = 0;
+            if (d->mode == 2) dc_modem_start(d);
+        }
+        break;
+    case DC_DIAL: {
+        const int on = d->mode == 0 ? 560 : 0, off = d->mode == 0 ? 560 : 0;   /* 70 ms / 70 ms */
+        memset(tx, 0, sizeof(int16_t) * n);
+        if (d->mode == 0) {
+            if (d->phase == 0) { tonegen_dtmf(&d->gen, d->number[d->digit], d->dial_dbfs); d->phase = 1; d->t = 0; }
+            if (d->phase == 1) {
+                for (int i = 0; i < n; i++) tx[i] = dsp_sat16(tonegen_next(&d->gen));
+                if (d->t >= on) { d->phase = 2; d->t = 0; }
+            } else if (d->phase == 2 && d->t >= off) {
+                d->phase = 0;
+                if (!d->number[++d->digit]) { d->st = DC_MODEM; dc_modem_start(d); }
+            }
+        } else {
+            /* pulse: 10 pps, 60 ms break / 40 ms make, 700 ms between digits */
+            int pulses = d->number[d->digit] == '0' ? 10 : d->number[d->digit] - '0';
+            int pos = d->t / 8;                            /* ms within this digit */
+            int train = pulses * 100;
+            if (pos < train) d->offhook = (pos % 100) >= 60;
+            else d->offhook = true;
+            if (pos >= train + 700) {
+                d->t = 0;
+                if (!d->number[++d->digit]) { d->st = DC_MODEM; dc_modem_start(d); }
+            }
+        }
+        break;
+    }
+    case DC_MODEM:
+        dc_modem_process(d, rx, tx, n);
+        if (d->sent > 0 && !d->payload[d->sent] && d->ngot >= d->sent && d->t > d->hold_ms * 8) {
+            d->offhook = false;
+            d->st = DC_DONE;
+            printf("  %7.3f s  [DC]   hangs up\n", dc_now / 8000.0);
+        }
+        break;
+    case DC_DONE:
+        memset(tx, 0, sizeof(int16_t) * n);
+        break;
+    }
+}
+

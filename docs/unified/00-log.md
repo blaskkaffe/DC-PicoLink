@@ -2,6 +2,23 @@
 
 Newest first. "Done" is what actually happened; "To do" is what is still open.
 
+## 2026-12-08: `experimental-modem`: USB modem build (RP2350, no codec)
+
+**Done**
+- `modem/firmware/rp2350-usb`: an RP2350 is a USB voice modem (CDC-ACM `cafe:4dc6`) for DreamPi or PicoLink's ESP32 USB host (`sdkconfig.modem`), and drives the Dreamcast's line itself through about 15 parts:
+  - PWM out (GP2) through two RC stages; the RP2350's ADC in (GP27).
+  - LM317 loop current; one transistor for hook detection (GP0).
+  - No codec and no hybrid: the V.32bis echo canceller does the hybrid's work.
+- AT layer `modem/lib/atmodem.c` covers the sequences dreampi.py and `esp32/main/usbmodem.c` send; its answers are checked with PicoLink's own `firmware/usbmodem_model.h` parsers.
+- Simulated end to end with the PWM/ADC models and the circuit's echo: V.32bis 14400, V.22bis, pulse dialling (`modem/sim/test_usbmodem.c`).
+- Pins come from the zero-stack's free ones, for the later step: this RP2350 replaces the stack's RP2040 and also runs serial, W5500 and SD.
+
+**Limits**
+- Not run on hardware.
+- V.34 is still only V.8 and the INFO frames.
+- Calling out (ATD) is not done.
+- In the stack, GP0/1/2 and GP27 must not be soldered through to the SuperMini.
+
 ## 2026-12-06: `experimental-modem` branch: software modem for the Dreamcast's built-in modem
 
 **Done**

@@ -94,6 +94,11 @@ int line_rate(const line_t *l)
 
 /* ---------------- call control ---------------- */
 
+static bool in_call(line_state_t s)
+{
+    return s == LINE_ANSWER_DELAY || s == LINE_ANSWER_TONE || s == LINE_TRAINING || s == LINE_DATA;
+}
+
 static void start_call(line_t *l)
 {
     l->ndigits = 0;
@@ -103,6 +108,8 @@ static void start_call(line_t *l)
     l->carrier_lost = 0;
     l->host_hangup = false;
     dtmf_rx_init(&l->dtmf);
+    biquad_highpass(&l->dtmf_hp[0], 600.0f, 0.5412f);            /* Butterworth, 4th order */
+    biquad_highpass(&l->dtmf_hp[1], 600.0f, 1.3066f);
     tonegen_dialtone(&l->tone, l->cfg.region, l->cfg.tone_dbfs);
     set_state(l, LINE_DIALTONE);
 }
@@ -174,7 +181,9 @@ static void process_hook(line_t *l, bool raw, int n)
             l->in_break = false;
             l->pulse_count = 0;
             if (l->state != LINE_ONHOOK) {
+                bool was = in_call(l->state);
                 end_call(l, false);
+                if (was && l->cfg.host_control) emit(l, LEV_NO_CARRIER, 0, NULL);
                 emit(l, LEV_ONHOOK, 0, NULL);
                 set_state(l, LINE_ONHOOK);
             }
@@ -232,6 +241,7 @@ void line_init(line_t *l, const line_config_t *cfg)
     l->cfg = *cfg;
     spsc_init(&l->to_dc, l->to_dc_buf, LINE_FIFO_SIZE);
     spsc_init(&l->from_dc, l->from_dc_buf, LINE_FIFO_SIZE);
+    spsc_init(&l->voice, l->voice_buf, LINE_FIFO_SIZE);
     modem_setup(l);
     l->state = LINE_ONHOOK;
     if (l->cfg.line_feed) l->cfg.line_feed(l->cfg.user, true);
@@ -246,6 +256,19 @@ bool line_set_config(line_t *l, const line_config_t *cfg)
 }
 
 void line_hangup(line_t *l) { l->host_hangup = true; }
+void line_answer(line_t *l) { l->answer_req = true; }
+
+/* host_control: one block of the host's voice samples (8-bit unsigned). They are used up at
+ * 8 kHz whenever voice is on, so the host's pacing works the same whatever the Dreamcast does;
+ * they reach the line only while the Dreamcast waits for a dial tone (an exchange stops the
+ * tone at the first digit). */
+static void voice_block(line_t *l, int16_t *tx, int n, bool play)
+{
+    for (int i = 0; i < n; i++) {
+        int v = l->voice_on ? spsc_get(&l->voice) : -1;
+        tx[i] = (play && v >= 0) ? (int16_t)((v - 128) * 256) : 0;
+    }
+}
 
 void line_process(line_t *l, const int16_t *rx, int16_t *tx, int n, bool offhook)
 {
@@ -255,6 +278,21 @@ void line_process(line_t *l, const int16_t *rx, int16_t *tx, int n, bool offhook
     }
     process_hook(l, offhook, n);
     l->t += n;
+    if (l->cfg.host_control && l->answer_req) {
+        l->answer_req = false;
+        if (l->state == LINE_DISCONNECTED) emit(l, LEV_NO_CARRIER, 0, NULL);   /* the Dreamcast has not hung up yet */
+        else if (!in_call(l->state)) {
+            l->carrier_lost = 0;
+            l->host_hangup = false;
+            set_state(l, LINE_ANSWER_DELAY);
+        }
+    }
+    if (l->cfg.host_control && l->host_hangup && !in_call(l->state))
+        l->host_hangup = false;                  /* ATH0 outside a call: nothing to end */
+    if (l->cfg.host_control && l->host_hangup && (l->state == LINE_ANSWER_DELAY || l->state == LINE_ANSWER_TONE)) {
+        l->host_hangup = false;                  /* hung up before the modems started */
+        end_call(l, true);
+    }
     /* capture tap: the echo-cancelled input when V.32bis runs (it overwrites
      * this below), otherwise the raw input */
     for (int i = 0; i < n && i < 64; i++) l->clean[i] = rx[i];
@@ -262,11 +300,25 @@ void line_process(line_t *l, const int16_t *rx, int16_t *tx, int n, bool offhook
     switch (l->state) {
     case LINE_ONHOOK:
     case LINE_DISCONNECTED:
-        memset(tx, 0, sizeof(int16_t) * n);
+        if (l->cfg.host_control) voice_block(l, tx, n, false);
+        else memset(tx, 0, sizeof(int16_t) * n);
         break;
 
     case LINE_DIALTONE:
     case LINE_DIALING:
+        if (l->cfg.host_control) {
+            /* the host's dial tone; digits are reported, the host decides when to answer */
+            voice_block(l, tx, n, l->state == LINE_DIALTONE);
+            /* Without a hybrid our own dial tone comes back about as loud as the digits. Dial
+             * tones are below 600 Hz and the lowest DTMF tone is 697 Hz: a 4th-order high-pass
+             * at 600 Hz takes the tone down 11 dB (440 Hz) to 19 dB (350 Hz), the digits 1.3 dB. */
+            for (int i = 0; i < n; i++) {
+                float x = biquad_run(&l->dtmf_hp[1], biquad_run(&l->dtmf_hp[0], (float)rx[i]));
+                char d = dtmf_rx_sample(&l->dtmf, x);
+                if (d) add_digit(l, d);
+            }
+            break;
+        }
         for (int i = 0; i < n; i++) {
             char d = dtmf_rx_sample(&l->dtmf, (float)rx[i]);
             if (d) add_digit(l, d);
@@ -288,7 +340,8 @@ void line_process(line_t *l, const int16_t *rx, int16_t *tx, int n, bool offhook
         break;
 
     case LINE_ANSWER_DELAY:
-        memset(tx, 0, sizeof(int16_t) * n);
+        if (l->cfg.host_control) voice_block(l, tx, n, false);
+        else memset(tx, 0, sizeof(int16_t) * n);
         if (l->t >= MS(l->cfg.answer_silence_ms)) {
             anstone_init(&l->ans, l->cfg.tx_dbfs, false);
             l->v8_running = l->cfg.v8_enable;

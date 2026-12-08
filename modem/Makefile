@@ -5,10 +5,10 @@
 
 CC      ?= gcc
 CFLAGS  ?= -O2 -Wall -Wextra -Wno-unused-parameter -std=c11
-LIB_SRC := lib/dsp.c lib/tones.c lib/async.c lib/v22bis.c lib/v32bis.c lib/echo.c lib/fsk.c lib/v8.c lib/v34_info.c lib/linectl.c lib/link.c
+LIB_SRC := lib/dsp.c lib/tones.c lib/async.c lib/v22bis.c lib/v32bis.c lib/echo.c lib/fsk.c lib/v8.c lib/v34_info.c lib/linectl.c lib/link.c lib/pwmfe.c lib/atmodem.c
 BUILD   := build
 
-all: $(BUILD)/smoke_system $(BUILD)/test_v22 $(BUILD)/test_v32 $(BUILD)/test_v8 $(BUILD)/test_v34_info $(BUILD)/test_e2e $(BUILD)/test_link $(BUILD)/bench $(BUILD)/replay $(BUILD)/test_pinmap
+all: $(BUILD)/smoke_system $(BUILD)/test_v22 $(BUILD)/test_v32 $(BUILD)/test_v8 $(BUILD)/test_v34_info $(BUILD)/test_e2e $(BUILD)/test_link $(BUILD)/bench $(BUILD)/replay $(BUILD)/test_pinmap $(BUILD)/test_pwmfe $(BUILD)/test_atmodem $(BUILD)/test_usbmodem
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -35,7 +35,7 @@ oracle: | $(BUILD)
 $(BUILD)/smoke_system: sim/smoke_system.c sim/channel.c $(LIB_SRC) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $^ -lm
 
-$(BUILD)/test_e2e: sim/test_e2e.c sim/channel.c $(LIB_SRC) | $(BUILD)
+$(BUILD)/test_e2e: sim/test_e2e.c sim/fake_dc.c sim/channel.c $(LIB_SRC) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $^ -lm
 
 $(BUILD)/test_link: sim/test_link.c lib/link.c | $(BUILD)
@@ -43,6 +43,15 @@ $(BUILD)/test_link: sim/test_link.c lib/link.c | $(BUILD)
 
 $(BUILD)/test_pinmap: sim/test_pinmap.c | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $^
+
+$(BUILD)/test_pwmfe: sim/test_pwmfe.c sim/channel.c lib/pwmfe.c lib/dsp.c | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ $^ -lm
+
+$(BUILD)/test_atmodem: sim/test_atmodem.c $(LIB_SRC) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ $^ -lm
+
+$(BUILD)/test_usbmodem: sim/test_usbmodem.c sim/fake_dc.c sim/channel.c $(LIB_SRC) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ $^ -lm
 
 $(BUILD)/replay: sim/replay.c $(LIB_SRC) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $^ -lm

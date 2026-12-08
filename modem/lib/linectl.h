@@ -68,6 +68,11 @@ typedef struct {
     int ans_tone_ms;            /* V.25 answer tone length (spec 2600..4000, default 3300) */
     int carrier_loss_ms;        /* carrier loss in data mode that ends the call (default 1500) */
     int disconnect_break_ms;    /* loop-current break used to signal disconnect (default 600, 0 = none) */
+    bool host_control;          /* USB-modem mode: a host drives the line with AT commands (lib/atmodem.h).
+                                   No dial tone or answer of our own: the host plays its dial tone as voice
+                                   samples (line_voice_write), digits are only reported, and the line
+                                   answers when the host says so (line_answer). A call that ends for any
+                                   reason reports LEV_NO_CARRIER. */
     line_event_fn event;
     line_feed_fn line_feed;     /* optional: switch loop current on/off */
     void *user;
@@ -112,6 +117,13 @@ typedef struct {
 
     spsc_t to_dc, from_dc;      /* to_dc: host -> Dreamcast, from_dc: Dreamcast -> host */
     uint8_t to_dc_buf[LINE_FIFO_SIZE], from_dc_buf[LINE_FIFO_SIZE];
+
+    /* host_control */
+    spsc_t voice;               /* host -> line: 8-bit unsigned samples at 8 kHz */
+    uint8_t voice_buf[LINE_FIFO_SIZE];
+    volatile bool voice_on;     /* the host is in voice transmit (AT+VTX) */
+    volatile bool answer_req;   /* the host sent ATA */
+    biquad_t dtmf_hp[2];        /* takes our own dial tone out before the DTMF detector (no hybrid) */
     uint32_t overruns;
 } line_t;
 
@@ -120,6 +132,11 @@ void line_init(line_t *l, const line_config_t *cfg);
 /* offhook: raw loop-current detector output for this block (true = current flowing). */
 void line_process(line_t *l, const int16_t *rx, int16_t *tx, int n, bool offhook);
 void line_hangup(line_t *l);                       /* host request: end the call */
+/* host_control only (safe from another core: they set flags / feed a FIFO) */
+void line_answer(line_t *l);                       /* answer now (ATA) */
+static inline void line_voice(line_t *l, bool on) { l->voice_on = on; }
+static inline size_t line_voice_write(line_t *l, const uint8_t *p, size_t n) { return spsc_write(&l->voice, p, n); }
+static inline uint32_t line_voice_space(line_t *l) { return spsc_free(&l->voice); }
 /* Change settings between calls. Ignored (returns false) unless on-hook. FIFOs are untouched,
  * so this is safe while another core is using line_read()/line_write(). */
 bool line_set_config(line_t *l, const line_config_t *cfg);

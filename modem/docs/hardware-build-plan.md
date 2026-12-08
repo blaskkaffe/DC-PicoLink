@@ -1,5 +1,9 @@
 # Hardware build plan
 
+> **First build the USB modem (docs/usb-modem.md):** one RP2350 and about 15 parts, tested
+> with DreamPi or PicoLink's ESP32. This plan is for the codec build, the fallback if the
+> PWM/ADC front end turns out not to be good enough.
+
 Build in stages on a breadboard or perfboard first. Each stage ends with a
 check you can do with a multimeter, an ordinary phone or the capture tool,
 so a fault is found in the stage that caused it. Make a PCB only after

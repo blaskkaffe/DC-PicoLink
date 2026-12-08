@@ -104,6 +104,17 @@ done
 echo "== link framing"
 r=$($B/test_link | tail -1); echo "  $r"; [ "$r" = PASS ] || fail=1
 
+echo "== USB modem build: PWM/ADC front end"
+r=$($B/test_pwmfe | tail -1); echo "  $r"; [ "$r" = PASS ] || fail=1
+echo "== USB modem build: AT commands (read back with PicoLink's own parsers)"
+r=$($B/test_atmodem | tail -1); echo "  $r"; [ "$r" = PASS ] || fail=1
+echo "== USB modem build: host + AT + line + PWM/ADC + no-hybrid line + Dreamcast"
+for a in "dreampi v32 40 50" "picolink v32 40 -50" "dreampi v32 30 100" "dreampi v22 30 -100" \
+         "picolink v22 40 100" "dreampi v32 35 -100 pulse"; do
+  o=$($B/test_usbmodem $a); r=$(echo "$o" | tail -1); c=$(echo "$o" | grep -o "CONNECT [0-9]*," | head -1)
+  echo "  $a: $r ${c%,}"; [ "$r" = PASS ] || fail=1
+done
+
 echo "== pin map (RP2350-Zero in PicoLink's zero-stack)"
 r=$($B/test_pinmap | tail -1); echo "  $r"; [ "$r" = "pin map OK" ] || fail=1
 
