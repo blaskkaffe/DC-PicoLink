@@ -5,10 +5,10 @@
 
 CC      ?= gcc
 CFLAGS  ?= -O2 -Wall -Wextra -Wno-unused-parameter -std=c11
-LIB_SRC := lib/dsp.c lib/tones.c lib/async.c lib/v22bis.c lib/v32bis.c lib/echo.c lib/fsk.c lib/v8.c lib/v34_info.c lib/linectl.c lib/link.c lib/pwmfe.c lib/atmodem.c
+LIB_SRC := lib/dsp.c lib/tones.c lib/async.c lib/v22bis.c lib/v32bis.c lib/echo.c lib/fsk.c lib/v8.c lib/v34_info.c lib/linectl.c lib/link.c lib/pwmfe.c lib/atmodem.c lib/v34_data.c lib/v34.c
 BUILD   := build
 
-all: $(BUILD)/smoke_system $(BUILD)/test_v22 $(BUILD)/test_v32 $(BUILD)/test_v8 $(BUILD)/test_v34_info $(BUILD)/test_e2e $(BUILD)/test_link $(BUILD)/bench $(BUILD)/replay $(BUILD)/test_pinmap $(BUILD)/test_pwmfe $(BUILD)/test_atmodem $(BUILD)/test_usbmodem $(BUILD)/virtual_bench
+all: $(BUILD)/smoke_system $(BUILD)/test_v22 $(BUILD)/test_v32 $(BUILD)/test_v8 $(BUILD)/test_v34_info $(BUILD)/test_e2e $(BUILD)/test_link $(BUILD)/bench $(BUILD)/replay $(BUILD)/test_pinmap $(BUILD)/test_pwmfe $(BUILD)/test_atmodem $(BUILD)/test_usbmodem $(BUILD)/virtual_bench $(BUILD)/test_v34_data $(BUILD)/test_v34
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -48,6 +48,12 @@ $(BUILD)/test_pwmfe: sim/test_pwmfe.c sim/channel.c lib/pwmfe.c lib/dsp.c | $(BU
 	$(CC) $(CFLAGS) -o $@ $^ -lm
 
 $(BUILD)/test_atmodem: sim/test_atmodem.c $(LIB_SRC) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ $^ -lm
+
+$(BUILD)/test_v34_data: sim/test_v34_data.c sim/channel.c lib/v34_data.c lib/dsp.c | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ $^ -lm
+
+$(BUILD)/test_v34: sim/test_v34.c sim/channel.c $(LIB_SRC) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $^ -lm
 
 $(BUILD)/virtual_bench: sim/virtual_bench.c sim/fake_dc.c sim/line_model.c sim/channel.c $(LIB_SRC) | $(BUILD)
