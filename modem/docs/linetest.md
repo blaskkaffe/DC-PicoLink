@@ -48,7 +48,7 @@ On Linux, `ls /dev/serial/by-id/` tells the ports apart: the soft modem is `DC-P
 | `--out name` | Writes `name.csv` (summary) and `name.log` (everything both modems said) |
 
 A step passes when all of these hold:
-- both modems connect;
+- both modems connect, at the step's rate;
 - the line doesn't drop;
 - throughput is at least 60 % of the rate (8N1 carries at most 80 %);
 - no more than one frame in a thousand is damaged.
@@ -71,4 +71,10 @@ make linetest-sim            # or: sim/linetest_sim.sh --only "V.32bis 14400"
 ```
 
 It checks `linetest.py` itself and the AT layer through real serial ports. All steps from V.22
-1200 to V.32bis 14400 pass on it. V.34 steps fail there until V.34 is in.
+1200 to V.32bis 14400 pass on it, and V.34 from 2400 to 16800. At V.34 19200 and above the soft
+modem measures the simulated no-hybrid line as too poor for the rate and ends the call ("no data
+rate both ends allow"). A real line with a better echo path may go higher; 33600 also needs
+symbol rates above 2400 baud, which are not in yet.
+
+A step whose modems connect at another rate than the one it pins is reported as FALLBACK, not
+PASS. (A modem that reports its serial speed, like CONNECT 115200, is not judged by it.)

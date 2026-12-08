@@ -30,7 +30,7 @@ Dreamcast modem ──RJ11──> line interface ──> codec ──I2S──> 
 
 The modem itself (`lib/`) is the same in both.
 
-## Status: Milestone 2 (V.32bis, 14.4 kbit/s) + Milestone 3 groundwork
+## Status: Milestone 2 (V.32bis, 14.4 kbit/s) + Milestone 3 first stage (V.34 at 2400 baud)
 
 | Part | State |
 | --- | --- |
@@ -39,11 +39,11 @@ The modem itself (`lib/`) is the same in both.
 | V.22bis / V.22 (2400 / 1200 bit/s) | Done, verified against spandsp, tested |
 | V.8 negotiation (needed for V.34) | Done, tested; off by default until tried on hardware |
 | Call control: loop, dial tone, DTMF + pulse, ringback, answer, hang-up | Done, tested in simulation |
-| USB modem firmware (AT commands, voice mode, PWM/ADC front end) | Compiles, ~73 KB RAM; simulated end to end with DreamPi's and PicoLink's command sequences (14400 through the PWM/ADC model without a hybrid); not run on hardware yet |
+| USB modem firmware (AT commands, voice mode, PWM/ADC front end) | Compiles, ~105 KB RAM with V.34; simulated end to end with DreamPi's and PicoLink's command sequences (V.32bis 14400, V.34 16800–19200 through the PWM/ADC model without a hybrid); not run on hardware yet |
 | RP2350 firmware, codec build | Compiles (Pico SDK 2.1.1), ~100 KB RAM; not run on hardware yet |
 | ESP32-S3 firmware (Wi-Fi, PPP server, NAT, flow control) | Compiles (ESP-IDF 5.3.2); not run on hardware yet |
 | Line interface hardware | Designed (docs/hardware.md), not built yet |
-| Milestone 3: V.34 | Phase 2 INFO layer done and tested; rest planned (docs/milestone3-v34-plan.md) |
+| Milestone 3: V.34 | 2400 baud both ways, 2400–21600 bit/s: start-up and data mode done, tested in simulation (loopback, USB/AT path, virtual bench); on with `AT+MS=V34`; higher symbol rates (up to 33600) to do |
 | Milestone 4: V.42 error correction | Planned; the Dreamcast uses it with real modems (docs/dreamcast-notes.md) |
 | System smoke test | Whole device with hardware models: passes for V.32bis, V.22bis and V.8 callers (docs/smoke-test.md) |
 | Hardware build plan | Eight staged steps with checks (docs/hardware-build-plan.md) |
@@ -80,6 +80,8 @@ lib/        portable modem library (C11, no OS, no hardware)
   echo.*      near-end echo canceller
   fsk.*, v8.* V.21 FSK and V.8 negotiation
   v34_info.*  V.34 Phase 2: INFO frames and 600 bit/s DPSK
+  v34_data.*  V.34 data mode: framing, shell mapping, trellis, precoder, Viterbi
+  v34.*       V.34 start-up (phases 2-4) and the data pump
   linectl.*   line controller: hook, dial tone, digits, answer, data FIFOs
   tones.*     tone generators, DTMF detector
   async.*     start-stop framing (V.14)

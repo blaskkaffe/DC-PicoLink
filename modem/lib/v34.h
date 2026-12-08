@@ -48,6 +48,7 @@ typedef struct {
     int min_rate, max_rate;          /* data rates we accept (bit/s) */
     float tx_dbfs;                   /* nominal transmit power */
     int echo_bulk;                   /* audio-path delay for the echo canceller, -1 = measure */
+    int p1_silence_ms;               /* silence before INFO0 (75 = end of phase 1; 0 when V.8 already waited) */
     v34_get_bit_fn get_bit;
     v34_put_bit_fn put_bit;
     v34_status_fn status;
@@ -154,6 +155,11 @@ typedef struct {
     float far_h[3][2];
     int ones_run;
     float train_mse;
+    float p4_mse;                    /* far phase 4 TRN, received while we send TRN too */
+    int p4_n, p4_cnt;
+    cf_t pp_buf[12];                 /* first PP symbols, for the alignment search */
+    int sbar_run, pp_off;
+    int floor_warm;                  /* samples since the S detector was armed in phase 3 */                    /* symbols in a row turned 180 degrees (S -> S-bar) */
     v34_dec_t dec;
     int16_t *clean_tap;
 } v34_t;

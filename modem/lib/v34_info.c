@@ -224,6 +224,7 @@ void dpsk_rx_init(dpsk_rx_t *r, float hz, dpsk_put_bit_fn fn, void *user)
     r->put_bit = fn;
     r->user = user;
     r->tacq_n = -1;
+    r->tinc = (uint32_t)(4294967296.0 * BAUD / 8000.0);
 }
 
 /* Differential detection needs no carrier recovery: bit = sign of
@@ -259,6 +260,14 @@ void dpsk_rx_sample(dpsk_rx_t *r, float x)
         r->agc += (1.0f / sqrtf(r->pow + 1.0f) - r->agc) * (1.0f / 512.0f);
     }
     y = cf_scale(y, r->agc);
+    /* continuous square-law timing estimate (the power peaks at the symbol centres): it
+     * catches the Gardner loop when it hangs near half a symbol off, as after L1/L2 */
+    {
+        float py = cf_pow(y);
+        r->tlk.re += (py * dsp_cos(r->tph) - r->tlk.re) * (1.0f / 256.0f);
+        r->tlk.im += (-py * dsp_sin(r->tph) - r->tlk.im) * (1.0f / 256.0f);
+        r->tph += r->tinc;
+    }
     if (r->carrier && r->tacq_n >= 0) {
         const float sps = 8000.0f / BAUD;
         uint32_t ph = (uint32_t)(int64_t)((float)r->tacq_n / sps * 4294967296.0f);
@@ -284,6 +293,16 @@ void dpsk_rx_sample(dpsk_rx_t *r, float x)
         r->half ^= 1;
         if (r->half) {
             if (r->carrier && r->tacq_n < 0) {
+                /* where this decision sits in the symbol (2^32 = one symbol) against the peak;
+                 * tph already moved on by one sample, the decision lies 2 - mu samples back */
+                uint32_t dph = r->tph - (uint32_t)((3.0f - mu) * (float)r->tinc);
+                uint32_t peak = (uint32_t)(int32_t)(atan2f(-r->tlk.im, r->tlk.re) * (2147483648.0f / DCM_PI));
+                float off = (float)(int32_t)(dph - peak) / 4294967296.0f;     /* -0.5 .. 0.5 symbol */
+                r->slip_n = (off > 0.25f || off < -0.25f) ? r->slip_n + 1 : 0;
+                if (r->slip_n >= 8) {
+                    r->tnext -= off * (8000.0f / BAUD);
+                    r->slip_n = 0;
+                }
                 cf_t dif = cf_sub(r->prev, v);
                 float e = dif.re * r->mid.re + dif.im * r->mid.im;
                 if (e > 2) e = 2;

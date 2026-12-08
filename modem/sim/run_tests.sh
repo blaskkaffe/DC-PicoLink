@@ -78,6 +78,33 @@ for c in "30 -10 100" "15 -6 100" "20 0 -200" "40 -3 0"; do
   r=$($B/test_v34_info $c | tail -1); echo "  $c: $r"; [ "$r" = PASS ] || fail=1
 done
 
+echo "== V.34 data path: framing, shell mapping, trellis, precoder against spandsp's tables"
+r=$($B/test_v34_data | tail -1); echo "  $r"; echo "$r" | grep -q PASS || fail=1
+
+echo "== V.34 loopback, 2400 baud: rate falls with SNR, no frame errors (SNR ppm echo:min rate)"
+prev=99999
+for c in "40 200 -20:21600" "35 -200 -20:19200" "30 100 -10:14400" "27 0 -20:12000" "25 100 -20:9600" \
+         "22 -100 -20:7200" "20 200 -20:7200" "18 100 -6:4800" "15 0 -20:2400"; do
+  args=${c%%:*}; want=${c##*:}; set -- $args
+  out=$($B/test_v34 $1 $2 33600 $3); got=$(echo "$out" | grep -oE "^rate [0-9]+" | awk '{print $2}'); ok=$(echo "$out" | tail -1)
+  bad=$(echo "$out" | grep -oE "bad frames [0-9]+ / [0-9]+" | grep -vx "bad frames 0 / 0")
+  if [ "$ok" = PASS ] && [ -z "$bad" ] && [ "${got:-0}" -ge "$want" ] && [ "${got:-0}" -le "$prev" ]; then echo "  $args -> $got PASS"
+  else echo "  $args -> $got (want >= $want, <= $prev) $ok $bad"; fail=1; fi
+  prev=${got:-0}
+done
+echo "== V.34 loopback, rate pinned by the caller (AT+MS max)"
+for c in "40 50 9600 -20:9600" "40 50 2400 -20:2400" "40 -50 16800 -10:16800"; do
+  args=${c%%:*}; want=${c##*:}
+  out=$($B/test_v34 $args); got=$(echo "$out" | grep -oE "^rate [0-9]+" | awk '{print $2}'); ok=$(echo "$out" | tail -1)
+  if [ "$ok" = PASS ] && [ "$got" = "$want" ]; then echo "  $args -> $got PASS"; else echo "  $args -> $got (want $want) $ok"; fail=1; fi
+done
+
+echo "== V.34 long runs: 30 s of continuous data both ways, byte-exact (SNR ppm max echo)"
+for c in "40 50 33600 -20" "40 -100 14400 -4" "28 100 33600 -10"; do   # (200 ppm for 36 s outruns the channel's 60-sample delay)
+  out=$(LONG=30 $B/test_v34 $c); r=$(echo "$out" | tail -1); l=$(echo "$out" | grep "^long run" | sed 's/long run: //'); g=$(echo "$out" | grep -oE "^rate [0-9]+")
+  echo "  $c: $r ($g; $l)"; [ "$r" = PASS ] || fail=1
+done
+
 echo "== end-to-end calls (fake Dreamcast with V.32bis / V.22bis only / V.8)"
 for a in "dtmf 40 50 - v32" "pulse 40 -50 - v32" "blind 40 50 - v32" "dtmf 25 150 - v32" \
          "dtmf 40 50 - v22" "pulse 25 -150 - v22" "blind 30 100 - v22" \
@@ -110,8 +137,15 @@ echo "== USB modem build: AT commands (read back with PicoLink's own parsers)"
 r=$($B/test_atmodem | tail -1); echo "  $r"; [ "$r" = PASS ] || fail=1
 echo "== USB modem build: host + AT + line + PWM/ADC + no-hybrid line + Dreamcast"
 for a in "dreampi v32 40 50" "picolink v32 40 -50" "dreampi v32 30 100" "dreampi v22 30 -100" \
-         "picolink v22 40 100" "dreampi v32 35 -100 pulse"; do
+         "picolink v22 40 100" "dreampi v32 35 -100 pulse" \
+         "dreampi v34 40 50" "picolink v34 40 -50" "dreampi v34 40 -25" "dreampi v34 30 -100" "dreampi v34 25 100"; do
   o=$($B/test_usbmodem $a); r=$(echo "$o" | tail -1); c=$(echo "$o" | grep -o "CONNECT [0-9]*," | head -1)
+  echo "  $a: $r ${c%,}"; [ "$r" = PASS ] || fail=1
+done
+
+echo "== USB modem build, V.34 with 4000 bytes echoed through the host (catches rare bit errors)"
+for a in "dreampi v34 40 0" "dreampi v34 40 50" "picolink v34 35 -200"; do
+  o=$(LONGPAY=1 $B/test_usbmodem $a); r=$(echo "$o" | tail -1); c=$(echo "$o" | grep -o "CONNECT [0-9]*," | head -1)
   echo "  $a: $r ${c%,}"; [ "$r" = PASS ] || fail=1
 done
 

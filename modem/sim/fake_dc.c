@@ -1,11 +1,12 @@
 #include "fake_dc.h"
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 long dc_now;
 
 /* ---------------- fake Dreamcast ---------------- */
-bool dc_in_data(dc_t *d) { return d->use32 ? d->m32.state == V32_DATA : d->m.state == V22_DATA; }
+bool dc_in_data(dc_t *d) { return d->use34 ? d->m34.state == V34_DATA : d->use32 ? d->m32.state == V32_DATA : d->m.state == V22_DATA; }
 
 static int dc_get_byte(void *u)
 {
@@ -53,13 +54,31 @@ static void dc_modem_process(dc_t *d, const int16_t *rx, int16_t *tx, int n)
         if (d->v8.state == V8_DONE) {
             if (!d->quiet) printf("  %7.3f s  [DC]   V.8 selected %s\n", dc_now / 8000.0, v8_mod_name(d->v8.selected));
             d->v8_done = true;
+            d->use34 = d->v8.selected == V8_MOD_V34;
             d->use32 = d->v8.selected == V8_MOD_V32;
-            if (d->use32) v32_start(&d->m32);
+            if (d->use34) v34_start(&d->m34);
+            else if (d->use32) v32_start(&d->m32);
             else { v22_start(&d->m); }
         }
         return;
     }
-    if (d->use32) v32_process(&d->m32, rx, tx, n); else v22_process(&d->m, rx, tx, n);
+    if (d->use34) v34_process(&d->m34, rx, tx, n);
+    else if (d->use32) v32_process(&d->m32, rx, tx, n); else v22_process(&d->m, rx, tx, n);
+}
+
+static void dc_log34(void *u, const char *msg)
+{
+    dc_t *d = u;
+    if (!d->quiet && getenv("DCLOG")) printf("  %7.3f s  [DC]   %s\n", dc_now / 8000.0, msg);
+}
+
+static void dc_status34(void *u, v34_state_t s, int rate)
+{
+    dc_t *d = u;
+    if (s == V34_DATA) {
+        d->connected_rate = rate;
+        if (!d->quiet) printf("  %7.3f s  [DC]   modem CONNECT %d (V.34)\n", dc_now / 8000.0, rate);
+    } else if (s == V34_FAILED && !d->quiet) printf("  %7.3f s  [DC]   V.34 failed: %s\n", dc_now / 8000.0, d->m34.why);
 }
 
 void dc_configure(dc_t *d, bool use32, int v32_rates, int v22_max_rate)
@@ -71,6 +90,22 @@ void dc_configure(dc_t *d, bool use32, int v32_rates, int v22_max_rate)
     v22_config_t c22 = d->m.cfg;
     c22.max_rate = v22_max_rate;
     v22_init(&d->m, &c22);
+    d->use_v8 = false;
+    d->use34 = false;
+}
+
+/* V.34 through V.8 (only V.34 offered), the caller's rates limited to min..max */
+void dc_configure_v34(dc_t *d, int min_rate, int max_rate)
+{
+    v8_config_t v8c = d->v8.cfg;
+    v8c.modulations = V8_MOD_V34;
+    v8_init(&d->v8, &v8c);
+    v34_config_t c34 = d->m34.cfg;
+    c34.min_rate = min_rate;
+    c34.max_rate = max_rate;
+    v34_init(&d->m34, &c34);
+    d->use_v8 = true;
+    d->v8_done = false;
 }
 
 void dc_hangup(dc_t *d)
@@ -79,6 +114,7 @@ void dc_hangup(dc_t *d)
     d->st = DC_DONE;
     v32_stop(&d->m32);
     v22_stop(&d->m);
+    v34_stop(&d->m34);
 }
 
 void dc_init(dc_t *d, int mode, bool use32, bool use_v8)
@@ -101,6 +137,9 @@ void dc_init(dc_t *d, int mode, bool use32, bool use_v8)
     d->use_v8 = use_v8;
     v8_config_t v8c = { .role = V8_CALL, .modulations = V8_MOD_V34 | V8_MOD_V32 | V8_MOD_V22, .tx_dbfs = -10.0f, .lapm = true };
     v8_init(&d->v8, &v8c);
+    v34_config_t c34 = { .role = V34_CALL, .min_rate = 2400, .max_rate = 33600, .tx_dbfs = getenv("DCTXDB") ? (float)atof(getenv("DCTXDB")) : -10.0f, .echo_bulk = -1,
+                         .p1_silence_ms = 0, .get_bit = dc_get_bit, .put_bit = dc_put_bit, .status = dc_status34, .log = dc_log34, .user = d };
+    v34_init(&d->m34, &c34);
     d->hold_ms = 1000;
     d->dial_dbfs = -8.0f;
     d->dt_ratio = 0.6f;

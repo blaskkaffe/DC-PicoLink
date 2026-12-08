@@ -17,7 +17,8 @@ typedef struct {
     tonegen_t gen;
     v22_t m;
     v32_t m32;
-    bool use32;
+    v34_t m34;
+    bool use32, use34;
     bool use_v8, v8_done;
     v8_t v8;
     async_tx_t atx;
@@ -45,5 +46,6 @@ void dc_run(dc_t *d, const int16_t *rx, int16_t *tx, int n);
 bool dc_in_data(dc_t *d);
 /* modulation and rates the fake Dreamcast's modem offers (after dc_init) */
 void dc_configure(dc_t *d, bool use32, int v32_rates, int v22_max_rate);
+void dc_configure_v34(dc_t *d, int min_rate, int max_rate);
 void dc_hangup(dc_t *d);
 #endif

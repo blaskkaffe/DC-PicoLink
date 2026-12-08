@@ -18,6 +18,7 @@
 
 #include "v22bis.h"
 #include "v32bis.h"
+#include "v34.h"
 #include "v8.h"
 #include "async.h"
 #include "tones.h"
@@ -82,6 +83,7 @@ typedef struct {
 } line_config_t;
 
 #define LINE_FIFO_SIZE 2048
+#define LINE_V34_BACKOFF_DB 4.0f      /* V.34 is sent this much below tx_dbfs (headroom for its peaks) */
 #define LINE_MAX_NUMBER 32
 
 typedef struct {
@@ -104,7 +106,8 @@ typedef struct {
     dtmf_rx_t dtmf;
     v22_t modem;                /* V.22bis */
     v32_t v32;                  /* V.32bis */
-    int modulation;             /* 0 = none, 22 = V.22bis, 32 = V.32bis */
+    v34_t v34;                  /* V.34 */
+    int modulation;             /* 0 = none, 22 = V.22bis, 32 = V.32bis, 34 = V.34 */
     v32_state_t v32_prev;       /* last V.32 state before a failure */
     bool v32_failed;
     anstone_t ans;

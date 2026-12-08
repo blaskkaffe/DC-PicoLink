@@ -11,7 +11,7 @@
  * output, 0.61 of the Dreamcast's). The ADC sits at mid-rail behind a 22k / 100k+100k divider
  * (x0.69), 12 bits with 2 LSB rms noise at 480 kHz.
  *
- * usage: test_usbmodem [dreampi|picolink] [v32|v22] [snr_db] [ppm] [dtmf|pulse]
+ * usage: test_usbmodem [dreampi|picolink] [v34|v32|v22] [snr_db] [ppm] [dtmf|pulse]
  */
 #include "../lib/atmodem.h"
 #include "line_model.h"
@@ -45,7 +45,7 @@ static void at_dcd(void *u, bool on) { (void)u; if (on != dcd_now) dcd_changes++
 
 static uint8_t to_modem[1 << 16];
 static int nto;
-static void host_send(const void *p, int n) { memcpy(to_modem + nto, p, n); nto += n; }
+static void host_send(const void *p, int n) { if (n <= 0 || nto + n > (int)sizeof to_modem) return; memcpy(to_modem + nto, p, (size_t)n); nto += n; }
 static void host_cmd(const char *c) { host_send(c, (int)strlen(c)); host_send("\r\n", 2); printf("  %7.3f s  [HOST] %s\n", now / 8000.0, c); }
 static void host_flush(void)
 {
@@ -93,6 +93,7 @@ static int ndig;
 static long last_digit;
 static uint32_t tone_i;
 static int echoed;
+static char host_got[8192]; static int host_ngot;   /* what the host received in data mode (LONGPAY) */
 static bool picolink;
 static int connect_rate;
 static bool saw_no_carrier;
@@ -200,6 +201,7 @@ static void host_run(void)
             for (int k = 1; k < (int)sizeof nc - 1 && k <= nfrom; k++)
                 if (!memcmp(from_modem + nfrom - k, nc, k)) keep = k;
             host_send(from_modem, nfrom - keep); echoed += nfrom - keep;
+            for (int i = 0; i < nfrom - keep && host_ngot < (int)sizeof host_got; i++) host_got[host_ngot++] = (char)from_modem[i];
             memmove(from_modem, from_modem + nfrom - keep, keep); nfrom = keep;
         }
         if (timeout(60)) { printf("FAIL host: the call did not end\n"); fails++; next(H_DONE); }
@@ -231,6 +233,7 @@ int main(int argc, char **argv)
 {
     picolink = argc > 1 && !strcmp(argv[1], "picolink");
     bool use32 = !(argc > 2 && !strcmp(argv[2], "v22"));
+    bool use34 = argc > 2 && !strcmp(argv[2], "v34");
     float snr = argc > 3 ? (float)atof(argv[3]) : 40;
     float ppm = argc > 4 ? (float)atof(argv[4]) : 50;
     int dmode = argc > 5 && !strcmp(argv[5], "pulse") ? 1 : 0;
@@ -239,18 +242,25 @@ int main(int argc, char **argv)
     line_config_t cfg;
     line_config_defaults(&cfg);
     cfg.host_control = true;
-    cfg.tx_dbfs = -6.0f;
+    cfg.tx_dbfs = getenv("LTXDB") ? (float)atof(getenv("LTXDB")) : -6.0f;
     cfg.event = on_event;
+    if (use34) { cfg.v34_enable = true; cfg.v8_enable = true; }
     line_init(&line, &cfg);
     atm_io_t io = { .write = at_write, .set_dcd = at_dcd };
     atm_init(&at, &line, &io, "RP2350 soft modem");
 
     static dc_t dc;
-    dc_init(&dc, dmode, use32, false);
+    dc_init(&dc, dmode, use32, use34);
     dc.number = "0311";                    /* a DreamPi-style number */
     dc.hold_ms = 22000;                    /* a few seconds of data after CONNECT */
     tonedet_init(&dc.dt, 440.0f, 160);     /* the host's dial tone is 350 + 440 Hz */
     dc.dt_ratio = 0.3f;
+    if (getenv("LONGPAY")) {                  /* a long payload: printable, aperiodic, echoed by the host */
+        static char big[4001];
+        for (int i = 0; i < 4000; i++) big[i] = (char)(' ' + (i * 37 + (i >> 7) * 11) % 95);
+        big[4000] = 0;
+        dc.payload = big;
+    }
 
     static line_model_t lm;
     lm_init(&lm, snr, ppm);
@@ -266,13 +276,26 @@ int main(int argc, char **argv)
     }
 
     int plen = (int)strlen(dc.payload);
+    if (getenv("DUMPGOT")) {
+        printf("got: ");
+        for (int i = 0; i < dc.ngot && i < 200; i++) printf("%02x", (uint8_t)dc.got[i]);
+        printf("\n");
+    }
     bool echo_ok = dc.ngot >= plen && !memcmp(dc.got, dc.payload, plen);
+    if (getenv("LONGPAY")) {
+        int wrong = 0, first = -1;
+        for (int i = 0; i < plen && i < dc.ngot; i++) if (dc.got[i] != dc.payload[i]) { wrong++; if (first < 0) first = i; }
+        printf("long payload: %d of %d bytes back, %d differ (first at %d)\n", dc.ngot, plen, wrong, first);
+        FILE *f = fopen("/tmp/dcm_longpay.got", "wb"); if (f) { fwrite(dc.got, 1, dc.ngot, f); fclose(f); }
+        f = fopen("/tmp/dcm_longpay.host", "wb"); if (f) { fwrite(host_got, 1, host_ngot, f); fclose(f); }
+        f = fopen("/tmp/dcm_longpay.sent", "wb"); if (f) { fwrite(dc.payload, 1, plen, f); fclose(f); }
+    }
     bool num_ok = !strcmp(digits, dc.number);
     printf("ADC peak %.0f counts of 2048\n", lm.adc_peak);
     printf("number %s (%s), CONNECT %d, payload back %d/%d %s, NO CARRIER %s, DCD on in call %s and off after %s\n",
            digits, num_ok ? "ok" : "WRONG", connect_rate, dc.ngot, plen, echo_ok ? "match" : "MISMATCH",
            saw_no_carrier ? "yes" : "no", dcd_was_on ? "yes" : "no", !dcd_now ? "yes" : "no");
-    bool ok = !fails && num_ok && connect_rate >= (use32 ? 4800 : 1200) && echo_ok && saw_no_carrier && dcd_was_on && !dcd_now && hs == H_DONE;
+    bool ok = !fails && num_ok && connect_rate >= (use34 ? 2400 : use32 ? 4800 : 1200) && echo_ok && saw_no_carrier && dcd_was_on && !dcd_now && hs == H_DONE;
     printf("%s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
 }

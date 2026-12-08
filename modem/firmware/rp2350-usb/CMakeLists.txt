@@ -23,6 +23,9 @@ add_executable(dcmodem_usb
     ${DCM_LIB}/echo.c
     ${DCM_LIB}/fsk.c
     ${DCM_LIB}/v8.c
+    ${DCM_LIB}/v34_info.c
+    ${DCM_LIB}/v34_data.c
+    ${DCM_LIB}/v34.c
     ${DCM_LIB}/linectl.c
     ${DCM_LIB}/pwmfe.c
     ${DCM_LIB}/atmodem.c

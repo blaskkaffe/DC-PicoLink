@@ -17,7 +17,6 @@
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
-#include <stdlib.h>
 
 #define FS          8000
 #define BAUD        2400
@@ -27,6 +26,9 @@
 #define TH          (8000.0f / (2.0f * BAUD))
 #define MS(x)       ((long)(x) * FS / 1000)
 #define SYMS(x)     ((long)(x) * 10 / 3)          /* symbols -> samples (approximately) */
+#define PP_ALIGN    12                            /* PP symbols used to align PP */
+float v34_ec_mu_data = 0.00002f;                    /* echo canceller step in data mode (tests may change it): the far signal is noise to its adaptation, 0.0005 cost 4-5 dB of MSE in 20 s */
+float v34_eq_mu_data = 0.02f;                       /* equalizer step in data mode (tests may change it): the far signal is noise to its adaptation, 0.0005 cost 4-5 dB of MSE in 20 s */
 #define AGC_TARGET  2.0f                          /* power of point 0 = (1,1) */
 
 /* steps */
@@ -218,8 +220,9 @@ static void tone_detect(v34_t *m, float x)
     cf_t z = cf_make(m->det_re, m->det_im);
     float p = cf_pow(z) * (2.0f / 40.0f) / 40.0f, pn = (m->noise_re * m->noise_re + m->noise_im * m->noise_im) * (2.0f / 40.0f) / 40.0f;
     float e = m->det_e / 40.0f;
-    bool on = p > 0.25f * e && p > 8.0f * pn && p > 2000.0f;
-    if (getenv("V34DBG") && m->elapsed < 4000) fprintf(stderr, "%s t=%ld p=%.0f e=%.0f pn=%.0f on=%d\n", answerer(m) ? "A" : "C", m->elapsed, (double)p, (double)e, (double)pn, on);
+    /* the tone against a neighbouring bin (our own tone and guard tone fall on other bins of the
+     * 40-sample block: without a hybrid they come back as loud as the far tone) */
+    bool on = p > 0.02f * e && p > 8.0f * pn && p > 2000.0f;
     /* a reversal makes the block it falls in weak: compare with the last good block, and let
      * one weak block pass without losing the tone */
     if (on && m->tone_blocks > 2 && m->tone_miss <= 1) {
@@ -301,7 +304,9 @@ static float lp_snr(v34_t *m)
 static int rate_for_snr(float snr)
 {
     int r = 0;
-    for (int b = 1; b <= 9; b++) if (snr >= 3.0f * (float)b + 4.0f) r = 2400 * b;
+    /* each step of 2400 bit/s doubles the constellation (3 dB); 10 dB on top keeps the data
+     * mode MSE about 11 dB below point 0 of the data grid, where the Viterbi makes no errors */
+    for (int b = 1; b <= 9; b++) if (snr >= 3.0f * (float)b + 10.0f) r = 2400 * b;
     return r;
 }
 
@@ -366,8 +371,15 @@ static void build_mp(v34_t *m)
 {
     uint8_t *b = m->tx_bits;
     int n = 0;
-    int rx_max = rate_for_snr(10.0f * log10f(AGC_TARGET / (m->train_mse + 1e-9f)));
+    /* phase 3 TRN arrives while our transmitter is quiet; the far end's phase 4 TRN overlaps
+     * ours, so its MSE also holds what our echo canceller leaves, as in data mode */
+    float mse = m->train_mse;
+    if (m->p4_n > 200 && m->p4_mse > mse) mse = m->p4_mse;
+    int rx_max = rate_for_snr(10.0f * log10f(AGC_TARGET / (mse + 1e-9f)));
     if (rx_max > max_rate_ours(m)) rx_max = max_rate_ours(m);
+    if (!m->my_ca) logf_(m, "training: MSE %.1f dB below point 0 (%.1f dB with both sending), offer up to %d bit/s",
+                         (double)(10.0f * log10f(AGC_TARGET / (m->train_mse + 1e-9f))),
+                         (double)(10.0f * log10f(AGC_TARGET / (m->p4_mse + 1e-9f))), rx_max);
     if (rx_max < 2400) rx_max = 2400;
     int tx_max = max_rate_ours(m);
     if (m->my_ca) { rx_max = answerer(m) ? m->my_ca : m->my_ac; }   /* the same values in every MP */
@@ -590,13 +602,17 @@ static void rx_symbol(v34_t *m)
         int r = nearest4(zr);
         dec = pt_rot(0, r);
         /* S -> S-bar: the point two symbols back differs by 180 degrees */
-        if (m->rx_count > 24) {
+        /* both of the first two S-bar symbols turn by 180 degrees against S: a single noisy
+         * symbol must not start PP early */
+        if (m->rx_count > 24 && !m->sbar_seen) {
             cf_t c = cf_mulconj(zr, m->s_hist[1]);
-            if (c.re < -0.5f * AGC_TARGET && !m->sbar_seen) {
-                m->sbar_seen = true;
-                m->rx_count = 1;                    /* this is S-bar symbol 1 */
-                logf_(m, "S -> S-bar seen");
-            }
+            if (c.re < -0.5f * AGC_TARGET) {
+                if (++m->sbar_run == 2) {
+                    m->sbar_seen = true;
+                    m->rx_count = 2;                /* this is S-bar symbol 2 */
+                    logf_(m, "S -> S-bar seen");
+                }
+            } else m->sbar_run = 0;
         }
         m->s_hist[1] = m->s_hist[0];
         m->s_hist[0] = zr;
@@ -604,22 +620,37 @@ static void rx_symbol(v34_t *m)
         break;
     }
     case RX_PP: {
-        cf_t ref = pp_point(m->rx_count - 1);
-        if (m->rx_count == 1) {
-            /* resolve the 90-degree ambiguity of the S-trained loops on the known PP */
-            float best = -1e30f;
-            int bq = 0;
-            for (int q = 0; q < 4; q++) {
-                cf_t rr = cf_mulconj(zr, cf_make(cosf(q * DCM_PI / 2), sinf(q * DCM_PI / 2)));
-                float s = rr.re * ref.re + rr.im * ref.im;
-                if (s > best) { best = s; bq = q; }
+        /* the first PP_ALIGN symbols are only collected (no adaptation); then the offset of the
+         * S-bar count (+-2 symbols) and the 90-degree ambiguity of the S-trained loops are
+         * resolved together against the known PP sequence (period 48) */
+        if (m->rx_count <= PP_ALIGN) {
+            m->pp_buf[m->rx_count - 1] = zr;
+            dec = zr;
+            if (m->rx_count == PP_ALIGN) {
+                float best = -1e30f;
+                int bq = 0, bo = 0;
+                for (int o = -2; o <= 2; o++)
+                    for (int q = 0; q < 4; q++) {
+                        cf_t qr = cf_make(cosf(q * DCM_PI / 2), sinf(q * DCM_PI / 2));
+                        float sc = 0;
+                        for (int i = 0; i < PP_ALIGN; i++) {
+                            cf_t rr = cf_mulconj(m->pp_buf[i], qr);
+                            cf_t ref = pp_point((i + o + 48) % 48);
+                            sc += rr.re * ref.re + rr.im * ref.im;
+                        }
+                        if (sc > best) { best = sc; bq = q; bo = o; }
+                    }
+                m->theta += (float)bq * DCM_PI / 2;
+                rot = cf_make(cosf(m->theta), sinf(m->theta));
+                zr = cf_mulconj(z, rot);
+                m->pp_off = bo;
+                if (bo) logf_(m, "PP: S-bar count corrected by %d", bo);
             }
-            m->theta += (float)bq * DCM_PI / 2;
-            rot = cf_make(cosf(m->theta), sinf(m->theta));
-            zr = cf_mulconj(z, rot);
+            break;
         }
+        cf_t ref = pp_point((m->rx_count - 1 + m->pp_off + 48) % 48);
         dec = ref;
-        if (m->rx_count >= 288) { m->rx_mode = RX_TRN; m->rx_count = 0; m->rx_shift = 0; m->rx_trained = true; }
+        if (m->rx_count + m->pp_off >= 288) { m->rx_mode = RX_TRN; m->rx_count = 0; m->rx_shift = 0; m->rx_trained = true; }
         break;
     }
     case RX_TRN: {
@@ -644,10 +675,14 @@ static void rx_symbol(v34_t *m)
         m->rx_z = r;
         rx_bit(m, v34_descramble(&m->rx_scr, I & 1));
         rx_bit(m, v34_descramble(&m->rx_scr, I >> 1));
+        if (m->state == V34_P4 && m->rx_mode == RX_MP && m->tx_qam && m->mp_n == 0 && ++m->p4_cnt > 64) {
+            m->p4_mse = m->p4_n++ ? m->p4_mse + (m->mse - m->p4_mse) * 0.01f : m->mse;
+        }
         if (m->rx_mode == RX_J && m->jd_seen && m->state == V34_P4) { m->rx_mode = RX_MP; m->ones_run = 0; m->mp_n = 0; }
         if (m->far_e && m->rx_mode == RX_MP) {
             /* E ends on this symbol: B1 follows at the data rate */
             if (!m->rate) choose_rate(m);
+            if (!m->rate) { fail(m, "no data rate both ends allow"); break; }
             start_data_rx(m);
             v34_dec_start_b1(&m->dec);
             m->rx_mode = RX_DATA;
@@ -684,7 +719,7 @@ static void rx_symbol(v34_t *m)
     if (adapt) {
         float xin = 0;
         for (int i = 0; i < V34_EQ_TAPS; i++) xin += cf_pow(m->eq_in[i]);
-        float mu = (m->rx_mode == RX_PP ? 0.4f : m->rx_mode == RX_DATA ? 0.02f : 0.1f) / (xin + 1e-3f);
+        float mu = (m->rx_mode == RX_PP ? 0.4f : m->rx_mode == RX_DATA ? v34_eq_mu_data : 0.1f) / (xin + 1e-3f);
         if (m->symbols < V34_EQ_TAPS / 2) mu = 0;
         cf_t e2 = cf_scale(cf_mul(err, rot), mu);
         for (int i = 0; i < V34_EQ_TAPS; i++) m->eq[i] = cf_add(m->eq[i], cf_mulconj(e2, m->eq_in[i]));
@@ -736,13 +771,16 @@ static void rx_sample(v34_t *m, float x)
         /* S arrives: energy well above the floor for 10 ms. The first time the receiver starts
          * from scratch; later (phase 4) it keeps its equalizer and timing, which kept running */
         /* noise floor: follows the power down quickly and up slowly */
-        m->floor_pow += (m->mf_pow - m->floor_pow) * (m->mf_pow < m->floor_pow ? (1.0f / 64.0f) : (1.0f / 32768.0f));
+        /* the matched filter does not run in phase 2: for the first 16 ms its power is still
+         * settling and the floor simply follows it */
+        if (m->floor_warm < MS(16)) { m->floor_warm++; m->floor_pow = m->mf_pow + 1.0f; }
+        else m->floor_pow += (m->mf_pow - m->floor_pow) * (m->mf_pow < m->floor_pow ? (1.0f / 64.0f) : (1.0f / 32768.0f));
         m->rx_count = (m->mf_pow > 2.0e4f && m->mf_pow > 30.0f * m->floor_pow) ? m->rx_count + 1 : 0;
         if (m->rx_count > 80) {
             if (!m->rx_trained) rx_restart(m, RX_S);
-            else { m->rx_mode = RX_S; m->rx_count = 0; m->carrier = true; m->carrier_off = 0; m->agc_fast = 0; m->ref_pow = m->mf_pow; }
+            else { m->rx_mode = RX_S; m->rx_count = 0; m->sbar_run = 0; m->pp_off = 0; m->carrier = true; m->carrier_off = 0; m->agc_fast = 0; m->ref_pow = m->mf_pow; }
             m->s_seen = true;
-            logf_(m, "S detected");
+            logf_(m, "S detected (power %.0f, floor %.0f)", (double)m->mf_pow, (double)m->floor_pow);
         }
         if (!m->rx_trained) return;
     }
@@ -827,7 +865,7 @@ static void choose_rate(v34_t *m)
         if (r > m->far_max_ca || r > m->far_max_ac || r > m->my_ca || r > m->my_ac) continue;
         best = r;
     }
-    m->rate = best ? best : 2400;
+    m->rate = best;
 }
 
 static void start_data_tx(v34_t *m)
@@ -874,6 +912,7 @@ static void p3_begin(v34_t *m)
     m->rx_mode = answerer(m) ? RX_OFF : RX_WAIT_S;
     m->rx_count = 0;
     m->floor_pow = m->mf_pow + 1.0f;
+    m->floor_warm = 0;
     m->s_seen = m->sbar_seen = m->j_seen = m->jd_seen = false;
     step(m, P3_SIL);
 }
@@ -894,7 +933,7 @@ static void ec_control(v34_t *m)
         m->ec_trained = true;
         logf_(m, "echo canceller trained: %.1f dB", (double)ec_erle_db(&m->ec));
     } else if (m->state == V34_DATA && m->ec_trained) {
-        ec_set_mu(&m->ec, 0.0005f);
+        ec_set_mu(&m->ec, v34_ec_mu_data);
     }
 }
 
@@ -969,6 +1008,7 @@ static void state_tick(v34_t *m)
             if (m->mp_acked_tx) m->mp_sent++;
             if (m->mp_sent >= 1 && (m->far_mp_ack || m->far_e)) {
                 if (!m->rate) choose_rate(m);
+                if (!m->rate) { fail(m, "no data rate both ends allow"); break; }
                 load_bits(m, "11111111111111111111", 0);   /* E: 20 ones */
                 m->tx_kind = TK_E;
                 step(m, P4_E);
@@ -995,6 +1035,11 @@ static void state_tick(v34_t *m)
         break;
     case D_RUN:
         if (m->state != V34_DATA && m->rx_mode == RX_DATA && m->dec.frames >= (uint32_t)m->dec.p.P + 2) set_state(m, V34_DATA);
+        if (m->state == V34_DATA && m->t % MS(5000) == 0 && m->t > 0) {
+            logf_(m, "data: MSE %.1f dB below point 0, %u of %u frames bad",
+                  (double)(10.0f * log10f(AGC_TARGET / (m->dec.mse + 1e-9f))),
+                  (unsigned)m->dec.bad_frames, (unsigned)m->dec.frames);
+        }
         break;
     default:
         break;
@@ -1013,7 +1058,7 @@ static void p2_tick(v34_t *m, float rx)
     switch (m->step) {
     /* ---------------- answer ---------------- */
     case A2_SIL:
-        if (t >= MS(75)) { send_info(m, 0); step(m, A2_INFO0); }
+        if (t >= MS(m->cfg.p1_silence_ms)) { send_info(m, 0); step(m, A2_INFO0); }
         break;
     case A2_INFO0:
         if (m->ipos >= m->inbits && t > MS(10)) { send_tone(m); step(m, A2_TONE); }
@@ -1096,7 +1141,7 @@ static void p2_tick(v34_t *m, float rx)
 
     /* ---------------- call ---------------- */
     case C2_SIL:
-        if (t >= MS(75)) { send_info(m, 0); step(m, C2_INFO0); }
+        if (t >= MS(m->cfg.p1_silence_ms)) { send_info(m, 0); step(m, C2_INFO0); }
         break;
     case C2_INFO0:
         if (m->ipos >= m->inbits && t > MS(10)) { send_tone(m); m->rev_count = 0; step(m, C2_TONE); }

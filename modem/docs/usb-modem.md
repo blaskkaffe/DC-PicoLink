@@ -155,16 +155,49 @@ the voltage at TIP on-hook and off-hook. If the rate stays below 9600 or trainin
 those numbers show where: the ADC level and training MSE for the receive side, and the
 Dreamcast's own rate choice for the transmit side. The codec build is the fallback for either.
 
+## V.34
+
+V.34 is off unless the host asks for it, so DreamPi and PicoLink get V.32bis as before:
+
+```
+AT+MS=V34,0,2400,9600      V.34 only, 2400 to 9600 bit/s (V.8 is switched on with it)
+AT+MS=V34                  V.34 up to the line's limit
+AT+MS?                     the current setting
+```
+
+Testing order: `tools/linetest.py` with a USB modem as the caller, from the slowest step up
+(docs/linetest.md). Each V.34 step pins both modems to one rate, so a failure says which rate
+the line or the code can't hold.
+
+What this stage does:
+- Phase 2 (INFO frames, tones A/B, round-trip delay, line probing), Phase 3 and 4 training
+  (S, PP, TRN, J, MP, E) and the data mode (shell mapping, 16-state trellis, precoder).
+- 2400 baud both ways. Each modem offers the highest rate its receiver measured while both
+  sides were sending (the far end's Phase 4 TRN arrives while our own TRN goes out, so the
+  echo canceller's leftover is in the number). With no rate both ends allow, the call ends.
+- V.34 is sent 4 dB below the V.32bis level (`LINE_V34_BACKOFF_DB`). Its peaks clipped in the
+  PWM at the V.32bis level and caused rare bursts of bit errors.
+
+In simulation (`make test`):
+- Loopback, 2400 baud: 21600 at 40 dB SNR, falling to 4800 at 15 dB, no frame errors, ±200 ppm.
+- 30 s of continuous data both ways, byte-exact, at 21600 and 14400.
+- Through the AT layer, the PWM/ADC models and the no-hybrid line: 16800 to 19200 at 40 dB,
+  4000 bytes echoed by the host without an error.
+- Virtual bench (`sim/linetest_sim.sh`): linetest's V.34 steps pass from 2400 to 16800.
+
+The status lines show the numbers to send back:
+- `training: MSE ... dB below point 0 (... dB with both sending), offer up to ... bit/s`;
+- `data: MSE ... dB below point 0, n of m frames bad`, every 5 s during the call.
+
+The open spec questions are in docs/spec-verify.md ("V.34 start-up and data mode"). A real
+modem settles them: if training passes but the data is wrong from the first byte, try the
+build switch `-DV34_Y0_SPANDSP` first.
+
 ## What is not done yet
 
-- **V.34 (33.6k), the goal of this build.** V.8 and the V.34 INFO frames exist
-  (lib/v8.c, lib/v34_info.c). Still to do, in order:
-  1. Tones A/B and line probing.
-  2. Phase 3/4 training.
-  3. The data mode: shell mapping, 16-state trellis, precoding.
-
-  The plan is in docs/milestone3-v34-plan.md. This front end's simulated ~65 dB is above
-  the roughly 40 dB V.34 needs at 33.6k; the hardware measurements will tell.
+- **V.34 above 21600 bit/s.** V.34 is in, at 2400 baud both ways (2400 to 21600 bit/s); see
+  "V.34" below. 24000 to 33600 need the higher symbol rates (2743 to 3429 baud), and long
+  lines want pre-emphasis and power reduction. Retrain and rate renegotiation are not in either.
 - **V.42 error correction** (Milestone 4). The Dreamcast asks for it, and works without it.
 - **Calling out** (`ATD`, XBAND's `ATX1D`) answers NO CARRIER.
 - **The stack version:** this RP2350 also running PicoLink's serial, W5500 and SD firmware,

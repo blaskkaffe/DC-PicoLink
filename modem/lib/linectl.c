@@ -90,10 +90,27 @@ static void glue_status32(void *u, v32_state_t s, int rate)
     }
 }
 
+static void glue_status34(void *u, v34_state_t s, int rate)
+{
+    line_t *l = u;
+    if (s == V34_DATA && l->state == LINE_TRAINING) {
+        set_state(l, LINE_DATA);
+        emit(l, LEV_CONNECT, rate, "V.34");
+    } else if (s == V34_FAILED) {
+        l->host_hangup = true;              /* handled in line_process */
+    }
+}
+
+static void glue_log34(void *u, const char *msg)
+{
+    line_t *l = u;
+    emit(l, LEV_STATE, (int)l->state, msg);
+}
+
 int line_rate(const line_t *l)
 {
     if (l->state != LINE_DATA) return 0;
-    return l->modulation == 32 ? l->v32.rate : l->modem.rate;
+    return l->modulation == 34 ? l->v34.rate : l->modulation == 32 ? l->v32.rate : l->modem.rate;
 }
 
 /* ---------------- call control ---------------- */
@@ -122,6 +139,7 @@ static void end_call(line_t *l, bool signal_disconnect)
 {
     v22_stop(&l->modem);
     v32_stop(&l->v32);
+    v34_stop(&l->v34);
     l->modulation = 0;
     while (spsc_get(&l->to_dc) >= 0) { }   /* we are the consumer of this FIFO */
     if (signal_disconnect) {
@@ -230,9 +248,26 @@ static void modem_setup(line_t *l)
     };
     v32_init(&l->v32, &vc);
     v32_set_clean_tap(&l->v32, l->clean);
+    v34_config_t v34c = {
+        .role = V34_ANSWER,
+        .min_rate = cfg->v34_min_rate,
+        .max_rate = cfg->v34_max_rate,
+        /* V.34's peaks stand about 4 dB higher above its average than V.32bis's: at the
+         * level V.32bis uses they clipped in the PWM and caused bursts of bit errors */
+        .tx_dbfs = cfg->tx_dbfs - LINE_V34_BACKOFF_DB,
+        .echo_bulk = cfg->echo_bulk,
+        .p1_silence_ms = 0,                 /* V.8 has waited its 75 ms already */
+        .get_bit = glue_get_bit,
+        .put_bit = glue_put_bit,
+        .status = glue_status34,
+        .log = glue_log34,
+        .user = l,
+    };
+    v34_init(&l->v34, &v34c);
+    v34_set_clean_tap(&l->v34, l->clean);
     v8_config_t v8c = {
         .role = V8_ANSWER,
-        .modulations = (cfg->v32_enable ? V8_MOD_V32 : 0) | (cfg->v22_enable ? V8_MOD_V22 : 0),   /* V.34: Milestone 3 */
+        .modulations = (cfg->v34_enable ? V8_MOD_V34 : 0) | (cfg->v32_enable ? V8_MOD_V32 : 0) | (cfg->v22_enable ? V8_MOD_V22 : 0),
         .tx_dbfs = cfg->tx_dbfs,
         .lapm = false,
     };
@@ -376,7 +411,7 @@ void line_process(line_t *l, const int16_t *rx, int16_t *tx, int n, bool offhook
         int start = 0;                           /* 32 / 22 = start that modem, -1 = automode */
         if (l->v8_running) {
             v8_process(&l->v8, rx, tx, n);
-            if (l->v8.state == V8_DONE) start = l->v8.selected == V8_MOD_V32 ? 32 : 22;
+            if (l->v8.state == V8_DONE) start = l->v8.selected == V8_MOD_V34 ? 34 : l->v8.selected == V8_MOD_V32 ? 32 : 22;
             else if (l->v8.state == V8_NO_V8 || l->v8.state == V8_FAILED) start = -1;
         } else {
             for (int i = 0; i < n; i++) tx[i] = dsp_sat16(anstone_next(&l->ans));
@@ -388,7 +423,10 @@ void line_process(line_t *l, const int16_t *rx, int16_t *tx, int n, bool offhook
             l->v32_failed = false;
             l->echo_reported = false;
             set_state(l, LINE_TRAINING);
-            if (start == 32 || (start == -1 && l->cfg.v32_enable)) {
+            if (start == 34) {
+                l->modulation = 34;
+                v34_start(&l->v34);
+            } else if (start == 32 || (start == -1 && l->cfg.v32_enable)) {
                 l->modulation = 32;
                 v32_start(&l->v32);
             } else {
@@ -404,7 +442,10 @@ void line_process(line_t *l, const int16_t *rx, int16_t *tx, int n, bool offhook
     case LINE_TRAINING:
     case LINE_DATA: {
         bool carrier;
-        if (l->modulation == 32) {
+        if (l->modulation == 34) {
+            v34_process(&l->v34, rx, tx, n);
+            carrier = v34_has_carrier(&l->v34) || l->v34.state != V34_DATA;
+        } else if (l->modulation == 32) {
             v32_process(&l->v32, rx, tx, n);
             carrier = v32_carrier(&l->v32);
             if (!l->echo_reported && l->v32.ec_delay_measured >= 0) {

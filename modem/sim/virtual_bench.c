@@ -11,7 +11,7 @@
  *   python3 tools/linetest.py --dut <soft> --ref <ref> --to "V.32bis 14400"
  *
  * The reference side understands what linetest.py sends it: ATZ, AT&F, ATE/V/Q/W/X/\N/%C/S,
- * AT+MS=<V22|V22B|V32|V32B>,..., ATDT<digits> (DTMF, blind), ATH, +++ with guard times.
+ * AT+MS=<V22|V22B|V32|V32B|V34>,..., ATDT<digits> (DTMF, blind), ATH, +++ with guard times.
  *
  * usage: virtual_bench [snr_db] [ppm]
  */
@@ -58,6 +58,7 @@ static void on_event(void *u, line_event_t ev, int arg, const char *str)
         fprintf(stderr, "  %8.3f [soft] %s %s\n", now / 8000.0,
                 ev == LEV_DIGIT ? "digit" : ev == LEV_CONNECT ? "CONNECT" : ev == LEV_NO_CARRIER ? "NO CARRIER" : "",
                 ev == LEV_DIGIT ? (char[]){ (char)arg, 0 } : str ? str : "");
+    if (ev == LEV_NO_CARRIER) fprintf(stderr, "  %8.3f [soft] overruns so far: %u\n", now / 8000.0, (unsigned)line.overruns);
     atm_line_event(&at, ev, arg, str);
 }
 
@@ -71,12 +72,12 @@ static int r_txn;
 static uint32_t r_last, r_plus_at;
 static int r_plus;
 static bool r_verbose = true;
-static int ms_mod = 32, ms_v32 = V32_RATE_ALL, ms_v22 = 2400;
+static int ms_mod = 32, ms_v32 = V32_RATE_ALL, ms_v22 = 2400, ms_v34_lo = 2400, ms_v34_hi = 33600;
 static uint32_t dial_at;
 
 static void rsay(const char *s)
 {
-    char b[64];
+    char b[160];
     int n = snprintf(b, sizeof b, "\r\n%s\r\n", s);
     if (write(ref_fd, b, n) < 0) { }
 }
@@ -103,7 +104,8 @@ static void ref_command(char *c)
         sscanf(a + 4, "%7[^,],%d,%d,%d", car, &autom, &lo, &hi);
         static const int r[] = { 4800, 7200, 9600, 12000, 14400 };
         static const int mk[] = { V32_RATE_4800, V32_RATE_7200, V32_RATE_9600, V32_RATE_12000, V32_RATE_14400 };
-        if (!strcmp(car, "V22")) { ms_mod = 22; ms_v22 = 1200; }
+        if (!strcmp(car, "V34")) { ms_mod = 34; ms_v34_lo = lo ? lo : 2400; ms_v34_hi = hi ? hi : 33600; }
+        else if (!strcmp(car, "V22")) { ms_mod = 22; ms_v22 = 1200; }
         else if (!strcmp(car, "V22B")) { ms_mod = 22; ms_v22 = 2400; }
         else if (!strncmp(car, "V32", 3)) {
             ms_mod = 32; ms_v32 = 0;
@@ -115,6 +117,7 @@ static void ref_command(char *c)
     char *d = strchr(a, 'D');
     if (d && (d[1] == 'T' || d[1] == 'P' || isdigit((unsigned char)d[1]))) {
         dc_configure(&dc, ms_mod == 32, ms_v32, ms_v22);
+        if (ms_mod == 34) dc_configure_v34(&dc, ms_v34_lo, ms_v34_hi);
         static char num[32];
         int k = 0;
         for (char *p = d + 1; *p && k < 31; p++) if (isdigit((unsigned char)*p) || *p == '*' || *p == '#') num[k++] = *p;
@@ -129,7 +132,7 @@ static void ref_command(char *c)
     if (strstr(a, "V0")) r_verbose = false;
     if (strstr(a, "V1")) r_verbose = true;
     if (strchr(a, 'Z') || strstr(a, "&F")) { ms_mod = 32; ms_v32 = V32_RATE_ALL; ms_v22 = 2400; dc_hangup(&dc); }
-    if (!strcmp(a, "I3") || !strcmp(a, "+GMM")) { rsay("virtual reference modem (fake Dreamcast's V.32bis/V.22bis)"); }
+    if (!strcmp(a, "I3") || !strcmp(a, "+GMM")) { rsay("virtual reference modem (fake Dreamcast's V.34/V.32bis/V.22bis)"); }
     rsay("OK");
 }
 

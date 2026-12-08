@@ -1,5 +1,38 @@
 # Changes
 
+## V.34 in the USB modem (2400 baud, 2400–21600 bit/s)
+
+- **`lib/v34.c`, `lib/v34_data.c`**: V.34 start-up (phases 2–4) and data mode at 2400 baud
+  both ways. Data path checked against spandsp's tables (130/130).
+- **In the line controller**: V.8 offers V.34 when it is enabled; `AT+MS=V34[,0,min,max]` turns
+  it on (off by default, so DreamPi and PicoLink keep V.32bis until V.34 is tried on hardware).
+- **Rate choice**: each modem offers what its receiver measured during the far end's Phase 4
+  TRN, which overlaps its own (so the echo canceller's leftover counts). Thresholds tightened
+  to keep the data-mode MSE about 13 dB below the innermost point. No common rate: the call
+  ends ("no data rate both ends allow") instead of falling back to 2400 unasked.
+- **V.34 level**: 4 dB below the V.32bis level. At −6 dBFS its peaks clipped in the PWM and
+  gave rare bursts of bit errors that the short tests missed.
+- Fixes found by the longer tests:
+  - The echo canceller adapted at 0.0005 in data mode, where the far signal is noise to it:
+    the MSE rose 4–5 dB within 20 s. Now 0.00002.
+  - The caller's S detector started from a stale noise floor (its matched filter does not run
+    in phase 2) and took line noise above 30 dB SNR for S. The floor now follows the power for
+    the first 16 ms.
+  - S → S-bar needs two 180° symbols in a row; PP finds its own alignment (±2 symbols, four
+    quadrants) over its first 12 symbols.
+  - The INFO receiver's Gardner loop could hang half a symbol off after L1/L2 (INFO1c missed
+    at −50 ppm every time). A continuous square-law estimate now pulls it back.
+  - The calling side of V.8 waited 8 s for ANSam; DreamPi answers about 8 s after the last
+    digit. It now waits 60 s (S7).
+- **Tests** (`make test`): V.34 loopback ladder (rate never rises as SNR falls), rate pinning,
+  30 s byte-exact runs (`LONG=<s>` in `test_v34`), V.34 through the USB/AT path with 4000
+  bytes echoed (`LONGPAY=1` in `test_usbmodem`).
+- **Virtual bench**: the reference modem takes `AT+MS=V34`; linetest's V.34 steps pass from
+  2400 to 16800. linetest reports a connection at another rate than the step pins as FALLBACK.
+- Status lines: `training: MSE ...` with the rate offered, and `data: MSE ..., n of m frames
+  bad` every 5 s.
+- Both RP2350 firmware builds compile with V.34 (USB build: 102 KB flash, 105 KB RAM).
+
 ## USB modem build: RP2350, PWM out, ADC in, no codec
 
 - **`firmware/rp2350-usb`**: the RP2350 is a USB voice modem (TinyUSB CDC-ACM, `cafe:4dc6`)

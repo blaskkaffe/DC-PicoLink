@@ -2,6 +2,23 @@
 
 Newest first. "Done" is what actually happened; "To do" is what is still open.
 
+## 2026-12-08 (later): `experimental-modem`: V.34 at 2400 baud in the USB modem
+
+**Done**
+- V.34 start-up (phases 2–4) and data mode at 2400 baud both ways, 2400–21600 bit/s (`modem/lib/v34.c`, `modem/lib/v34_data.c`); the data path is checked against spandsp's tables.
+- Wired into the line controller and the AT layer: `AT+MS=V34[,0,min,max]` turns it on; off by default, so DreamPi and PicoLink keep V.32bis.
+- Tested in simulation: loopback 21600 at 40 dB down to 4800 at 15 dB; 30 s byte-exact runs; through the USB/AT path with the PWM/ADC models and the no-hybrid line (16800–19200); linetest's V.34 steps on the virtual bench pass from 2400 to 16800.
+- Longer tests found four real faults, now fixed: echo canceller adaptation in data mode, the PWM clipping V.34 peaks, a false S detection on noisy lines, and the INFO receiver's timing hanging after line probing.
+- Both RP2350 firmware builds compile with V.34.
+
+**Limits**
+- Not run on hardware or against a real modem. The start-up signals were read from the V.34 text without its figures; open items are in `modem/docs/spec-verify.md`.
+- 24000–33600 need symbol rates above 2400 baud; no pre-emphasis, power reduction or retrain yet.
+
+**To do**
+- On hardware: `tools/linetest.py` with a USB modem as the caller, from V.22 1200 up; then the V.34 steps.
+- Higher symbol rates once 2400 baud works against a real modem.
+
 ## 2026-12-08: `experimental-modem`: USB modem build (RP2350, no codec)
 
 **Done**

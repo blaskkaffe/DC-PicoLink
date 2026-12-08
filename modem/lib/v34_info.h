@@ -105,6 +105,9 @@ typedef struct {
     float noise;
     int tacq_n;
     cf_t tacq;
+    uint32_t tph, tinc;       /* baud-rate phase for the continuous timing estimate */
+    cf_t tlk;
+    int slip_n;
     dpsk_put_bit_fn put_bit;
     void *user;
 } dpsk_rx_t;

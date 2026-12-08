@@ -81,6 +81,27 @@ stops in points at the row to check.
 | DPSK | 600 baud, caller 1200 Hz / answerer 2400 Hz, 1 = 180° phase change | verified |
 | Framing in the receiver | sliding window (sync can occur inside a payload) | receiver choice |
 
+## V.34 start-up and data mode (`lib/v34.c`, `lib/v34_data.c`)
+
+The data path (framing, shell mapping, trellis, precoder, scramblers) is checked against
+spandsp's tables by `build/test_v34_data` (130 of 130 cases). The start-up signals were read
+from the V.34 text without its figures, so they wait for a real modem.
+
+| Item | Implemented as | Status |
+| --- | --- | --- |
+| Shell mapping, ring sizes, superconstellation (4Z+1, ties: larger imaginary part first) | as spandsp | verified |
+| Scramblers | GPC (tap 17) for the caller's transmitter, GPA (tap 4) for the answerer's | verified |
+| V0 pattern for J = 7 / J = 8 | 01110111111110 / 0111011111111010, from a 4D index that is a multiple of 2P | verified |
+| Y0 timing in the trellis | Y0 of 4D symbol m from the encoder state at m; spandsp's reading one symbol later is the build switch `-DV34_Y0_SPANDSP` | SPEC-CHECK |
+| Table 13 entry [4][4] | 0, as spandsp (the text we had could also be read as 0001) | SPEC-CHECK |
+| Tone A / B, reversals | 2400 Hz (+ 1800 Hz guard 7 dB down) / 1200 Hz; second reversal 40 ms after the far one | SPEC-CHECK |
+| L1 / L2 | 150 Hz grid, 900, 1200, 1800 and 2400 Hz left out, L1 6 dB above L2 | SPEC-CHECK |
+| S, S-bar, PP | S alternates 0/90°, S-bar 180/270°; PP 288T, period 48 | SPEC-CHECK |
+| J, J′ | 0x0991 (4-point TRN), 0x0D91 (16-point), J′ 0xF991, differential | SPEC-CHECK |
+| MP | type 0, 88 bits, CRC 0x8408 over the information bits without the start bits | SPEC-CHECK |
+| E, B1 | E = 20 ones; B1 = one data frame of scrambled ones, the last of a superframe | SPEC-CHECK |
+| Not implemented | symbol rates above 2400 baud, pre-emphasis 1-10, power reduction, non-linear encoder, retrain | to do |
+
 ## WM8731 (`firmware/rp2350/src/codec_wm8731.c`)
 
 | Register | Value | Meaning |

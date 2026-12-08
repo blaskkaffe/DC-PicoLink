@@ -254,7 +254,13 @@ def run_step(dut, ref, name, ms, args):
     eff = min(r.get("up_bps", 0), r.get("down_bps", 0)) / rate      # 8N1 frames carry at most ~0.8 of the bit rate
     r["efficiency"] = round(eff, 2)
     ok = not r["dropped"] and good >= 4 and eff >= 0.6 and bad <= max(1, good // 1000)
-    r["result"] = "PASS" if ok else "FAIL"
+    # the step pins the reference modem to one rate: a connection at another rate is a fallback
+    want = int(name.split()[-1])
+    # (a modem that reports its serial speed, e.g. CONNECT 115200, is not judged by it)
+    if any(x and x <= 33600 and x != want for x in (r["ref_rate"], r["dut_rate"])):
+        r["fallback"] = True
+        ok = False
+    r["result"] = "PASS" if ok else ("FALLBACK" if r.get("fallback") else "FAIL")
     log(f"  {r}")
     return r
 

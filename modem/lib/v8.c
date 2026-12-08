@@ -227,7 +227,7 @@ void v8_process(v8_t *v, const int16_t *rx, int16_t *tx, int n)
                 fsk_tx_init(&v->fsk_tx, FSK_V21_CH1, v->cfg.tx_dbfs, tx_bit, v);
                 v->same_count = 0;
                 set_state(v, V8_C_CM);
-            } else if (v->t >= MS(8000)) {
+            } else if (v->t >= MS(60000)) {         /* a calling modem waits S7 (up to 60 s) for an answer */
                 set_state(v, V8_NO_V8);
             }
             break;
