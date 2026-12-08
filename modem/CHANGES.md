@@ -185,3 +185,9 @@ The audio tap now also records the echo-cancelled input
 input cannot work for V.32bis: the replayed side's echo canceller does not
 know what the board actually sent, and a residue changes its rate decision.
 The firmware also logs the measured echo delay ("echo delay N").
+
+## V.34 above 2400 baud (2743, 2800, 3000, 3200, 3429)
+- All six symbol rates negotiate, train and carry byte-exact data in loopback (`BAUDMASK=<1|2|4|8|16|32>`, `CHHP`/`CHLP` set the test line's band): 2800 baud 26400 bit/s, 3000 baud 26400, 3200 baud 24000 at 45 dB SNR on a wide line.
+- Enabled by default: 2400, 2743, 2800 baud (`V34_BAUD_DEFAULT`, max 26400 bit/s). From 3000 baud the caller's echo-cancelled receive ("with both sending") loses SNR in simulation, so the rate ended below what 2800 gives; `baud_mask = 63` enables all.
+- 33600 (3429 baud) is not reached: it needs a flat line from about 60 to 3860 Hz and carried only 21600 bit/s in simulation at 60 dB SNR. 3429 baud is offered only when the probe shows a flat band (`lp_flat`).
+- Open: why the caller's EC residual grows with the symbol rate; no retrain if training fails.

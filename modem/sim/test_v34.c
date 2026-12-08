@@ -67,7 +67,7 @@ static void side_init(side_t *s, const char *name, v34_role_t role, int max_rate
     s->payload = payload;
     async_tx_init(&s->atx, src_byte, s);
     async_rx_init(&s->arx, sink_byte, s);
-    v34_config_t c = { .role = role, .min_rate = 2400, .max_rate = max_rate, .tx_dbfs = getenv("TXDB") ? (float)atof(getenv("TXDB")) : -12.0f, .echo_bulk = -1, .p1_silence_ms = 75,
+    v34_config_t c = { .role = role, .min_rate = 2400, .max_rate = max_rate, .tx_dbfs = getenv("TXDB") ? (float)atof(getenv("TXDB")) : -12.0f, .echo_bulk = -1, .baud_mask = getenv("BAUDMASK") ? atoi(getenv("BAUDMASK")) : 0, .p1_silence_ms = 75,
                        .get_bit = get_bit, .put_bit = put_bit, .status = on_status, .log = on_log, .user = s };
     v34_init(&s->m, &c);
 }
@@ -94,6 +94,11 @@ int main(int argc, char **argv)
     channel_t up, down;
     channel_init(&up, 3, snr, ppm, 60, 7);
     channel_init(&down, 3, snr, -ppm, 60, 9);
+    if (getenv("CHLP") || getenv("CHHP")) {            /* band of the line: default 300 Hz high-pass, two 3400 Hz low-passes */
+        float hp = getenv("CHHP") ? (float)atof(getenv("CHHP")) : 300.0f, lp = getenv("CHLP") ? (float)atof(getenv("CHLP")) : 3400.0f;
+        channel_t *ch[2] = { &up, &down };
+        for (int k = 0; k < 2; k++) { if (getenv("CHONLY") && atoi(getenv("CHONLY")) != k) continue; biquad_highpass(&ch[k]->hp, hp, 0.707f); biquad_lowpass(&ch[k]->lp, lp, 0.707f); biquad_lowpass(&ch[k]->lp2, lp, 0.707f); }
+    }
     float echo = powf(10.0f, echo_db / 20.0f);
     v34_start(&a.m);
     v34_start(&c.m);

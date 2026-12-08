@@ -43,11 +43,16 @@ typedef enum {
 
 typedef void (*v34_status_fn)(void *user, v34_state_t state, int rate);
 
+/* default symbol rates: 2400, 2743, 2800 baud. From 3000 baud the caller's echo-cancelled receive loses
+ * SNR in simulation and the rate ends below what 2800 baud gives; baud_mask 63 enables all six (33600) */
+#define V34_BAUD_DEFAULT 0x07
+
 typedef struct {
     v34_role_t role;
     int min_rate, max_rate;          /* data rates we accept (bit/s) */
     float tx_dbfs;                   /* nominal transmit power */
     int echo_bulk;                   /* audio-path delay for the echo canceller, -1 = measure */
+    int baud_mask;                   /* symbol rates we may use, bit s = index s (2400 is always allowed); 0 = V34_BAUD_DEFAULT */
     int p1_silence_ms;               /* silence before INFO0 (75 = end of phase 1; 0 when V.8 already waited) */
     v34_get_bit_fn get_bit;
     v34_put_bit_fn put_bit;
@@ -56,8 +61,8 @@ typedef struct {
     void *user;
 } v34_config_t;
 
-#define V34_TX_SPAN  12
-#define V34_MF_TAPS  53
+#define V34_TX_SPAN  16
+#define V34_MF_TAPS  97
 #define V34_EQ_TAPS  32
 
 typedef struct {
@@ -95,7 +100,10 @@ typedef struct {
     /* L1/L2 analysis */
     float lp_acc[26][2], lp_pow[26], lp_var[26];
     int lp_windows;
+    cf_t lp_x1[26], lp_x2[26];       /* last two L2 window values per tone */
     float lp_snr_db;
+    int cap[6];                      /* bit/s our receiver can take at each symbol rate (probe) */
+    bool cap_hi[6];                  /* and with which carrier */
     float lp_det_re, lp_det_im, lp_noise, lpa_buf[160];
     int lp_det_n, lp_det_hits, lpa_n;
 
@@ -130,7 +138,10 @@ typedef struct {
     int agc_fast;
     bool carrier;
     int carrier_off;
-    cf_t yq[4];
+    cf_t yq[16];                     /* interpolator history (IP_TAPS in v34.c) */
+    float rx_sps;                    /* samples per symbol of the received signal */
+    int mf_taps;
+    float amp;                       /* nominal transmit amplitude (int16 units, rms) */
     float tnext, timing_int;
     int half, tacq_n;
     cf_t tacq, prev_sym, mid;

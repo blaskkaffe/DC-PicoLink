@@ -17,19 +17,25 @@
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #define FS          8000
-#define BAUD        2400
-#define SYM_UNITS   10
-#define SAMPLE_UNITS 3
-#define TX_TAB      (SYM_UNITS * V34_TX_SPAN)
-#define TH          (8000.0f / (2.0f * BAUD))
 #define MS(x)       ((long)(x) * FS / 1000)
-#define SYMS(x)     ((long)(x) * 10 / 3)          /* symbols -> samples (approximately) */
 #define PP_ALIGN    12                            /* PP symbols used to align PP */
 float v34_ec_mu_data = 0.00002f;                    /* echo canceller step in data mode (tests may change it): the far signal is noise to its adaptation, 0.0005 cost 4-5 dB of MSE in 20 s */
-float v34_eq_mu_data = 0.02f;                       /* equalizer step in data mode (tests may change it): the far signal is noise to its adaptation, 0.0005 cost 4-5 dB of MSE in 20 s */
+float v34_eq_mu_data = 0.02f;                       /* equalizer step in data mode (tests may change it) */
 #define AGC_TARGET  2.0f                          /* power of point 0 = (1,1) */
+
+/* Symbol rates: index 0..5 = 2400, 2743, 2800, 3000, 3200, 3429 baud. Every one of them has a
+ * whole number of 8 kHz samples in a whole number of "grid units": a symbol is geo_sym units,
+ * a sample geo_smp units (2400 baud: 10 and 3, the 24 kHz grid of v32bis.c). */
+#define NSR         6
+static const int geo_sym[NSR] = { 10, 35, 20, 8, 5, 7 };
+static const int geo_smp[NSR] = { 3, 12, 7, 3, 2, 3 };
+static const int mf_taps_of[NSR] = { 53, 97, 97, 97, 97, 97 };
+#define TX_TAB_MAX  (35 * V34_TX_SPAN)
+#define IP_PHASES   128                           /* receive interpolator: IP_TAPS taps, IP_PHASES fractions */
+#define IP_TAPS     16
 
 /* steps */
 enum {
@@ -52,7 +58,8 @@ enum { TK_SIL = 0, TK_INFO, TK_TONE, TK_LP, TK_S, TK_SBAR, TK_PP, TK_TRN, TK_J, 
 /* what the receiver expects */
 enum { RX_OFF = 0, RX_WAIT_S, RX_S, RX_PP, RX_TRN, RX_J, RX_MP, RX_DATA };
 
-static float tx_pulse[TX_TAB], rx_mf[V34_MF_TAPS], lp_tab[160];
+static float tx_pulse[NSR][2][TX_TAB_MAX], rx_mf[NSR][2][V34_MF_TAPS], tx_cal[NSR][2], lp_tab[160];
+static float ip_tab[IP_PHASES + 1][IP_TAPS];
 static float lp_rms;
 static bool tables_ready;
 
@@ -60,16 +67,65 @@ static bool tables_ready;
 static const int lp_180[] = { 300, 1650, 2250, 2700, 3000, 3150, 3300, 3450 };
 static bool lp_used(int f) { return f != 900 && f != 1200 && f != 1800 && f != 2400; }
 
+/* excess bandwidth of our transmit (and receive) filter: 25 % where the band allows it; at the
+ * high symbol rates it must stay between about 60 Hz and 3900 Hz around the carrier around the carrier */
+static float rolloff(int s, bool hi)
+{
+    float b = v34_baud(s), fc = v34_carrier(s, hi), a = 0.25f;
+    float lo = (fc - 60.0f) / (b / 2.0f) - 1.0f, up = (3900.0f - fc) / (b / 2.0f) - 1.0f;
+    if (lo < a) a = lo;
+    if (up < a) a = up;
+    return a < 0.05f ? 0.05f : a;
+}
+
+static cf_t pt_rot(int label, int cw);
+
 static void build_tables(void)
 {
     if (tables_ready) return;
     dsp_init();
     v34_tables_init();
-    for (int i = 0; i < TX_TAB; i++) tx_pulse[i] = dsp_rrc((float)(i - TX_TAB / 2) / SYM_UNITS, 0.25f);
-    const float sps = (float)FS / BAUD;
-    float sum = 0;
-    for (int i = 0; i < V34_MF_TAPS; i++) { rx_mf[i] = dsp_rrc((float)(i - V34_MF_TAPS / 2) / sps, 0.5f); sum += rx_mf[i]; }
-    for (int i = 0; i < V34_MF_TAPS; i++) rx_mf[i] *= 2.0f / sum;
+    for (int sr = 0; sr < NSR; sr++)
+        for (int hi = 0; hi < 2; hi++) {
+            float a = rolloff(sr, hi);
+            int tab = geo_sym[sr] * V34_TX_SPAN;
+            for (int i = 0; i < tab; i++) tx_pulse[sr][hi][i] = dsp_rrc((float)(i - tab / 2) / (float)geo_sym[sr], a);
+            const float sps = (float)FS / v34_baud(sr);
+            const int taps = mf_taps_of[sr];
+            float sum = 0;
+            for (int i = 0; i < taps; i++) { rx_mf[sr][hi][i] = dsp_rrc((float)(i - taps / 2) / sps, sr == 0 ? 0.5f : a); sum += rx_mf[sr][hi][i]; }
+            for (int i = 0; i < taps; i++) rx_mf[sr][hi][i] *= 2.0f / sum;
+            /* rms of random 4-point symbols through the modulator at unit gain */
+            cf_t sym[V34_TX_SPAN] = { 0 };
+            int head = 0, u = 0;
+            uint32_t ph = 0, inc = (uint32_t)((double)v34_carrier(sr, hi) / FS * 4294967296.0);
+            double e = 0;
+            uint32_t r = 1;
+            for (int n = 0; n < 6000; n++) {
+                u += geo_smp[sr];
+                if (u >= geo_sym[sr]) { u -= geo_sym[sr]; head = (head + 1) % V34_TX_SPAN; r = r * 1103515245u + 12345u; sym[head] = pt_rot(0, (int)(r >> 20) & 3); }
+                float re = 0, im = 0;
+                int k = head;
+                for (int j = 0; j < V34_TX_SPAN; j++) { float h = tx_pulse[sr][hi][u + geo_sym[sr] * j]; re += sym[k].re * h; im += sym[k].im * h; k = k == 0 ? V34_TX_SPAN - 1 : k - 1; }
+                float y = re * dsp_cos(ph) - im * dsp_sin(ph);
+                ph += inc;
+                if (n > 200) e += (double)y * y;
+            }
+            tx_cal[sr][hi] = (float)sqrt(e / 5799.0);
+        }
+    /* receive interpolator: Blackman-windowed sinc, target between taps IP_TAPS/2-1 and IP_TAPS/2 */
+    for (int p = 0; p <= IP_PHASES; p++) {
+        float mu = (float)p / IP_PHASES, sum = 0;
+        for (int k = 0; k < IP_TAPS; k++) {
+            float t = (float)k - (float)(IP_TAPS / 2 - 1) - mu;               /* distance from the target */
+            float x = DCM_PI * t;
+            float sinc = fabsf(t) < 1e-6f ? 1.0f : sinf(x) / x;
+            float w = 0.42f + 0.5f * cosf(DCM_PI * t / (float)(IP_TAPS / 2)) + 0.08f * cosf(2.0f * DCM_PI * t / (float)(IP_TAPS / 2));
+            ip_tab[p][k] = sinc * w;
+            sum += ip_tab[p][k];
+        }
+        for (int k = 0; k < IP_TAPS; k++) ip_tab[p][k] /= sum;
+    }
     double e = 0;
     for (int n = 0; n < 160; n++) {
         float v = 0;
@@ -133,12 +189,41 @@ static int info_get_bit(void *u)
     return 1;
 }
 
+/* ---- symbol rate negotiation ---- */
+
+/* we can use symbol rate s: the configured rate range reaches it (and our mask, if any, allows it) */
+static bool sr_ours(const v34_t *m, int s)
+{
+    if (s == 0) return true;
+    if (!(((m->cfg.baud_mask ? m->cfg.baud_mask : V34_BAUD_DEFAULT) | 1) & (1 << s))) return false;
+    return v34_symbol_rate_max(s) >= m->cfg.min_rate && v34_symbol_rate_min(s) <= m->cfg.max_rate;
+}
+
+/* the far end's INFO0 allows symbol rate s with this carrier */
+static bool sr_far(const v34_t *m, int s, bool hi)
+{
+    const v34_info0_t *f = &m->far_info0;
+    switch (s) {
+    case 0: return true;
+    case 1: return f->r2743;
+    case 2: return f->r2800;
+    case 3: return hi ? f->r3000_high : f->r3000_low;
+    case 4: return hi ? f->r3200_high : f->r3200_low;
+    default: return f->r3429 && f->allow_3429;
+    }
+}
+
 static void send_info(v34_t *m, int kind)
 {
     if (kind == 0) {
         v34_info0_t i0;
-        memset(&i0, 0, sizeof i0);        /* 2400 baud only: no optional symbol rate */
-        i0.max_rate_diff = 0;
+        memset(&i0, 0, sizeof i0);
+        i0.r2743 = sr_ours(m, 1);
+        i0.r2800 = sr_ours(m, 2);
+        i0.r3000_low = i0.r3000_high = sr_ours(m, 3);
+        i0.r3200_low = i0.r3200_high = sr_ours(m, 4);
+        i0.r3429 = i0.allow_3429 = sr_ours(m, 5);
+        i0.max_rate_diff = 0;             /* the same symbol rate both ways */
         i0.ack = m->info0_ok;
         m->inbits = v34_info0_build(&i0, m->ibits);
     } else if (kind == 1) {
@@ -196,12 +281,15 @@ static void info_put_bit(void *u, int bit)
     } else if (m->inf.expect == V34_INFO1C) {
         v34_info1c_parse(m->inf.bits, &m->info1c);
         m->info1_ok = true;
-        logf_(m, "INFO1c received: 2400 baud %s carrier, max %d bit/s", m->info1c.rate[0].high_carrier ? "high" : "low",
-              m->info1c.rate[0].max_rate * 2400);
+        char b[96];
+        int n = 0;
+        for (int sr = 0; sr < NSR; sr++) n += snprintf(b + n, sizeof b - (size_t)n, "%s%d", sr ? " " : "", m->info1c.rate[sr].max_rate * 2400);
+        logf_(m, "INFO1c received: up to %s bit/s at the six symbol rates", b);
     } else {
         v34_info1a_parse(m->inf.bits, &m->info1a);
         m->info1_ok = true;
-        logf_(m, "INFO1a received: %s carrier, max %d bit/s", m->info1a.high_carrier ? "high" : "low", m->info1a.max_rate * 2400);
+        logf_(m, "INFO1a received: symbol rate index %d/%d, %s carrier, max %d bit/s", m->info1a.rate_a_to_c, m->info1a.rate_c_to_a,
+              m->info1a.high_carrier ? "high" : "low", m->info1a.max_rate * 2400);
     }
 }
 
@@ -275,39 +363,108 @@ static void lp_analyse_sample(v34_t *m, float x)
         }
         m->lp_acc[i][0] += re;
         m->lp_acc[i][1] += im;
-        m->lp_pow[i] += re * re + im * im;          /* sum |X|^2: variance = E|X|^2 - |E X|^2 */
+        m->lp_pow[i] += re * re + im * im;          /* sum |X|^2 */
+        /* noise from the second difference of the window values: it cancels a tone that turns
+         * slowly (a clock offset of 100 ppm turns 3 kHz by 0.75 rad in 400 ms), where the
+         * variance around the mean would count that as noise. Noise adds 6 sigma^2. */
+        if (m->lp_windows >= 2) {
+            float dr = re - 2.0f * m->lp_x1[i].re + m->lp_x2[i].re, di = im - 2.0f * m->lp_x1[i].im + m->lp_x2[i].im;
+            m->lp_var[i] += dr * dr + di * di;
+        }
+        m->lp_x2[i] = m->lp_x1[i];
+        m->lp_x1[i] = cf_make(re, im);
     }
     m->lp_windows++;
 }
 
-static float lp_snr(v34_t *m)
+/* Highest V.34 rate at symbol rate s that a data-mode SNR (dB) supports with our margin: the
+ * constellation needs 3 dB per bit per symbol, and 10 dB on top keeps the data mode MSE about
+ * 11 dB below point 0 of the data grid, where the Viterbi makes no errors. 0 = unusable. */
+static float snr_margin_db = 10.0f;
+static int rate_for_snr(float snr, int s)
 {
-    if (m->lp_windows < 3) return 0;
-    float sig = 0, noise = 0;
-    int n = 0;
-    for (int i = 3; i <= 22; i++) {
-        if (!lp_used(150 * i)) continue;
-        float w = (float)m->lp_windows;
-        float ar = m->lp_acc[i][0] / w, ai = m->lp_acc[i][1] / w;
-        float mean2 = ar * ar + ai * ai;
-        sig += mean2;
-        float var = (m->lp_pow[i] / w - mean2) * w / (w - 1.0f);
-        noise += var > 0 ? var : 0;
-        n++;
-    }
-    if (n == 0 || noise <= 0) return 60.0f;
-    float s = 10.0f * log10f(sig / noise);
-    return s > 60.0f ? 60.0f : s;
+    float bits = (snr - snr_margin_db) / 3.0f;
+    int r = (int)(bits * v34_baud(s) / 2400.0f) * 2400;
+    if (r > v34_symbol_rate_max(s)) r = v34_symbol_rate_max(s);
+    return r < v34_symbol_rate_min(s) ? 0 : r;
 }
 
-/* highest V.34 rate at 2400 baud a given SNR supports (our margins) */
-static int rate_for_snr(float snr)
+/* Line probe, per symbol rate: the SNR of the tones in the band a symbol rate and carrier would
+ * use (harmonic mean over the tones, so a weak part of the band counts), referred to the data
+ * signal: the same transmit power spread over the band instead of 21 tones of 50 Hz bins, and
+ * the noise of the whole band. At 2400 baud it equals lp_snr's mean, which the margin above was
+ * calibrated with. */
+static float lp_band_snr(const v34_t *m, int s, bool hi)
 {
-    int r = 0;
-    /* each step of 2400 bit/s doubles the constellation (3 dB); 10 dB on top keeps the data
-     * mode MSE about 11 dB below point 0 of the data grid, where the Viterbi makes no errors */
-    for (int b = 1; b <= 9; b++) if (snr >= 3.0f * (float)b + 10.0f) r = 2400 * b;
-    return r;
+    if (m->lp_windows < 3) return 0;
+    const float fc = v34_carrier(s, hi), half = v34_baud(s) / 2.0f, w = (float)m->lp_windows;
+    float inv = 0;
+    int n = 0;
+    for (int i = 1; i <= 25; i++) {
+        float f = 150.0f * (float)i;
+        if (!lp_used(150 * i) || f < fc - half - 100.0f || f > fc + half + 100.0f) continue;
+        float var = m->lp_var[i] / (6.0f * (w - 2.0f));
+        float sig = m->lp_pow[i] / w - var;
+        float snr = (var > 0 && sig > 0) ? sig / var : 1e6f;
+        if (snr > 1e6f) snr = 1e6f;
+        if (snr < 1e-3f) snr = 1e-3f;
+        inv += 1.0f / snr;
+        n++;
+    }
+    if (n == 0) return 0;
+    float snr_db = 10.0f * log10f((float)n / inv);
+    if (snr_db > 60.0f) snr_db = 60.0f;
+    return snr_db - 10.0f * log10f(v34_baud(s) / 2400.0f);
+}
+
+/* 3429 baud uses the whole line from about 60 Hz to 3860 Hz and only trains on a line that is flat
+ * to its edges (a high-pass above ~100 Hz made the carrier loop fail in simulation): the tones in
+ * the band must be within 1.5 dB of the mean level of the middle of the band */
+static bool lp_flat(const v34_t *m, int s, bool hi)
+{
+    const float fc = v34_carrier(s, hi), half = v34_baud(s) / 2.0f, w = (float)m->lp_windows;
+    float lv[26], mid = 0;
+    int nm = 0;
+    for (int i = 1; i <= 25; i++) {
+        float var = m->lp_var[i] / (6.0f * (w - 2.0f));
+        lv[i] = m->lp_pow[i] / w - var;
+        float f = 150.0f * (float)i;
+        if (lp_used(150 * i) && f > fc - half / 2 && f < fc + half / 2) { mid += lv[i]; nm++; }
+    }
+    if (nm == 0 || mid <= 0) return false;
+    mid /= (float)nm;
+    for (int i = 1; i <= 25; i++) {
+        float f = 150.0f * (float)i;
+        if (!lp_used(150 * i) || f < fc - half - 100.0f || f > fc + half + 100.0f) continue;
+        if (lv[i] < mid * 0.7f) return false;
+    }
+    return true;
+}
+
+/* per symbol rate: what the probe says we can receive, and with which carrier */
+static void probe_caps(v34_t *m)
+{
+    for (int s = 0; s < NSR; s++) {
+        m->cap[s] = 0;
+        m->cap_hi[s] = true;
+        if (!sr_ours(m, s)) continue;
+        for (int hi = 1; hi >= 0; hi--) {
+            if (hi == 0 && v34_carrier(s, false) == v34_carrier(s, true)) continue;
+            if (!sr_far(m, s, hi)) continue;
+            int r = rate_for_snr(lp_band_snr(m, s, hi), s);
+            if (s == 5 && !lp_flat(m, s, hi)) r = 0;
+            if (r > m->cfg.max_rate) r = m->cfg.max_rate / 2400 * 2400;
+            if (r > m->cap[s]) { m->cap[s] = r; m->cap_hi[s] = hi; }
+        }
+    }
+}
+
+static void log_caps(v34_t *m)
+{
+    char b[96];
+    int n = 0;
+    for (int s = 0; s < NSR; s++) n += snprintf(b + n, sizeof b - (size_t)n, "%s%d", s ? " " : "", m->cap[s]);
+    logf_(m, "line probe: up to %s bit/s at 2400 2743 2800 3000 3200 3429 baud", b);
 }
 
 /* ================================ QAM transmitter ================================ */
@@ -352,18 +509,25 @@ static void put_bits(uint8_t *b, int *n, uint32_t v, int nb)
     for (int i = 0; i < nb; i++) b[(*n)++] = (uint8_t)((v >> i) & 1);
 }
 
+/* data rates at the symbol rates in use (phase 3 on) */
 static int max_rate_ours(const v34_t *m)
 {
     int r = m->cfg.max_rate;
-    if (r > v34_symbol_rate_max(0)) r = v34_symbol_rate_max(0);
+    if (r > v34_symbol_rate_max(m->s_tx)) r = v34_symbol_rate_max(m->s_tx);
+    if (r > v34_symbol_rate_max(m->s_rx)) r = v34_symbol_rate_max(m->s_rx);
     return r;
+}
+
+static bool rate_ok(const v34_t *m, int r)
+{
+    return r >= m->cfg.min_rate && r <= max_rate_ours(m) && r >= v34_symbol_rate_min(m->s_tx) && r >= v34_symbol_rate_min(m->s_rx);
 }
 
 static int rate_mask_ours(const v34_t *m)
 {
     int mask = 0;
     for (int r = 2400; r <= 33600; r += 2400)
-        if (r >= m->cfg.min_rate && r <= max_rate_ours(m)) mask |= 1 << (r / 2400 - 1);
+        if (rate_ok(m, r)) mask |= 1 << (r / 2400 - 1);
     return mask;
 }
 
@@ -375,12 +539,12 @@ static void build_mp(v34_t *m)
      * ours, so its MSE also holds what our echo canceller leaves, as in data mode */
     float mse = m->train_mse;
     if (m->p4_n > 200 && m->p4_mse > mse) mse = m->p4_mse;
-    int rx_max = rate_for_snr(10.0f * log10f(AGC_TARGET / (mse + 1e-9f)));
+    int rx_max = rate_for_snr(10.0f * log10f(AGC_TARGET / (mse + 1e-9f)), m->s_rx);
     if (rx_max > max_rate_ours(m)) rx_max = max_rate_ours(m);
     if (!m->my_ca) logf_(m, "training: MSE %.1f dB below point 0 (%.1f dB with both sending), offer up to %d bit/s",
                          (double)(10.0f * log10f(AGC_TARGET / (m->train_mse + 1e-9f))),
                          (double)(10.0f * log10f(AGC_TARGET / (m->p4_mse + 1e-9f))), rx_max);
-    if (rx_max < 2400) rx_max = 2400;
+    if (rx_max < v34_symbol_rate_min(m->s_rx)) rx_max = v34_symbol_rate_min(m->s_rx);
     int tx_max = max_rate_ours(m);
     if (m->my_ca) { rx_max = answerer(m) ? m->my_ca : m->my_ac; }   /* the same values in every MP */
     int ca = answerer(m) ? rx_max : tx_max, ac = answerer(m) ? tx_max : rx_max;
@@ -458,17 +622,19 @@ static void state_tick(v34_t *m);
 
 static float tx_sample(v34_t *m)
 {
-    m->tx_u += SAMPLE_UNITS;
-    if (m->tx_u >= SYM_UNITS) {
-        m->tx_u -= SYM_UNITS;
+    const int su = geo_sym[m->s_tx];
+    m->tx_u += geo_smp[m->s_tx];
+    if (m->tx_u >= su) {
+        m->tx_u -= su;
         state_tick(m);
         m->tx_head = (m->tx_head + 1) % V34_TX_SPAN;
         m->tx_sym[m->tx_head] = m->tx_qam ? tx_symbol(m) : cf_make(0, 0);
     }
+    const float *pulse = tx_pulse[m->s_tx][m->hi_tx];
     float re = 0, im = 0;
     int k = m->tx_head;
     for (int j = 0; j < V34_TX_SPAN; j++) {
-        float h = tx_pulse[m->tx_u + SYM_UNITS * j];
+        float h = pulse[m->tx_u + su * j];
         re += m->tx_sym[k].re * h;
         im += m->tx_sym[k].im * h;
         k = (k == 0) ? V34_TX_SPAN - 1 : k - 1;
@@ -757,13 +923,14 @@ static void rx_sample(v34_t *m, float x)
 {
     m->mf_hist[m->mf_pos] = cf_make(x * dsp_cos(m->rx_ph), -x * dsp_sin(m->rx_ph));
     m->rx_ph += m->rx_inc;
-    if (++m->mf_pos >= V34_MF_TAPS) m->mf_pos = 0;
+    if (++m->mf_pos >= m->mf_taps) m->mf_pos = 0;
     cf_t y = cf_make(0, 0);
     int k = m->mf_pos;
-    for (int i = 0; i < V34_MF_TAPS; i++) {
-        y.re += rx_mf[i] * m->mf_hist[k].re;
-        y.im += rx_mf[i] * m->mf_hist[k].im;
-        if (++k >= V34_MF_TAPS) k = 0;
+    const float *mf = rx_mf[m->s_rx][m->hi_rx];
+    for (int i = 0; i < m->mf_taps; i++) {
+        y.re += mf[i] * m->mf_hist[k].re;
+        y.im += mf[i] * m->mf_hist[k].im;
+        if (++k >= m->mf_taps) k = 0;
     }
     float p = cf_pow(y);
     m->mf_pow += (p - m->mf_pow) * (1.0f / 64.0f);
@@ -796,7 +963,7 @@ static void rx_sample(v34_t *m, float x)
     }
     y = cf_scale(y, m->agc_gain);
     if (m->tacq_n >= 0) {
-        const float sps = (float)FS / BAUD;
+        const float sps = m->rx_sps;
         uint32_t ph = (uint32_t)(int64_t)((float)m->tacq_n / sps * 4294967296.0f);
         float py = cf_pow(y);
         m->tacq.re += py * dsp_cos(ph);
@@ -810,17 +977,15 @@ static void rx_sample(v34_t *m, float x)
             m->tacq_n = -1;
         }
     }
-    m->yq[0] = m->yq[1]; m->yq[1] = m->yq[2]; m->yq[2] = m->yq[3]; m->yq[3] = y;
+    memmove(&m->yq[0], &m->yq[1], sizeof(cf_t) * (IP_TAPS - 1));
+    m->yq[IP_TAPS - 1] = y;
     m->tnext -= 1.0f;
-    while (m->tnext < -1.0f) {
-        float mu = m->tnext + 2.0f;
-        cf_t y0 = m->yq[0], y1 = m->yq[1], y2 = m->yq[2], y3 = m->yq[3], v;
-        float c1r = -y0.re / 3 - y1.re / 2 + y2.re - y3.re / 6, c1i = -y0.im / 3 - y1.im / 2 + y2.im - y3.im / 6;
-        float c2r = y0.re / 2 - y1.re + y2.re / 2, c2i = y0.im / 2 - y1.im + y2.im / 2;
-        float c3r = -y0.re / 6 + y1.re / 2 - y2.re / 2 + y3.re / 6, c3i = -y0.im / 6 + y1.im / 2 - y2.im / 2 + y3.im / 6;
-        v.re = ((c3r * mu + c2r) * mu + c1r) * mu + y1.re;
-        v.im = ((c3i * mu + c2i) * mu + c1i) * mu + y1.im;
-        m->tnext += TH;
+    while (m->tnext < -(float)(IP_TAPS / 2 - 1)) {
+        float mu = m->tnext + (float)(IP_TAPS / 2);                   /* 0..1 after tap IP_TAPS/2 - 1 */
+        const float *h = ip_tab[(int)(mu * IP_PHASES + 0.5f)];
+        cf_t v = cf_make(0, 0);
+        for (int i = 0; i < IP_TAPS; i++) { v.re += h[i] * m->yq[i].re; v.im += h[i] * m->yq[i].im; }
+        m->tnext += m->rx_sps * 0.5f;
         rx_half(m, v);
     }
 }
@@ -861,7 +1026,7 @@ static void choose_rate(v34_t *m)
     int best = 0;
     for (int r = 2400; r <= max_rate_ours(m); r += 2400) {
         int bit = 1 << (r / 2400 - 1);
-        if (!(m->far_mask & bit) || !(rate_mask_ours(m) & bit)) continue;
+        if (!(m->far_mask & bit) || !rate_ok(m, r)) continue;
         if (r > m->far_max_ca || r > m->far_max_ac || r > m->my_ca || r > m->my_ac) continue;
         best = r;
     }
@@ -890,21 +1055,54 @@ static void start_data_rx(v34_t *m)
 
 /* ================================ start-up state machine ================================ */
 
+/* answerer: pick the symbol rate (the same both ways) that gives the best data rate, from our own
+ * probe (call -> answer) and the caller's INFO1c (answer -> call); lower symbol rates win ties */
+static void build_info1a(v34_t *m)
+{
+    int best = 0, best_r = -1;
+    for (int sr = 0; sr < NSR; sr++) {
+        int r_ca = m->cap[sr];
+        int r_ac = m->info1c.rate[sr].max_rate * 2400;
+        if (r_ac > m->cfg.max_rate) r_ac = m->cfg.max_rate / 2400 * 2400;
+        int r = r_ca < r_ac ? r_ca : r_ac;
+        if (r > best_r) { best_r = r; best = sr; }
+    }
+    memset(&m->info1a, 0, sizeof m->info1a);
+    m->info1a.high_carrier = m->cap_hi[best];
+    m->info1a.max_rate = m->cap[best] / 2400;
+    m->info1a.rate_a_to_c = best;
+    m->info1a.rate_c_to_a = best;
+    m->info1a.freq_offset = -512;
+    logf_(m, "symbol rate %.0f baud, up to %d bit/s", (double)v34_baud(best), best_r > 0 ? best_r : 0);
+}
+
 static void p3_begin(v34_t *m)
 {
     set_state(m, V34_P3);
-    /* carriers and symbol rates: 2400 baud both ways */
-    m->s_tx = m->s_rx = 0;
+    /* symbol rates and carriers: the answerer chose the symbol rates (INFO1a); each receiver chose
+     * the carrier of the direction it receives (INFO1c for answer -> call, INFO1a for call -> answer) */
+    int s_ac = m->info1a.rate_a_to_c, s_ca = m->info1a.rate_c_to_a;
+    if (s_ac < 0 || s_ac >= NSR) s_ac = 0;
+    if (s_ca < 0 || s_ca >= NSR) s_ca = 0;
     if (answerer(m)) {
-        m->hi_tx = m->info1c.rate[0].high_carrier;
+        m->s_tx = s_ac; m->s_rx = s_ca;
+        m->hi_tx = m->info1c.rate[s_ac].high_carrier;
         m->hi_rx = m->info1a.high_carrier;
     } else {
+        m->s_tx = s_ca; m->s_rx = s_ac;
         m->hi_tx = m->info1a.high_carrier;
-        m->hi_rx = m->info1c.rate[0].high_carrier;
+        m->hi_rx = m->info1c.rate[s_ac].high_carrier;
     }
     m->tx_inc = (uint32_t)(int64_t)(v34_carrier(m->s_tx, m->hi_tx) / FS * 4294967296.0f);
     m->rx_inc = (uint32_t)(int64_t)(v34_carrier(m->s_rx, m->hi_rx) / FS * 4294967296.0f);
-    logf_(m, "phase 3: 2400 baud, carriers %.0f Hz out / %.0f Hz in", (double)v34_carrier(0, m->hi_tx), (double)v34_carrier(0, m->hi_rx));
+    m->tx_gain = m->amp / tx_cal[m->s_tx][m->hi_tx];
+    m->tx_u = 0;
+    m->rx_sps = (float)FS / v34_baud(m->s_rx);
+    m->mf_taps = mf_taps_of[m->s_rx];
+    memset(m->mf_hist, 0, sizeof m->mf_hist);
+    m->mf_pos = 0;
+    logf_(m, "phase 3: %.0f baud out at %.0f Hz, %.0f baud in at %.0f Hz", (double)v34_baud(m->s_tx), (double)v34_carrier(m->s_tx, m->hi_tx),
+          (double)v34_baud(m->s_rx), (double)v34_carrier(m->s_rx, m->hi_rx));
     v34_scr_init(&m->tx_scr, !answerer(m));
     v34_scr_init(&m->rx_scr, answerer(m));
     m->tx_kind = TK_SIL;
@@ -917,6 +1115,9 @@ static void p3_begin(v34_t *m)
     step(m, P3_SIL);
 }
 
+/* lengths in symbols at 2400 baud, scaled to our symbol rate so they last as long in time */
+static int scaled(const v34_t *m, int syms2400) { return (int)((long)syms2400 * (long)v34_baud(m->s_tx) / 2400); }
+
 static void ec_control(v34_t *m)
 {
     /* our own phase 3 training, alone on the line */
@@ -925,9 +1126,9 @@ static void ec_control(v34_t *m)
         bool measure = m->cfg.echo_bulk < 0;
         if (m->tx_kind == TK_S && m->tx_count == 1) ec_set_mu(&m->ec, measure ? 0.0f : 0.5f);
         else if (m->tx_kind == TK_TRN && m->tx_count == 2 && measure) ec_delay_start(&m->ec);
-        else if (m->tx_kind == TK_TRN && m->tx_count == 400 && measure) { int dl = ec_delay_finish(&m->ec); ec_set_mu(&m->ec, 0.5f); logf_(m, "echo delay %d", dl + 8); }
-        else if (m->tx_kind == TK_TRN && m->tx_count == 1300) ec_set_mu(&m->ec, 0.2f);
-        else if (m->tx_kind == TK_TRN && m->tx_count == 1900) ec_set_mu(&m->ec, 0.05f);
+        else if (m->tx_kind == TK_TRN && m->tx_count == scaled(m, 400) && measure) { int dl = ec_delay_finish(&m->ec); ec_set_mu(&m->ec, 0.5f); logf_(m, "echo delay %d", dl + 8); }
+        else if (m->tx_kind == TK_TRN && m->tx_count == scaled(m, 1300)) ec_set_mu(&m->ec, 0.2f);
+        else if (m->tx_kind == TK_TRN && m->tx_count == scaled(m, 1900)) ec_set_mu(&m->ec, 0.05f);
     } else if (m->state == V34_P3 && m->step == P3_J && m->ec.mu > 0) {
         ec_set_mu(&m->ec, 0.0f);
         m->ec_trained = true;
@@ -937,8 +1138,8 @@ static void ec_control(v34_t *m)
     }
 }
 
-#define TRN3_SYMS 2400                               /* our phase 3 TRN: 1 s */
-#define TRN4_SYMS 1200                               /* phase 4 TRN: 500 ms */
+#define TRN3_SYMS(m) scaled(m, 2400)                 /* our phase 3 TRN: 1 s */
+#define TRN4_SYMS(m) scaled(m, 1200)                 /* phase 4 TRN: 500 ms */
 
 /* called once per transmitted symbol (phase 3 on) */
 static void state_tick(v34_t *m)
@@ -953,7 +1154,7 @@ static void state_tick(v34_t *m)
         if (m->tx_kind == TK_S && m->tx_count >= 128) { m->tx_kind = TK_SBAR; m->tx_count = 0; }
         else if (m->tx_kind == TK_SBAR && m->tx_count >= 16) { m->tx_kind = TK_PP; m->tx_count = 0; }
         else if (m->tx_kind == TK_PP && m->tx_count >= 288) { m->tx_kind = TK_TRN; m->tx_count = 0; m->tx_scr.reg = 0; }
-        else if (m->tx_kind == TK_TRN && m->tx_count >= TRN3_SYMS) {
+        else if (m->tx_kind == TK_TRN && m->tx_count >= TRN3_SYMS(m)) {
             m->tx_kind = TK_J; m->tx_count = 0;
             load_bits(m, j_pat[0], 1);               /* we ask for the 4-point constellation */
             step(m, P3_J);
@@ -996,7 +1197,7 @@ static void state_tick(v34_t *m)
         if (m->tx_kind == TK_S && m->tx_count >= 128) { m->tx_kind = TK_SBAR; m->tx_count = 0; }
         else if (m->tx_kind == TK_SBAR && m->tx_count >= 16) { m->tx_kind = TK_TRN; m->tx_count = 0; m->tx_scr.reg = 0; }
         else if (m->tx_kind == TK_JD && m->tx_bitpos >= m->tx_nbits) { m->tx_kind = TK_TRN; m->tx_count = 0; m->tx_scr.reg = 0; }
-        else if (m->tx_kind == TK_TRN && m->tx_count >= TRN4_SYMS && m->rx_mode == RX_MP) {
+        else if (m->tx_kind == TK_TRN && m->tx_count >= TRN4_SYMS(m) && m->rx_mode == RX_MP) {
             m->mp_acked_tx = m->far_mp;
             build_mp(m);
             m->tx_kind = TK_MP; m->tx_count = 0; m->mp_sent = 0;
@@ -1116,15 +1317,9 @@ static void p2_tick(v34_t *m, float rx)
     case A2_RXL:
         /* 50 ms for the reversal tail and the start of L1, then L1 (160 ms) and 400 ms of L2 */
         if (t >= MS(50 + 160 + 400)) {
-            m->lp_snr_db = lp_snr(m);
-            int mx = rate_for_snr(m->lp_snr_db);
-            memset(&m->info1a, 0, sizeof m->info1a);
-            m->info1a.high_carrier = true;
-            m->info1a.max_rate = mx / 2400;
-            m->info1a.rate_a_to_c = 0;
-            m->info1a.rate_c_to_a = 0;
-            m->info1a.freq_offset = -512;
-            logf_(m, "line probe: %.1f dB SNR, up to %d bit/s", (double)m->lp_snr_db, mx);
+            m->lp_snr_db = lp_band_snr(m, 0, true);
+            probe_caps(m);
+            log_caps(m);
             v34_info_rx_init(&m->inf, V34_INFO1C);
             m->info1_ok = false;
             send_tone(m);
@@ -1132,7 +1327,7 @@ static void p2_tick(v34_t *m, float rx)
         }
         break;
     case A2_TONE3:
-        if (m->info1_ok) { send_info(m, 2); step(m, A2_INFO1); }
+        if (m->info1_ok) { build_info1a(m); send_info(m, 2); step(m, A2_INFO1); }
         else if (t > MS(3000)) fail(m, "no INFO1c");
         break;
     case A2_INFO1:
@@ -1171,13 +1366,15 @@ static void p2_tick(v34_t *m, float rx)
         break;
     case C2_RXL:
         if (t >= MS(50 + 160 + 300)) {
-            m->lp_snr_db = lp_snr(m);
-            int mx = rate_for_snr(m->lp_snr_db);
+            m->lp_snr_db = lp_band_snr(m, 0, true);
+            probe_caps(m);
+            log_caps(m);
             memset(&m->info1c, 0, sizeof m->info1c);
-            m->info1c.rate[0].high_carrier = true;
-            m->info1c.rate[0].max_rate = mx / 2400;
+            for (int sr = 0; sr < NSR; sr++) {
+                m->info1c.rate[sr].high_carrier = m->cap_hi[sr];
+                m->info1c.rate[sr].max_rate = m->cap[sr] / 2400;
+            }
             m->info1c.freq_offset = -512;
-            logf_(m, "line probe: %.1f dB SNR, up to %d bit/s", (double)m->lp_snr_db, mx);
             send_tone(m);
             m->rev_count = 0;
             step(m, C2_TONE2);
@@ -1230,28 +1427,8 @@ void v34_init(v34_t *m, const v34_config_t *cfg)
     if (m->cfg.min_rate <= 0) m->cfg.min_rate = 2400;
     if (m->cfg.max_rate <= 0) m->cfg.max_rate = 33600;
     float amp = powf(10.0f, m->cfg.tx_dbfs / 20.0f) * 32767.0f;
-    /* QAM: point 0 has power 2; the RRC pulse table has unit peak; measured ratio below */
-    m->tx_gain = amp / sqrtf(2.0f);
-    {
-        /* calibrate: random 4-point symbols through the modulator at unit gain */
-        cf_t sym[V34_TX_SPAN] = { 0 };
-        int head = 0, u = 0;
-        uint32_t ph = 0, inc = (uint32_t)(1800.0 / FS * 4294967296.0);
-        double e = 0;
-        uint32_t r = 1;
-        for (int n = 0; n < 4000; n++) {
-            u += SAMPLE_UNITS;
-            if (u >= SYM_UNITS) { u -= SYM_UNITS; head = (head + 1) % V34_TX_SPAN; r = r * 1103515245u + 12345u; sym[head] = pt_rot(0, (int)(r >> 20) & 3); }
-            float re = 0, im = 0;
-            int k = head;
-            for (int j = 0; j < V34_TX_SPAN; j++) { float h = tx_pulse[u + SYM_UNITS * j]; re += sym[k].re * h; im += sym[k].im * h; k = k == 0 ? V34_TX_SPAN - 1 : k - 1; }
-            float y = re * dsp_cos(ph) - im * dsp_sin(ph);
-            ph += inc;
-            if (n > 100) e += (double)y * y;
-        }
-        float rms = (float)sqrt(e / 3899.0);
-        m->tx_gain = amp / rms;
-    }
+    m->amp = amp;
+    m->tx_gain = amp / tx_cal[0][1];                  /* from phase 3 on: amp / tx_cal[symbol rate][carrier] */
     m->tone_gain = amp * powf(10.0f, -1.0f / 20.0f) * 1.41421356f;     /* tone A/B: 1 dB below nominal */
     m->guard_gain = amp * powf(10.0f, -7.0f / 20.0f) * 1.41421356f;    /* answerer's 1800 Hz guard tone */
     /* L2 at nominal power; L1 is 6 dB above (clipped by the int16 range if the nominal is high) */
@@ -1265,12 +1442,12 @@ void v34_init(v34_t *m, const v34_config_t *cfg)
 void v34_start(v34_t *m)
 {
     v34_config_t c = m->cfg;
-    float g = m->tx_gain, tg = m->tone_gain, gg = m->guard_gain, lg = m->lp_gain;
+    float am = m->amp, g = m->tx_gain, tg = m->tone_gain, gg = m->guard_gain, lg = m->lp_gain;
     uint32_t ti = m->tone_inc, gi = m->guard_inc;
     int16_t *tap = m->clean_tap;
     memset(m, 0, sizeof *m);
     m->cfg = c;
-    m->tx_gain = g; m->tone_gain = tg; m->guard_gain = gg; m->lp_gain = lg; m->tone_inc = ti; m->guard_inc = gi;
+    m->amp = am; m->tx_gain = g; m->tone_gain = tg; m->guard_gain = gg; m->lp_gain = lg; m->tone_inc = ti; m->guard_inc = gi;
     m->clean_tap = tap;
     ec_init(&m->ec, c.echo_bulk >= 0 ? c.echo_bulk : 0);
     ec_set_mu(&m->ec, 0);

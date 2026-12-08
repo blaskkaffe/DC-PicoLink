@@ -81,7 +81,7 @@ done
 echo "== V.34 data path: framing, shell mapping, trellis, precoder against spandsp's tables"
 r=$($B/test_v34_data | tail -1); echo "  $r"; echo "$r" | grep -q PASS || fail=1
 
-echo "== V.34 loopback, 2400 baud: rate falls with SNR, no frame errors (SNR ppm echo:min rate)"
+echo "== V.34 loopback, up to 2800 baud (default): rate falls with SNR, no frame errors (SNR ppm echo:min rate)"
 prev=99999
 for c in "40 200 -20:21600" "35 -200 -20:19200" "30 100 -10:14400" "27 0 -20:12000" "25 100 -20:9600" \
          "22 -100 -20:7200" "20 200 -20:7200" "18 100 -6:4800" "15 0 -20:2400"; do
