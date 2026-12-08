@@ -237,6 +237,6 @@ void dc_eth_start(void) {
     ipf.dnr = ipf_in.dnr = dnsd_redirect_table();         /* every DNS question to this box (dnsd.c's switch) */
     ipf.dns_box = ipf_in.dns_box = ETH_IP;
     dnsd_set_listen(1, true, ETH_IP);
-    xTaskCreate(watch_task, "dc_eth", 2048, NULL, 4, NULL);
+    xTaskCreate(watch_task, "dc_eth", 4096, NULL, 4, NULL);   /* 2 KB left 16 bytes (field log 2026-12-08: crash at start with openMenu) */
     ESP_LOGI(TAG, "Ethernet side up: 192.168.98.1/24, DHCP, NAT");
 }
