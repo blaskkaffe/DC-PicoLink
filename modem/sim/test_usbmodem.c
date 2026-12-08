@@ -14,8 +14,7 @@
  * usage: test_usbmodem [dreampi|picolink] [v32|v22] [snr_db] [ppm] [dtmf|pulse]
  */
 #include "../lib/atmodem.h"
-#include "../lib/pwmfe.h"
-#include "channel.h"
+#include "line_model.h"
 #include "fake_dc.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -228,9 +227,6 @@ static void on_event(void *u, line_event_t ev, int arg, const char *str)
     atm_line_event(&at, ev, arg, str);
 }
 
-typedef struct { float a, y1, y2; } rc2_t;
-static float rc2(rc2_t *r, float x) { r->y1 += r->a * (x - r->y1); r->y2 += r->a * (r->y1 - r->y2); return r->y2; }
-
 int main(int argc, char **argv)
 {
     picolink = argc > 1 && !strcmp(argv[1], "picolink");
@@ -256,58 +252,12 @@ int main(int argc, char **argv)
     tonedet_init(&dc.dt, 440.0f, 160);     /* the host's dial tone is 350 + 440 Hz */
     dc.dt_ratio = 0.3f;
 
-    static pwm_mod_t pm;
-    static adc_dec_t ad;
-    pwm_mod_init(&pm, 0.95f);
-    adc_dec_init(&ad, 16.0f);
-    rc2_t rc = { 1 - expf(-2 * (float)M_PI * 15400.0f / 240000.0f), 1.65f, 1.65f };
-    float hp = 1.65f;                      /* coupling capacitor (DC level it has charged to) */
-    channel_t up, down;
-    channel_init(&up, 1, snr, ppm, 60, 7);
-    channel_init(&down, 1, snr, -ppm, 60, 9);
-    uint32_t rng = 11;
+    static line_model_t lm;
+    lm_init(&lm, snr, ppm);
 
     int16_t l_tx[BLK] = { 0 }, l_rx[BLK], d_tx[BLK] = { 0 }, d_rx[BLK];
-    static uint16_t duty[BLK * PWMFE_OSR], adc[BLK * ADCFE_OSR];
-    static float vac[BLK * PWMFE_OSR];
-    float fu[BLK], fd[BLK], last_up = 0;
-    int16_t to_dc8[BLK];
-    float adc_peak = 0;
-
     for (now = 0; now < 8000L * 120 && hs != H_DONE; now += BLK) {
-        /* our output: PWM -> RC -> coupling capacitor */
-        pwm_mod_block(&pm, l_tx, BLK, duty);
-        for (int i = 0; i < BLK * PWMFE_OSR; i++) {
-            float v = rc2(&rc, duty[i] * (3.3f / PWMFE_TOP));
-            hp += 0.0002f * (v - hp);
-            vac[i] = v - hp;
-        }
-        /* the Dreamcast's output through the line */
-        channel_run(&up, d_tx, fu, BLK);
-        /* our ADC at 480 kHz */
-        for (int s = 0; s < BLK; s++) {
-            float a = last_up, b = fu[s] / 32767.0f;
-            for (int j = 0; j < ADCFE_OSR; j++) {
-                float vdc = a + (b - a) * (j + 1) / (float)ADCFE_OSR;
-                float node = 0.39f * vac[s * PWMFE_OSR + j / 2] + 0.61f * vdc;
-                float cnt = (1.65f + 0.69f * node) * (4096.0f / 3.3f) + 2.0f * channel_gauss(&rng);
-                if (fabsf(0.69f * node) * (4096.0f / 3.3f) > adc_peak) adc_peak = fabsf(0.69f * node) * (4096.0f / 3.3f);
-                int q = (int)floorf(cnt + 0.5f);
-                adc[s * ADCFE_OSR + j] = (uint16_t)(q < 0 ? 0 : q > 4095 ? 4095 : q);
-            }
-            last_up = b;
-        }
-        adc_dec_block(&ad, adc, BLK * ADCFE_OSR, l_rx);
-        /* what reaches the Dreamcast: our part of the line voltage, averaged per 8 kHz sample */
-        for (int s = 0; s < BLK; s++) {
-            float acc = 0;
-            for (int j = 0; j < PWMFE_OSR; j++) acc += vac[s * PWMFE_OSR + j];
-            to_dc8[s] = dsp_sat16(0.39f * acc / PWMFE_OSR * 32767.0f);
-        }
-        channel_run(&down, to_dc8, fd, BLK);
-        const float dc_echo = powf(10.0f, -10.0f / 20.0f);
-        for (int i = 0; i < BLK; i++) d_rx[i] = dsp_sat16(fd[i] + dc_echo * d_tx[i]);
-
+        lm_run(&lm, l_tx, d_tx, l_rx, d_rx);
         line_process(&line, l_rx, l_tx, BLK, dc.offhook);
         dc_run(&dc, d_rx, d_tx, BLK);
         for (int ms = 0; ms < BLK / 8; ms++) atm_poll(&at, (uint32_t)(now / 8 + ms));
@@ -318,7 +268,7 @@ int main(int argc, char **argv)
     int plen = (int)strlen(dc.payload);
     bool echo_ok = dc.ngot >= plen && !memcmp(dc.got, dc.payload, plen);
     bool num_ok = !strcmp(digits, dc.number);
-    printf("ADC peak %.0f counts of 2048\n", adc_peak);
+    printf("ADC peak %.0f counts of 2048\n", lm.adc_peak);
     printf("number %s (%s), CONNECT %d, payload back %d/%d %s, NO CARRIER %s, DCD on in call %s and off after %s\n",
            digits, num_ok ? "ok" : "WRONG", connect_rate, dc.ngot, plen, echo_ok ? "match" : "MISMATCH",
            saw_no_carrier ? "yes" : "no", dcd_was_on ? "yes" : "no", !dcd_now ? "yes" : "no");

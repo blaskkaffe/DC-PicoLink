@@ -114,6 +114,47 @@ static int extended(atm_t *a, const char *name, const char *arg)
         return 1;
     }
     if (!strcmp(name, "+VRX")) return -1;                 /* not needed by DreamPi or PicoLink */
+    if (!strcmp(name, "+MS")) {
+        if (test) { info(a, "+MS: (V22,V22B,V32,V32B,V34),(0,1),(300-33600),(300-33600)"); return 0; }
+        if (query) { info(a, a->ms[0] ? a->ms : "+MS: V32B,1,1200,14400"); return 0; }
+        if (!set) return -1;
+        /* <carrier>[,<automode>[,<min_rate>[,<max_rate>]]] */
+        char car[8] = { 0 };
+        int k = 0;
+        const char *q = v;
+        while (*q && *q != ',' && k < 7) car[k++] = *q++;
+        int autom = 1, lo = 0, hi = 0;
+        if (*q == ',') { q++; if (isdigit((unsigned char)*q)) autom = num(&q); }
+        if (*q == ',') { q++; lo = num(&q); }
+        if (*q == ',') { q++; hi = num(&q); }
+        line_config_t c = a->line->cfg;
+        int top;
+        if (!strcmp(car, "V22") || !strcmp(car, "V22B")) {
+            top = car[3] == 'B' ? 2400 : 1200;
+            c.v34_enable = false; c.v32_enable = false; c.v22_enable = true;
+            c.max_rate = (hi && hi < top) ? (hi >= 2400 ? 2400 : 1200) : top;
+        } else if (!strcmp(car, "V32") || !strcmp(car, "V32B")) {
+            top = car[3] == 'B' ? 14400 : 9600;
+            if (!hi || hi > top) hi = top;
+            if (lo < 4800) lo = 4800;
+            static const int r[] = { 4800, 7200, 9600, 12000, 14400 };
+            static const int m[] = { V32_RATE_4800, V32_RATE_7200, V32_RATE_9600, V32_RATE_12000, V32_RATE_14400 };
+            c.v32_rates = 0;
+            for (int i = 0; i < 5; i++) if (r[i] >= lo && r[i] <= hi) c.v32_rates |= m[i];
+            if (!c.v32_rates) return -1;
+            c.v34_enable = false; c.v32_enable = true; c.v22_enable = autom != 0; c.max_rate = 2400;
+        } else if (!strcmp(car, "V34")) {
+            c.v34_enable = true; c.v8_enable = true;
+            c.v34_min_rate = lo >= 2400 ? lo : 2400;
+            c.v34_max_rate = hi && hi <= 33600 ? hi : 33600;
+            c.v32_enable = autom != 0; c.v22_enable = autom != 0;
+            c.v32_rates = V32_RATE_ALL; c.max_rate = 2400;
+        } else return -1;
+        if (strcmp(car, "V34")) c.v8_enable = false;
+        if (!line_request_config(a->line, &c)) return -1;
+        snprintf(a->ms, sizeof a->ms, "+MS: %s,%d,%d,%d", car, autom, lo, hi);
+        return 0;
+    }
     if (!strcmp(name, "+GMI")) { info(a, "DC-PicoLink"); return 0; }
     if (!strcmp(name, "+GMM")) { info(a, a->ident); return 0; }
     if (!strcmp(name, "+GMR")) { info(a, "dcmodem " __DATE__); return 0; }

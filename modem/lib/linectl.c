@@ -19,6 +19,10 @@ void line_config_defaults(line_config_t *c)
     c->max_rate = 2400;
     c->v32_enable = true;
     c->v32_rates = V32_RATE_ALL;
+    c->v22_enable = true;
+    c->v34_enable = false;
+    c->v34_min_rate = 2400;
+    c->v34_max_rate = 33600;
     c->echo_bulk = -1;
     c->v32_ac_timeout_ms = 3000;
     c->v8_enable = false;
@@ -228,7 +232,7 @@ static void modem_setup(line_t *l)
     v32_set_clean_tap(&l->v32, l->clean);
     v8_config_t v8c = {
         .role = V8_ANSWER,
-        .modulations = (cfg->v32_enable ? V8_MOD_V32 : 0) | V8_MOD_V22,   /* V.34: Milestone 3 */
+        .modulations = (cfg->v32_enable ? V8_MOD_V32 : 0) | (cfg->v22_enable ? V8_MOD_V22 : 0),   /* V.34: Milestone 3 */
         .tx_dbfs = cfg->tx_dbfs,
         .lapm = false,
     };
@@ -255,6 +259,15 @@ bool line_set_config(line_t *l, const line_config_t *cfg)
     return true;
 }
 
+bool line_request_config(line_t *l, const line_config_t *cfg)
+{
+    if (l->cfg_pending) return false;
+    l->pending_cfg = *cfg;
+    __sync_synchronize();
+    l->cfg_pending = true;
+    return true;
+}
+
 void line_hangup(line_t *l) { l->host_hangup = true; }
 void line_answer(line_t *l) { l->answer_req = true; }
 
@@ -278,6 +291,11 @@ void line_process(line_t *l, const int16_t *rx, int16_t *tx, int n, bool offhook
     }
     process_hook(l, offhook, n);
     l->t += n;
+    if (l->cfg_pending && l->state == LINE_ONHOOK) {
+        __sync_synchronize();
+        line_set_config(l, &l->pending_cfg);
+        l->cfg_pending = false;
+    }
     if (l->cfg.host_control && l->answer_req) {
         l->answer_req = false;
         if (l->state == LINE_DISCONNECTED) emit(l, LEV_NO_CARRIER, 0, NULL);   /* the Dreamcast has not hung up yet */
@@ -406,7 +424,7 @@ void line_process(line_t *l, const int16_t *rx, int16_t *tx, int n, bool offhook
             }
             if (l->v32_failed) {
                 l->v32_failed = false;
-                if (l->state == LINE_TRAINING && l->v32_prev == V32_A_AC) {
+                if (l->state == LINE_TRAINING && l->v32_prev == V32_A_AC && l->cfg.v22_enable) {
                     /* nobody answered AC with AA: not a V.32 caller, try V.22bis */
                     /* A longer silence than V.22bis' 75 ms lets the caller's carrier
                      * detector drop after 3 s of AC before USB1 starts. SPEC-CHECK

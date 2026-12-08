@@ -11,6 +11,8 @@
  *                                   Dreamcast dials comes back as DLE + digit; DLE ETX ends it
  *   ATA                             answer: CONNECT <rate>, then data until NO CARRIER
  *   +++ (1 s guard), ATH0, ATO      escape, hang up, back online
+ *   AT+MS=<mod>[,<auto>[,<min>[,<max>]]]   modulation and rates offered: V22, V22B, V32, V32B,
+ *                                   V34; auto=1 also allows the slower ones (taken over on-hook)
  *   DTR off for S25 (2 s)           hang up (&D2). Not at once: dreampi.py closes the port
  *                                   after CONNECT and pppd opens it again
  *   DCD                             on while connected (for pppd)
@@ -56,6 +58,7 @@ typedef struct {
     int plus;                   /* '+' seen after a guard time */
     uint32_t plus_at;
     char ident[48];
+    char ms[64];                /* the last AT+MS setting, for AT+MS? */
 } atm_t;
 
 void atm_init(atm_t *a, line_t *line, const atm_io_t *io, const char *ident);

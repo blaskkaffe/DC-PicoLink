@@ -56,6 +56,9 @@ typedef struct {
     int max_rate;               /* V.22bis: 2400 or 1200 */
     bool v32_enable;            /* try V.32bis first (default true) */
     int v32_rates;              /* V32_RATE_* mask offered (default all) */
+    bool v22_enable;            /* V.22bis/V.22 as the last resort (default true) */
+    bool v34_enable;            /* offer V.34 in V.8 (needs v8_enable) */
+    int v34_min_rate, v34_max_rate;   /* bit/s, 2400..33600 */
     int echo_bulk;              /* audio-path delay seen by the echo canceller, samples; -1 = measure (default) */
     int v32_ac_timeout_ms;      /* how long to wait for a V.32 caller before falling back to V.22bis (default 3000) */
     bool v8_enable;             /* answer with ANSam and negotiate by V.8 (default false until verified on hardware);
@@ -124,6 +127,8 @@ typedef struct {
     volatile bool voice_on;     /* the host is in voice transmit (AT+VTX) */
     volatile bool answer_req;   /* the host sent ATA */
     biquad_t dtmf_hp[2];        /* takes our own dial tone out before the DTMF detector (no hybrid) */
+    line_config_t pending_cfg;  /* line_request_config(): applied at the next on-hook moment */
+    volatile bool cfg_pending;
     uint32_t overruns;
 } line_t;
 
@@ -140,6 +145,9 @@ static inline uint32_t line_voice_space(line_t *l) { return spsc_free(&l->voice)
 /* Change settings between calls. Ignored (returns false) unless on-hook. FIFOs are untouched,
  * so this is safe while another core is using line_read()/line_write(). */
 bool line_set_config(line_t *l, const line_config_t *cfg);
+/* From another core: the new settings are taken over by line_process() as soon as the line is
+ * on-hook. Returns false if an earlier request is still waiting (try again later). */
+bool line_request_config(line_t *l, const line_config_t *cfg);
 const char *line_state_name(line_state_t s);
 int line_rate(const line_t *l);                    /* connected bit rate, 0 if none */
 

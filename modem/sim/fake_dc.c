@@ -10,10 +10,17 @@ bool dc_in_data(dc_t *d) { return d->use32 ? d->m32.state == V32_DATA : d->m.sta
 static int dc_get_byte(void *u)
 {
     dc_t *d = u;
-    if (!dc_in_data(d) || !d->payload[d->sent]) return -1;
+    if (!dc_in_data(d)) return -1;
+    if (d->src) return d->src(d->io_user);
+    if (!d->payload[d->sent]) return -1;
     return (uint8_t)d->payload[d->sent++];
 }
-static void dc_put_byte(void *u, uint8_t b) { dc_t *d = u; if (d->ngot < 4095) d->got[d->ngot++] = (char)b; }
+static void dc_put_byte(void *u, uint8_t b)
+{
+    dc_t *d = u;
+    if (d->sink) { d->sink(d->io_user, b); return; }
+    if (d->ngot < 4095) d->got[d->ngot++] = (char)b;
+}
 static int dc_get_bit(void *u) { return async_tx_bit(&((dc_t *)u)->atx); }
 static void dc_put_bit(void *u, int b) { async_rx_bit(&((dc_t *)u)->arx, b); }
 static void dc_status(void *u, v22_state_t s, int rate)
@@ -21,7 +28,7 @@ static void dc_status(void *u, v22_state_t s, int rate)
     dc_t *d = u;
     if (s == V22_DATA) {
         d->connected_rate = rate;
-        printf("  %7.3f s  [DC]   modem CONNECT %d\n", dc_now / 8000.0, rate);
+        if (!d->quiet) printf("  %7.3f s  [DC]   modem CONNECT %d\n", dc_now / 8000.0, rate);
     }
 }
 
@@ -30,7 +37,7 @@ static void dc_status32(void *u, v32_state_t s, int rate)
     dc_t *d = u;
     if (s == V32_DATA) {
         d->connected_rate = rate;
-        printf("  %7.3f s  [DC]   modem CONNECT %d (V.32bis)\n", dc_now / 8000.0, rate);
+        if (!d->quiet) printf("  %7.3f s  [DC]   modem CONNECT %d (V.32bis)\n", dc_now / 8000.0, rate);
     }
 }
 
@@ -44,7 +51,7 @@ static void dc_modem_process(dc_t *d, const int16_t *rx, int16_t *tx, int n)
     if (d->use_v8 && !d->v8_done) {
         v8_process(&d->v8, rx, tx, n);
         if (d->v8.state == V8_DONE) {
-            printf("  %7.3f s  [DC]   V.8 selected %s\n", dc_now / 8000.0, v8_mod_name(d->v8.selected));
+            if (!d->quiet) printf("  %7.3f s  [DC]   V.8 selected %s\n", dc_now / 8000.0, v8_mod_name(d->v8.selected));
             d->v8_done = true;
             d->use32 = d->v8.selected == V8_MOD_V32;
             if (d->use32) v32_start(&d->m32);
@@ -53,6 +60,25 @@ static void dc_modem_process(dc_t *d, const int16_t *rx, int16_t *tx, int n)
         return;
     }
     if (d->use32) v32_process(&d->m32, rx, tx, n); else v22_process(&d->m, rx, tx, n);
+}
+
+void dc_configure(dc_t *d, bool use32, int v32_rates, int v22_max_rate)
+{
+    d->use32 = use32;
+    v32_config_t c32 = d->m32.cfg;               /* copies: the init functions clear the state */
+    c32.rates = v32_rates;
+    v32_init(&d->m32, &c32);
+    v22_config_t c22 = d->m.cfg;
+    c22.max_rate = v22_max_rate;
+    v22_init(&d->m, &c22);
+}
+
+void dc_hangup(dc_t *d)
+{
+    d->offhook = false;
+    d->st = DC_DONE;
+    v32_stop(&d->m32);
+    v22_stop(&d->m);
 }
 
 void dc_init(dc_t *d, int mode, bool use32, bool use_v8)
@@ -87,14 +113,14 @@ void dc_run(dc_t *d, const int16_t *rx, int16_t *tx, int n)
     switch (d->st) {
     case DC_IDLE:
         memset(tx, 0, sizeof(int16_t) * n);
-        if (d->t >= 4000) { d->offhook = true; d->st = DC_WAIT_DIALTONE; d->t = 0;
-            printf("  %7.3f s  [DC]   off-hook\n", dc_now / 8000.0); }
+        if (d->manual_start ? d->go : d->t >= 4000) { d->go = false; d->offhook = true; d->st = DC_WAIT_DIALTONE; d->t = 0;
+            if (!d->quiet) printf("  %7.3f s  [DC]   off-hook\n", dc_now / 8000.0); }
         break;
     case DC_WAIT_DIALTONE:
         memset(tx, 0, sizeof(int16_t) * n);
         for (int i = 0; i < n; i++) tonedet_sample(&d->dt, rx[i], d->dt_ratio, 200.0f);
-        if (d->dt.hits >= 15) {                     /* 300 ms of dial tone */
-            printf("  %7.3f s  [DC]   dial tone heard, dialling (%s)\n", dc_now / 8000.0,
+        if (d->dt.hits >= 15 || (d->blind_dial && d->t >= 16000)) {   /* 300 ms of dial tone, or blind after 2 s */
+            if (!d->quiet) printf("  %7.3f s  [DC]   dial tone heard, dialling (%s)\n", dc_now / 8000.0,
                    d->mode == 0 ? "DTMF" : d->mode == 1 ? "pulse" : "blind");
             d->st = d->mode == 2 ? DC_MODEM : DC_DIAL;
             d->t = 0;
@@ -129,14 +155,15 @@ void dc_run(dc_t *d, const int16_t *rx, int16_t *tx, int n)
     }
     case DC_MODEM:
         dc_modem_process(d, rx, tx, n);
-        if (d->sent > 0 && !d->payload[d->sent] && d->ngot >= d->sent && d->t > d->hold_ms * 8) {
+        if (!d->src && d->sent > 0 && !d->payload[d->sent] && d->ngot >= d->sent && d->t > d->hold_ms * 8) {
             d->offhook = false;
             d->st = DC_DONE;
-            printf("  %7.3f s  [DC]   hangs up\n", dc_now / 8000.0);
+            if (!d->quiet) printf("  %7.3f s  [DC]   hangs up\n", dc_now / 8000.0);
         }
         break;
     case DC_DONE:
         memset(tx, 0, sizeof(int16_t) * n);
+        if (d->manual_start) { d->st = DC_IDLE; d->t = 0; d->digit = 0; d->phase = 0; d->dt.hits = 0; d->v8_done = false; d->connected_rate = 0; }
         break;
     }
 }

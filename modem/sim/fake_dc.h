@@ -30,10 +30,20 @@ typedef struct {
     int hold_ms;              /* hang up no earlier than this long after the modem started (default 1000) */
     float dial_dbfs;          /* DTMF level per tone (default -8) */
     float dt_ratio;           /* dial tone: share of the power at the detector frequency (default 0.6) */
+    /* for the virtual bench (sim/virtual_bench.c) */
+    bool manual_start, go;    /* stay on-hook until go */
+    bool blind_dial;          /* dial 2 s after lifting, without waiting for a dial tone */
+    int (*src)(void *u);      /* data to send (instead of payload), -1 = none now */
+    void (*sink)(void *u, uint8_t b);
+    void *io_user;
+    bool quiet;               /* no log lines */
 } dc_t;
 
 extern long dc_now;           /* sample clock for the log lines, set by the test */
 void dc_init(dc_t *d, int mode, bool use32, bool use_v8);
 void dc_run(dc_t *d, const int16_t *rx, int16_t *tx, int n);
 bool dc_in_data(dc_t *d);
+/* modulation and rates the fake Dreamcast's modem offers (after dc_init) */
+void dc_configure(dc_t *d, bool use32, int v32_rates, int v22_max_rate);
+void dc_hangup(dc_t *d);
 #endif

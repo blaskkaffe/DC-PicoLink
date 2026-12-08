@@ -73,6 +73,18 @@ int main(void)
     send("AT+VSM=1,8000\r");     CHECK(has("OK"));
     send("AT+VSM=128,8000,0,0\r"); CHECK(has("OK"));
     send("AT+VSM=4,8000\r");     CHECK(has("ERROR"));
+    send("AT+MS=V32B,0,9600,12000\r"); CHECK(has("OK") && line.cfg_pending &&
+        line.pending_cfg.v32_rates == (V32_RATE_9600 | V32_RATE_12000) && !line.pending_cfg.v22_enable);
+    send("AT+MS=V22B\r");       CHECK(has("ERROR"));                       /* the first one is not taken yet */
+    { int16_t z[40] = { 0 }; line_process(&line, z, z, 40, false); }       /* on-hook: taken over */
+    CHECK(!line.cfg_pending && line.cfg.v32_rates == (V32_RATE_9600 | V32_RATE_12000));
+    send("AT+MS=V22,0\r");      CHECK(has("OK"));
+    { int16_t z[40] = { 0 }; line_process(&line, z, z, 40, false); }
+    CHECK(!line.cfg.v32_enable && line.cfg.max_rate == 1200);
+    send("AT+MS?\r");           CHECK(has("+MS: V22,0"));
+    send("AT+MS=V17\r");        CHECK(has("ERROR"));
+    send("AT+MS=V32B,1,4800,14400\r");
+    { int16_t z[40] = { 0 }; line_process(&line, z, z, 40, false); }
     send("AT+VLS=1\r");          CHECK(has("OK"));
     send("AT+VTX\r");            CHECK(has("CONNECT") && at.mode == ATM_VTX && line.voice_on);
 #if HAVE_PL
