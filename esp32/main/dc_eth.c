@@ -226,6 +226,17 @@ void dc_eth_start(void) {
     if (!eth_if) { ESP_LOGE(TAG, "no memory for the interface"); return; }
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_AP_STAIPASSIGNED, on_lease, NULL));
     esp_netif_action_start(eth_if, NULL, 0, NULL);        /* adds the lwIP interface and starts the DHCP server */
+    /* the MAC into lwIP's interface too: esp_netif copies base.mac only into its own record; an
+       Ethernet driver's glue calls esp_netif_set_mac, this hand-made interface has none. Without
+       this every ARP answer said 00:00:00:00:00:00, which KallistiOS takes as "not known yet": it
+       asked again and again and never sent a packet (dccheck and openMenu over W5500, 2026-12-09) */
+    esp_netif_set_mac(eth_if, base.mac);
+    {
+        struct netif *ln = esp_netif_get_netif_impl(eth_if);
+        const uint8_t *m = ln ? ln->hwaddr : base.mac;
+        say_line("Ethernet: this box is %02x:%02x:%02x:%02x:%02x:%02x on the Dreamcast network%s", m[0], m[1], m[2], m[3], m[4], m[5],
+                 ln && !(m[0] | m[1] | m[2] | m[3] | m[4] | m[5]) ? " (ZERO: the Dreamcast cannot talk to it; please send this line)" : "");
+    }
 
     /* hand out this box as DNS */
     esp_netif_dhcps_stop(eth_if);

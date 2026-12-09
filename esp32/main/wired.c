@@ -138,6 +138,7 @@ static void on_lease(void *arg, esp_event_base_t base, int32_t id, void *data) {
 
 static void up_on(void) {
     esp_netif_action_start(up_if, NULL, 0, NULL);
+    esp_netif_set_mac(up_if, own_mac);                             /* into lwIP's interface too (dc_eth.c says why) */
     esp_netif_action_connected(up_if, NULL, 0, NULL);              /* starts the DHCP client */
     cur = up_if;
 }
@@ -150,6 +151,7 @@ static void up_off(void) {
 
 static void bba_on(void) {
     esp_netif_action_start(bba_if, NULL, 0, NULL);                 /* AUTOUP: also starts the DHCP server */
+    esp_netif_set_mac(bba_if, own_mac);                            /* into lwIP's interface too (dc_eth.c says why) */
     esp_netif_dhcps_stop(bba_if);
     esp_netif_dns_info_t dns = { .ip = { .type = ESP_IPADDR_TYPE_V4, .u_addr.ip4.addr = IPP_ESP(IPP_BOX) } };
     esp_netif_set_dns_info(bba_if, ESP_NETIF_DNS_MAIN, &dns);

@@ -12,6 +12,8 @@
 #include "freertos/task.h"
 #include "esp_https_server.h"
 #include "esp_random.h"
+#include "esp_heap_caps.h"
+#include "sdkconfig.h"
 #include "nvs.h"
 #include "mbedtls/pk.h"
 #include "mbedtls/ecp.h"
@@ -87,7 +89,12 @@ static void https_go(void) {
     c.prvtkey_pem = (const uint8_t *)key; c.prvtkey_len = strlen(key) + 1;
     httpd_handle_t s = NULL;
     esp_err_t e = httpd_ssl_start(&s, &c);
-    if (e != ESP_OK) { say_line("https: the server did not start (%s); the page stays on http://", esp_err_to_name(e)); return; }   /* crt/key stay: the server keeps pointers */
+    if (e != ESP_OK) {
+        say_line("https: the server did not start (%s; internal memory free %u KB, largest block %u KB, sockets %d); the page stays on http://",
+                 esp_err_to_name(e), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >> 10),
+                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) >> 10), CONFIG_LWIP_MAX_SOCKETS);
+        return;
+    }   /* crt/key stay: the server keeps pointers */
     register_all(s);
     say_line("https: the page is also on https:// (port 443)");
 }
