@@ -275,6 +275,9 @@ static void deliver(const link_rx_t *r) {
     case LINK_CH_SD:                          /* the slot card for the web page (sdfs.c) */
         sdfs_from_cable(r->payload, r->n);
         break;
+    case LINK_CH_FW:                          /* the cable's answers during its update (cablefw.c) */
+        cablefw_from_cable(r->payload, r->n);
+        break;
     case LINK_CH_LED:                         /* the cable's SD activity, for the LED (leds.c) */
         leds_from_cable(r->payload, r->n);
         break;

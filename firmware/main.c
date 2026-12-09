@@ -1381,6 +1381,42 @@ static led_state_t led_box;
 static uint32_t led_box_at_ms, led_clock_off;
 static bool led_have_box;
 
+/* ---- new firmware over the link (fwup_model.h): kept in the upper MiB of flash, checked, then
+   copied over the program. This build runs from RAM (copy_to_ram), so writing the flash while it
+   runs is safe; only the copy itself stops everything (core1 reset, interrupts off). ---- */
+#include "hardware/flash.h"
+#include "hardware/structs/watchdog.h"
+#include "fwup_model.h"
+static void fw_erase(void *c, uint32_t off) { (void)c; flash_range_erase(off, FLASH_SECTOR_SIZE); }
+static void fw_program(void *c, uint32_t off, const uint8_t *p, uint32_t n) { (void)c; flash_range_program(off, p, n); }
+static const uint8_t *fw_read(void *c, uint32_t off) { (void)c; return (const uint8_t *)(XIP_NOCACHE_NOALLOC_BASE + off); }
+static const fwup_flash_t fw_flash = { fw_erase, fw_program, fw_read, NULL };
+static fwup_cable_t fwc;
+static uint32_t fw_go_at;            /* != 0: copy and restart then (after the answer has gone out) */
+static uint8_t fw_buf[FWUP_SECTOR];
+
+static void __not_in_flash_func(fw_copy_and_restart)(void) {
+    multicore_reset_core1();
+    (void)save_and_disable_interrupts();
+    fwup_copy(&fw_flash, &fwc, fw_buf);  /* checked inside; tried three times */
+    watchdog_hw->scratch[4] = 0;         /* a normal start from flash, not the USB bootloader */
+    watchdog_hw->ctrl = WATCHDOG_CTRL_TRIGGER_BITS;
+    for (;;) __asm volatile("nop");
+}
+
+static void fw_rx(const uint8_t *p, size_t n) {
+    uint8_t out[16];
+    if (n && p[0] == 'B') status("update: new firmware coming over the link (%lu KB); the Dreamcast link pauses now and then while the flash is written",
+                                 n >= 5 ? (unsigned long)(fwup_rd32(p + 1) >> 10) : 0ul);
+    size_t k = fwup_cable_rx(&fwc, &fw_flash, p, n, out);
+    if (k) link_send(LINK_CH_FW, out, k);
+    if (n && p[0] == 'E') status(fwc.staged ? "update: the new firmware is in and checks out" : "update: the new firmware did not check out; nothing changed");
+    if (fwc.go && !fw_go_at) {
+        status("update: starting the new firmware (the cable restarts in about 2 s)");
+        fw_go_at = time_us_32() + 300000u;
+    }
+}
+
 /* Deliver the packet in link_rx. false = not now (no room): keep it, stop reading. */
 static bool link_deliver(void) {
     const uint8_t *p = link_rx.payload;
@@ -1436,6 +1472,10 @@ static bool link_deliver(void) {
         return true;
     case LINK_CH_SD:                 /* the ESP32's web page and the slot card */
         return sdlk_cable_rx(&sdlk, p, n, time_us_32());
+    case LINK_CH_FW:                 /* new firmware (fwup_model.h) */
+        if (LINK_TX_SIZE - (link_tx_wr - link_tx_rd) < LINK_MAX_WIRE) return false;
+        fw_rx(p, n);
+        return true;
     default:                         /* STAT: nothing for the cable */
         return true;
     }
@@ -1610,6 +1650,7 @@ static void ser_bridge_task(void) {
 
 static void link_task(void) {
     uint32_t now = time_us_32();
+    if (fw_go_at && (int32_t)(now - fw_go_at) >= 0 && (link_tx_rd == link_tx_wr || (int32_t)(now - fw_go_at) > 1000000)) fw_copy_and_restart();
     if (update_at && (int32_t)(now - update_at) >= 0) {
         status("restarting into the USB bootloader for a firmware update (%s)",
                touch_1200 ? "1200-baud touch on the USB serial port" : "asked over the link; copy the .uf2 to the RPI-RP2 drive");

@@ -53,7 +53,7 @@ static inline void cable_get(cable_api_t *s, cable_out_t *o, const char *k, size
 #define KEY(x) (kl == sizeof(x) - 1 && memcmp(k, x, kl) == 0)
     bool all = KEY("link.*");
     if (KEY("hello")) {
-        cable_put(o, "ok hello.kind cable\nok hello.name DC-PicoLink\nok hello.version %s\nok hello.api 1\nok hello.caps api,link\n", s->version);
+        cable_put(o, "ok hello.kind cable\nok hello.name DC-PicoLink\nok hello.version %s\nok hello.api 1\nok hello.caps api,link,fwup\n", s->version);
         return;
     }
     bool any = false;

@@ -104,7 +104,7 @@ int main(void) {
                           .route_ser = "esp32", .route_eth = "usb" };
         const char *q = "dc1\nid 17\nget hello\n";
         size_t n = cable_api_handle(&s, q, strlen(q), out, sizeof out); out[n] = 0;
-        CHECK(strstr(out, "dc1\nid 17\nok hello.kind cable\nok hello.name DC-PicoLink\nok hello.version v1.2-3-gabc\nok hello.api 1\nok hello.caps api,link\n") == out);
+        CHECK(strstr(out, "dc1\nid 17\nok hello.kind cable\nok hello.name DC-PicoLink\nok hello.version v1.2-3-gabc\nok hello.api 1\nok hello.caps api,link,fwup\n") == out);
         q = "dc1\nset link.serial.baud 115200\nget link.serial.baud\nset link.serial.baud 99\nset link.force w5500\nset link.mode spi\nget nope.x\ncall sys.commit\nok ignored line";
         n = cable_api_handle(&s, q, strlen(q), out, sizeof out); out[n] = 0;
         CHECK(strcmp(out, "dc1\nok link.serial.baud 115200\nok link.serial.baud 115200\nerr link.serial.baud range\n"

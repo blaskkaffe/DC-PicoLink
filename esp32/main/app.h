@@ -44,7 +44,12 @@ void tracelog_start(void);
 void tracelog_serial(bool modem, bool from_dc, const uint8_t *p, size_t n);
 void tracelog_eth(bool bba, bool from_dc, const uint8_t *p, size_t n);
 void tracelog_session_end(void);
-void tracelog_register(void *httpd_handle);   /* LINK_CH_SD answers (sdfs.c) */                          /* from the link: the cable took bytes (serial queue, ppp_srv.c) */
+void tracelog_register(void *httpd_handle);
+/* cablefw.c: the cable's firmware over the link (any link, no USB or BOOTSEL); the cable must say fwup */
+bool cablefw_link_ok(void);
+bool cablefw_feed(const uint8_t *p, size_t n, bool first);
+const char *cablefw_end(bool upload_ok);
+void cablefw_from_cable(const uint8_t *p, size_t n);   /* LINK_CH_SD answers (sdfs.c) */                          /* from the link: the cable took bytes (serial queue, ppp_srv.c) */
 void link_wait_room(int ms);                         /* until the cable takes bytes, at most ms (not from the link task) */
 
 typedef struct {
