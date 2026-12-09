@@ -376,20 +376,26 @@ static void net_checks(void) {
     ping_test("ping.box.512", 512, 5);
     ping_test("ping.box.1400", 1400, 3);
 
-    /* DNS: the first answer goes upstream, the second comes from the box's cache */
-    static const char *MASTER = "master.id-q3a.games.sega.net";
+    /* DNS: the first answer goes upstream, the second comes from the box's cache. A name that
+       exists everywhere: whether a game's own names exist depends on the DNS server, not the box */
+    static const char *KNOWN = "dreamcast.online";
     struct in_addr m; uint32_t t1 = 0, t2 = 0;
-    bool r1 = resolve(MASTER, &m, &t1);
-    result("dns.first", r1 ? 'P' : 'F', "%s: %s in %lu ms", MASTER, r1 ? inet_ntoa(m) : "no answer", (unsigned long)t1);
-    struct in_addr m2; bool r2 = r1 && resolve(MASTER, &m2, &t2);
+    bool r1 = resolve(KNOWN, &m, &t1);
+    result("dns.first", r1 ? 'P' : 'F', "%s: %s in %lu ms", KNOWN, r1 ? inet_ntoa(m) : "no answer", (unsigned long)t1);
+    struct in_addr m2; bool r2 = r1 && resolve(KNOWN, &m2, &t2);
     if (r1) result("dns.cached", r2 ? (t2 <= t1 ? 'P' : 'I') : 'F', "again: %s in %lu ms%s", r2 ? inet_ntoa(m2) : "no answer", (unsigned long)t2,
                    r2 && t2 * 2 < t1 ? " (from the cache)" : "");
     struct in_addr x; uint32_t t3 = 0;
     bool r3 = resolve("dccheck-does-not-exist.dreamcast.online", &x, &t3);
     result("dns.nxdomain", r3 ? 'F' : 'P', "%s in %lu ms", r3 ? "got an address for a name that does not exist" : "no such name, as it should", (unsigned long)t3);
 
-    /* Quake III: the master's server list over UDP, then each server's ping (getinfo) */
-    if (r1) {
+    /* Quake III: the master's server list over UDP, then each server's ping (getinfo). Whether
+       the master's name exists is up to the DNS server in use (DreamPi's list, Dreamcast Live,
+       DCNet): information, not a fault of the box */
+    static const char *MASTER = "master.id-q3a.games.sega.net";
+    uint32_t tq = 0;
+    if (resolve(MASTER, &m, &tq)) {
+        result("q3.dns", 'P', "%s: %s in %lu ms", MASTER, inet_ntoa(m), (unsigned long)tq);
         int servers = 0, pk = 0; uint8_t sv[8][6]; int nsv = 0; uint32_t first = 0;
         q3_master(m, &pk, &first, &servers, sv, &nsv);
         if (!pk) result("q3.master", 'F', "no answer from the master in 4 s");
@@ -406,7 +412,7 @@ static void net_checks(void) {
         }
         if (nsv) result("q3.servers", answered ? 'P' : 'F', "%d of %d answered getinfo, %lu..%lu ms", answered, nsv < 4 ? nsv : 4, (unsigned long)best, (unsigned long)worst);
         else result("q3.servers", 'S', "no servers listed to ask");
-    } else result("q3.master", 'S', "no address for the master");
+    } else result("q3.dns", 'I', "%s: not on this DNS server (its list, not the box)", MASTER);
 
     /* NTP: UDP to the Internet */
     struct in_addr ntp; uint32_t tn = 0;
@@ -462,7 +468,9 @@ static bool path_modem(void) {
     ppp_init();
     int rate = 0; uint64_t t0 = ms();
     int e = ppp_modem_init("111", 0, &rate);
-    result("modem.dial", e == 0 ? 'P' : 'F', e == 0 ? "connected at %d bps after %lu ms" : "no connection (%d) after %lu ms", e == 0 ? rate : e, (unsigned long)(ms() - t0));
+    if (e == 0) result("modem.dial", 'P', "connected at %d bps after %lu ms", rate, (unsigned long)(ms() - t0));
+    else result("modem.dial", 'F', "no connection (%d) after %lu ms: a USB modem on the box? a line to it?",
+                e, (unsigned long)(ms() - t0));
     if (e != 0) return false;
     ppp_set_login("dream", "cast");
     t0 = ms();

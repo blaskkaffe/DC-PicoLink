@@ -17,7 +17,8 @@ through `dc-tool-ser` (that holds the serial port the tests need).
 2. The SD card checks run first when a card answers in the cable's slot.
 3. Then that network path, then the network checks.
 4. The QR code: scan it with the phone and paste the text into the chat, or use *Copy reports* on
-   the page (has everything, also the log). **A** switches between the QR code and the log.
+   the page (has everything, also the log). To fit, the QR code cuts each value short (to 40, 24 or
+   12 characters when there are many results); the page and DCCHECK.TXT on the SD card have them whole. **A** switches between the QR code and the log.
 
 After a test, Start on the results screen shuts the network stack and the adapter down and goes
 back to the test menu, so paths can be tested one after another; Start on the menu goes back to
@@ -33,12 +34,13 @@ after a reset, test it first after a reset to compare. The page keeps the last r
 | `sd.shared` | by hand (press **X** when asked): 60 s of the Dreamcast reading the card (4 s on, 6 s quiet) while you list, download and upload on the page; errors and the slowest read. Writes from the page go in during the quiet parts. KallistiOS caches the folder, so "root changed" may stay 0 even when the page added a file: that is the Dreamcast's view, not an error |
 | `ser.at` | serial path: `AT` → `OK` from the box's modem stub at 115200, 57600, 230400 and 115200 again: the cable following the Dreamcast's rate, and how long it took |
 | `ser.dial` / `ppp.connect` | `ATDT555` → `CONNECT`, then a PPP call |
-| `modem.dial` | the Dreamcast's modem dialling the box's USB modem |
+| `modem.dial` | the Dreamcast's modem dialling the box's USB modem (fails without a USB modem on the box and a line between them) |
 | `w5500.found` / `bba.found` / `dhcp` | the adapter answers; an address from the box |
 | `net.addr` | the address, gateway and DNS the Dreamcast got (192.168.98.x = the Dreamcast network, which the box maps to a home address when it has one) |
 | `ping.box.56/512/1400` | ICMP to the box, three sizes: answered, min/avg/max |
-| `dns.first` / `dns.cached` / `dns.nxdomain` | Quake III's master name: first answer, the same question again (from the box's cache: much faster), a name that does not exist |
-| `q3.master` / `q3.servers` | the Quake III master's server list over UDP, and `getinfo` to four of the servers (times) |
+| `dns.first` / `dns.cached` / `dns.nxdomain` | a name that exists everywhere (dreamcast.online): first answer, the same question again (from the box's cache: much faster), a name that does not exist |
+| `q3.dns` | Quake III's master name. INFO when the DNS server in use does not know it: that is up to the server's list (DreamPi, Dreamcast Live, DCNet), not the box |
+| `q3.master` / `q3.servers` | the Quake III master's server list over UDP, and `getinfo` to four of the servers (times); only when `q3.dns` found the master |
 | `udp.ntp` | an NTP question to pool.ntp.org |
 | `tcp.box` / `tcp.internet` | the box's page over TCP twice (speed), and dreamcast.online |
 
