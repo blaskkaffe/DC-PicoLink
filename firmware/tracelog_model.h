@@ -361,7 +361,9 @@ static inline size_t tlog_line(const tl_rec_t *r, const uint8_t *data, uint64_t 
     } else if (r->ifc == TL_IF_W5500 || r->ifc == TL_IF_BBA) w = ethtrace_line(data, r->len, e, ec);
     else {                                                 /* bytes: printable as text, the rest as \xNN */
         w = 0;
-        bool hex = r->ifc != TL_IF_TEXT;
+        size_t odd = 0;                                    /* raw bytes: as text unless mostly binary (PPP) */
+        for (size_t i = 0; i < r->len; i++) if ((data[i] < 32 || data[i] >= 127) && data[i] != '\r' && data[i] != '\n') odd++;
+        bool hex = r->ifc != TL_IF_TEXT && odd * 2 > r->len;
         for (size_t i = 0; i < r->len && w + 5 < ec; i++) {
             uint8_t c = data[i];
             if (hex) w += (size_t)snprintf(e + w, ec - w, "%02x", c);

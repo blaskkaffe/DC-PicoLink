@@ -99,7 +99,10 @@ int main(int argc, char **argv) {
         if (r.ifc == TL_IF_SERIAL && (r.flags & TL_FROM_DC)) { CHECK(!memcmp(buf, z + got, r.len)); got += r.len; }
         rec++;
     }
-    CHECK(got == 300 && rec == 4);                             /* 256 + 44 from the DC, "OK", "!" later */
+    CHECK(got == 300 && rec == 4);
+    { tl_rec_t rr = { .len = 9, .ifc = TL_IF_SERIAL, .flags = TL_FROM_DC }; char ln[100];
+      tlog_line(&rr, (const uint8_t *)"Booting\r\n", 0, ln, sizeof ln); CHECK(strstr(ln, "serial DC> Booting\\r\\n"));
+      rr.len = 4; tlog_line(&rr, (const uint8_t *)"\x7e\xff\x03\xc0", 0, ln, sizeof ln); CHECK(strstr(ln, "7eff03c0")); }                             /* 256 + 44 from the DC, "OK", "!" later */
     /* a reader does not take the newest raw record while bytes may still join it */
     tlog_init(&t, mem, sizeof mem); t.raw = true;
     tlog_serial(&t, false, true, 1000, z, 5);
