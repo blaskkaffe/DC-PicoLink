@@ -81,6 +81,8 @@ size_t log_since(uint32_t since, char *json_out, size_t cap, uint32_t *next);
 void ser_mon_add(bool from_dc, const uint8_t *p, size_t n);
 void ser_mon_enable(bool on);                            /* the page's serial monitor switch (off at start) */
 bool ser_mon_on(void);
+bool ser_mon_keep(void);                               /* the monitor stays on after a restart */
+void ser_mon_set_keep(bool on);
 size_t ser_mon_since(uint32_t since, char *json_out, size_t cap, uint32_t *next);
 
 /* ---- Internet for the Dreamcast over the serial cable (E-3) ---- */

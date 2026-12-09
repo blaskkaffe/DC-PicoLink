@@ -118,9 +118,18 @@ static inline hayes_ev_t hayes_byte(hayes_t *h, uint8_t c, char *out, size_t cap
         *olen = 0;
         return HAYES_PPP_FLAG;
     }
-    if (h->echo && c >= 8 && c != 0x7E && c != 0x7F) {  /* echo what was typed, as a modem does */
-        char e[2] = { (char)c, 0 };
-        if (c != '\n') hayes__put(out, cap, &o, e);
+    /* echo what was typed, as a modem does, but only an AT command line: a Dreamcast also sends its
+       console text (KallistiOS logs) here, and a modem's echo of that only doubles the traffic and
+       the page's serial monitor. The A waits until the T shows it is a command. */
+    bool at_line = h->n >= 2 && hayes__up(h->line[0]) == 'A' && hayes__up(h->line[1]) == 'T';
+    if (h->echo && c >= 8 && c != 0x7E && c != 0x7F && c != '\n') {
+        if (h->n == 1 && hayes__up(h->line[0]) == 'A' && hayes__up((char)c) == 'T') {
+            char e[3] = { h->line[0], (char)c, 0 };
+            hayes__put(out, cap, &o, e);
+        } else if (at_line) {
+            char e[2] = { (char)c, 0 };
+            hayes__put(out, cap, &o, e);
+        }
     }
     if (c == '\r') {
         if (h->n >= 2 && !h->overflow && hayes__up(h->line[0]) == 'A' && hayes__up(h->line[1]) == 'T')

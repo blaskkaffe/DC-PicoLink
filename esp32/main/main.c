@@ -13,6 +13,7 @@
 #include "esp_crt_bundle.h"
 #include "esp_timer.h"
 #include "nvs_flash.h"
+#include "nvs.h"
 #include "esp_heap_caps.h"
 #include "esp_ota_ops.h"
 #include "freertos/task.h"
@@ -179,6 +180,15 @@ static uint32_t mon_wr;
 static SemaphoreHandle_t mon_lock;
 
 bool ser_mon_on(void) { return mon_on; }
+/* "keep it on after a restart": the monitor starts on by itself (NVS dcl/mon_keep) */
+static bool mon_keep;
+bool ser_mon_keep(void) { return mon_keep; }
+void ser_mon_set_keep(bool on) {
+    mon_keep = on;
+    nvs_handle_t h;
+    if (nvs_open("dcl", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "mon_keep", on); nvs_commit(h); nvs_close(h); }
+    if (on && !mon_on) ser_mon_enable(true);
+}
 void ser_mon_enable(bool on) {
     xSemaphoreTake(mon_lock, portMAX_DELAY);
     if (on && !mon_b) {
@@ -280,6 +290,11 @@ void app_main(void) {
     if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         nvs_flash_erase();
         nvs_flash_init();
+    }
+    {   /* the serial monitor on from the start when the page asked to keep it */
+        nvs_handle_t h; uint8_t v = 0;
+        if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "mon_keep", &v); nvs_close(h); }
+        mon_keep = v; if (v) ser_mon_enable(true);
     }
     bool had = crumbs.magic == CRUMB_MAGIC && crumbs.next <= 1000000u;
     if (had) before = crumbs;

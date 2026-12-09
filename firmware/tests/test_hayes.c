@@ -24,6 +24,10 @@ int main(void) {
     hayes_init(&h);
 
     CHECK(FEED(&h, "ATZ\r", a) == HAYES_NONE);                CHECK(!strcmp(a, "ATZ\r\r\nOK\r\n"));
+    /* console text from the Dreamcast (KallistiOS logs) gets no echo; an AT line after it does */
+    CHECK(FEED(&h, "vid_set_mode: 640x480\r\n", a) == HAYES_NONE); CHECK(!strcmp(a, ""));
+    CHECK(FEED(&h, "A\r", a) == HAYES_NONE);                  CHECK(!strcmp(a, ""));
+    CHECK(FEED(&h, "at\r", a) == HAYES_NONE);                 CHECK(!strcmp(a, "at\r\r\nOK\r\n"));
     CHECK(FEED(&h, "AT\r", a) == HAYES_NONE);                 CHECK(!strcmp(a, "AT\r\r\nOK\r\n"));
     CHECK(FEED(&h, "atz0\r", a) == HAYES_NONE);               CHECK(!strcmp(a, "atz0\r\r\nOK\r\n"));
     CHECK(FEED(&h, "AT&F E1 S0=0 &C1\r", a) == HAYES_NONE);   CHECK(strstr(a, "\r\nOK\r\n"));
