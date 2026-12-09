@@ -122,7 +122,8 @@ static void teardown_locked(void) {
     if (!freed) { ESP_LOGW(TAG, "call still closing (LCP); freed when lwIP reports it down"); return; }   /* normal after a lost carrier: the C_DOWN path frees it */
     pcb = NULL;
     session++;
-    if (up) { up = false; dnsd_set_listen(0, false, 0); dcnow_set_online(0, false); }
+    dnsd_set_listen(0, false, 0);                     /* also a call that never came up: it listened from the start */
+    if (up) { up = false; dcnow_set_online(0, false); }
     st = ST_CMD;
     carrier = 0;
 }
@@ -269,6 +270,12 @@ static bool start_ppp(int who) {
     if (vip) { his.addr = lwip_htonl(vip); our.addr = lwip_htonl(vip + 1); }
     else if (call_lan) { his.addr = lwip_htonl(ldc); our.addr = lwip_htonl(lthis); }
     dc_addr = his.addr; our_addr = our.addr;
+    /* the DNS answers from the start of the call, not only once the box has heard "up": a game can
+       ask within a few ms of the addresses being agreed (Alien Front Online: 13 ms), before the DNS
+       task's socket existed, and lwIP's "port unreachable" made it hang (field log 2026-12-09) */
+    dnsd_set_listen(0, true, lwip_ntohl(our_addr));
+    flt.ipf.dnr = ipf_in.dnr = dnsd_redirect_table();
+    flt.ipf.dns_box = ipf_in.dns_box = lwip_ntohl(our_addr);
     ppp_set_ipcp_ouraddr(pcb, &our);
     ppp_set_ipcp_hisaddr(pcb, &his);
     ppp_set_ipcp_dnsaddr(pcb, 0, &our);

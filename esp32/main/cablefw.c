@@ -137,7 +137,7 @@ const char *cablefw_end(bool upload_ok) {
     char now_v[48] = "";
     int64_t t1 = esp_timer_get_time();
     bool back = false;
-    while (esp_timer_get_time() - t1 < 30LL * 1000000) {
+    while (esp_timer_get_time() - t1 < 120LL * 1000000) {   /* it came back after ~45 s once (field log 2026-12-09): give it time */
         vTaskDelay(pdMS_TO_TICKS(500));
         leds_update_mark();
         if (esp_timer_get_time() - t1 < 2LL * 1000000) continue;   /* the old hello may still be there */
@@ -147,7 +147,7 @@ const char *cablefw_end(bool upload_ok) {
     unsigned secs = (unsigned)((esp_timer_get_time() - t0) / 1000000);
     if (back) snprintf(m, sizeof m, "cable update: done in %u s; the cable now runs %s (was %s)", secs, now_v, version_before);
     else if (now_v[0] && link_is_up()) snprintf(m, sizeof m, "cable update: sent and started in %u s; the cable still says %s (the same build again?)", secs, now_v);
-    else snprintf(m, sizeof m, "cable update: sent and started, but the cable has not come back in 30 s: unplug and plug in the power; if it stays dark, hold BOOTSEL while plugging in and copy the .uf2");
+    else snprintf(m, sizeof m, "cable update: sent and started, but the cable has not come back in 2 minutes: unplug and plug in the power; if it stays dark, hold BOOTSEL while plugging in and copy the .uf2");
     say_line("%s", m);
     return m;
 }

@@ -1721,7 +1721,7 @@ xport_done:
     }
     static bool said_up;
     if (link_up && !said_up) {
-        status("esp32 link: up (%s %lu); serial goes to %s, network to %s",
+        status("esp32 link: up %lu ms after the cable started (%s %lu); serial goes to %s, network to %s", (unsigned long)(time_us_32() / 1000u),
                usb_link ? "USB, full speed" : DC_LINK_SPI ? "SPI, Hz" : "UART, baud",
 #if DC_LINK_SPI
                usb_link ? 12000000ul : (unsigned long)lspi_hz,

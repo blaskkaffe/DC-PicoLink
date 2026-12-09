@@ -138,6 +138,19 @@ int main(void) {
         CHECK(dcl_map(DCL_FROM_DC, DCL_TO_OUTSIDE, out, 0, lan, vpn, &x) == 0, "nobody connected: untouched");
     }
 
+    {   /* the box's UPnP requests as the home address: late answers stay the box's for a while */
+        dcl_recent_t r = { 0 };
+        uint32_t gw = IP(192, 168, 1, 1);
+        for (uint16_t p = 51745; p < 51745 + 216; p++) dcl_recent_add(&r, p, 6, gw, 1000 + p);
+        CHECK(dcl_recent_has(&r, 51745 + 215, 6, gw, 1000 + 51745 + 215 + 100), "the last request's late ACK: the box's");
+        CHECK(dcl_recent_has(&r, 51745 + 200, 6, gw, 1000 + 51745 + 215 + 100), "one of the last 16: the box's");
+        CHECK(!dcl_recent_has(&r, 51745, 6, gw, 1000 + 51745 + 215), "an old one (pushed out): the Dreamcast's");
+        CHECK(!dcl_recent_has(&r, 51745 + 215, 17, gw, 1000 + 51745 + 215), "another protocol: the Dreamcast's");
+        CHECK(!dcl_recent_has(&r, 51745 + 215, 6, IP(1, 2, 3, 4), 1000 + 51745 + 215), "another sender: the Dreamcast's");
+        CHECK(!dcl_recent_has(&r, 51745 + 215, 6, gw, 1000 + 51745 + 215 + DCL_RECENT_MS + 1), "after DCL_RECENT_MS: the Dreamcast's");
+        CHECK(!dcl_recent_has(&r, 0, 6, gw, 0), "port 0: never");
+    }
+
     if (fails) { printf("dclan: %d failures\n", fails); return 1; }
     printf("dclan: all ok (DreamPi's .99/.98 pick, %d rewrites with right checksums, ARP)\n", n_ok);
     return 0;

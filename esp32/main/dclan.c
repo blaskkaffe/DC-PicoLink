@@ -54,6 +54,7 @@ static char why_none[96] = "waiting for the home network";
 static volatile uint16_t ah_port;                 /* local TCP port of the request, 0 = none */
 static volatile uint32_t ah_peer;                 /* the router (host order) */
 static volatile uint8_t ah_proto = 6;             /* TCP (UPnP) or UDP (the check below) */
+static dcl_recent_t recent;                       /* the last requests' ports: late answers are this box's (lwIP's thread) */
 
 #define say say_line
 static const char *ips(uint32_t h, char *b) { snprintf(b, 16, "%u.%u.%u.%u", (unsigned)(h >> 24), (unsigned)(h >> 16 & 255), (unsigned)(h >> 8 & 255), (unsigned)(h & 255)); return b; }
@@ -122,9 +123,11 @@ int dclan_ip4_input(struct pbuf *p, struct netif *inp) {
     uint32_t src = (uint32_t)h[12] << 24 | (uint32_t)h[13] << 16 | (uint32_t)h[14] << 8 | h[15];
     uint32_t dst = (uint32_t)h[16] << 24 | (uint32_t)h[17] << 16 | (uint32_t)h[18] << 8 | h[19];
     uint16_t ap = ah_port;
-    if (ap && inp == up_nif && dst == lan && src == ah_peer && h[9] == ah_proto) {   /* the answer to a request sent as the home address: to this box */
+    if (inp == up_nif && dst == lan && (h[9] == 6 || h[9] == 17)) {   /* the answer to a request sent as the home address (also a late one): to this box */
         size_t hl = (size_t)(h[0] & 15) * 4;
-        if (p->tot_len >= hl + 4 && ((uint16_t)pbuf_get_at(p, (u16_t)(hl + 2)) << 8 | pbuf_get_at(p, (u16_t)(hl + 3))) == ap) {
+        uint16_t dp = p->tot_len >= hl + 4 ? (uint16_t)((uint16_t)pbuf_get_at(p, (u16_t)(hl + 2)) << 8 | pbuf_get_at(p, (u16_t)(hl + 3))) : 0;
+        if (dp && ((ap && src == ah_peer && h[9] == ah_proto && dp == ap) ||
+                   dcl_recent_has(&recent, dp, h[9], src, (uint32_t)(esp_timer_get_time() / 1000)))) {
             dcl_pkt_t pk = { pg, pp, p, p->tot_len };
             dcl_rewrite(&pk, DCL_DST, lwip_ntohl(ip4_addr_get_u32(netif_ip4_addr(inp))));
             return 0;
@@ -167,19 +170,25 @@ int dclan_ip4_input(struct pbuf *p, struct netif *inp) {
    and back in. */
 void dclan_as_home(uint16_t port, uint32_t peer_n) { ah_peer = lwip_ntohl(peer_n); ah_proto = 6; ah_port = port; }
 static void as_home_udp(uint16_t port, uint32_t peer_h) { ah_peer = peer_h; ah_proto = 17; ah_port = port; }
-void dclan_as_home_end(void) { ah_port = 0; }
+void dclan_as_home_end(void) {
+    LOCK_TCPIP_CORE();
+    dcl_recent_add(&recent, ah_port, ah_proto, ah_peer, (uint32_t)(esp_timer_get_time() / 1000));   /* late answers stay this box's */
+    ah_port = 0;
+    UNLOCK_TCPIP_CORE();
+}
 
 static netif_output_fn up_output_orig;
 static err_t up_output(struct netif *n, struct pbuf *p, const ip4_addr_t *dst) {
     uint16_t ap = ah_port; uint32_t lan = lan_dc;
-    if (ap && lan && n == up_nif && p && p->len >= 24) {
+    if (lan && n == up_nif && p && p->len >= 24) {
         const uint8_t *h = (const uint8_t *)p->payload;
         size_t hl = (size_t)(h[0] & 15) * 4;
         uint32_t s = (uint32_t)h[12] << 24 | (uint32_t)h[13] << 16 | (uint32_t)h[14] << 8 | h[15];
         uint32_t d = (uint32_t)h[16] << 24 | (uint32_t)h[17] << 16 | (uint32_t)h[18] << 8 | h[19];
-        if ((h[0] >> 4) == 4 && h[9] == ah_proto && p->tot_len >= hl + 8 && d == ah_peer &&
-            s == lwip_ntohl(ip4_addr_get_u32(netif_ip4_addr(n))) &&
-            ((uint16_t)pbuf_get_at(p, (u16_t)hl) << 8 | pbuf_get_at(p, (u16_t)(hl + 1))) == ap) {
+        uint16_t sp = p->tot_len >= hl + 8 ? (uint16_t)((uint16_t)pbuf_get_at(p, (u16_t)hl) << 8 | pbuf_get_at(p, (u16_t)(hl + 1))) : 0;
+        if ((h[0] >> 4) == 4 && sp && s == lwip_ntohl(ip4_addr_get_u32(netif_ip4_addr(n))) &&
+            ((ap && h[9] == ah_proto && d == ah_peer && sp == ap) ||              /* the request, and its closing packets after it ended */
+             dcl_recent_has(&recent, sp, h[9], d, (uint32_t)(esp_timer_get_time() / 1000)))) {
             dcl_pkt_t pk = { pg, pp, p, p->tot_len };
             dcl_rewrite(&pk, DCL_SRC, lan);
         }
