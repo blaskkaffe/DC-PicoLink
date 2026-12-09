@@ -86,8 +86,10 @@ size_t wifi_info_json(char *out, size_t cap) {
     char s[80], a[80];
     json_escape(s, sizeof s, sta_ssid, strlen(sta_ssid));
     json_escape(a, sizeof a, ap_name, strlen(ap_name));
-    return (size_t)snprintf(out, cap, "{\"ap\":\"%s\",\"ssid\":\"%s\",\"up\":%s,\"ip\":\"%s\",\"state\":\"%s\",\"err\":\"%s\"}",
-                            a, s, sta_up ? "true" : "false", sta_up ? sta_ip : "", wifi_state_text(), wifi_error_text());
+    wifi_ap_record_t ap; int rssi = 0;
+    if (sta_up && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) rssi = ap.rssi;
+    return (size_t)snprintf(out, cap, "{\"ap\":\"%s\",\"ssid\":\"%s\",\"up\":%s,\"ip\":\"%s\",\"state\":\"%s\",\"err\":\"%s\",\"rssi\":%d}",
+                            a, s, sta_up ? "true" : "false", sta_up ? sta_ip : "", wifi_state_text(), wifi_error_text(), rssi);
 }
 
 /* ---- the search for networks (the page's list and the DC API's wifi.scan) ---- */

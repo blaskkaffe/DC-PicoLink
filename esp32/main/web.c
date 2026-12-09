@@ -21,6 +21,7 @@
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "link_model.h"
 #include "esp_ota_ops.h"
 #include "app.h"
@@ -41,14 +42,13 @@ static const char PAGE[] =
 "input,button{font:inherit;padding:6px 8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}"
 "button{background:var(--acc);color:#fff;border:0}form{display:flex;gap:6px;flex-wrap:wrap}"
 ".sw{display:flex;gap:8px}.sw button{flex:1;padding:14px;font-size:17px;background:var(--bg);color:var(--fg);border:2px solid var(--line)}.sw button.on{background:var(--acc);color:#fff;border-color:var(--acc)}"
+".c>label{display:block}.hr{margin-left:auto;display:flex;gap:6px}.hb{background:var(--bg);color:var(--fg);border:1px solid var(--line);position:relative}.bd{position:absolute;top:-4px;right:-4px;width:10px;height:10px;border-radius:50%;background:var(--acc);display:none}"
+"dialog{border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--fg);width:calc(100% - 24px);max-width:640px;padding:14px}dialog::backdrop{background:#0009}.dh{display:flex;align-items:center;gap:8px;margin-bottom:8px}.dh h2{flex:1;margin:0}dialog label{display:block;margin:6px 0}"
 ".ap{display:flex;gap:8px;padding:8px 4px;border-bottom:1px solid var(--line);cursor:pointer}.ap span:first-child{flex:1}"
-"</style></head><body><header><h1>DC-PicoLink</h1><span id=lk><span class=dot></span><span id=lkt>link: ?</span></span><span id=dv class=dv></span></header><main>"
+"</style></head><body><header><h1>DC-PicoLink</h1><span id=lk><span class=dot></span><span id=lkt>link: ?</span></span><span id=dv class=dv></span><span class=hr><button type=button id=hub class=hb title='Firmware update'>Update<i id=hubd class=bd></i></button><button type=button id=hwf class=hb title='Wi-Fi'><svg viewBox='0 0 20 16' width=22 height=18 fill=currentColor><rect id=b1 x=1 y=10 width=4 height=5 rx=1 /><rect id=b2 x=8 y=6 width=4 height=9 rx=1 /><rect id=b3 x=15 y=2 width=4 height=13 rx=1 /><line id=wx x1=1 y1=1 x2=19 y2=15 stroke=var(--bad) stroke-width=2 /></svg></button></span></header><main><div class=c id=unb style=display:none>A new version is on GitHub: <b id=unv></b> <button type=button id=unu>Show</button> <button type=button id=unx class=hb>Not now</button></div>"
 "<div class=c id=cpb><div class=sw><button type=button id=cpl>Copy log</button><button type=button id=cpp>Copy whole page</button></div><p class=m id=cpm></p>"
 "<textarea id=cpx rows=8 readonly style='display:none;width:100%;font:12px ui-monospace,monospace'></textarea></div>"
 "<div class=c><h2>Network for the Dreamcast</h2><div class=sw><button type=button id=sn0>DCNow!</button><button type=button id=sn1>DCNet</button></div>""<p class=m id=snt></p><label><input type=checkbox id=s69> calls that start with *69 still go to DCNet</label></div>"
-"<div class=c><h2>Wi-Fi</h2><pre id=wf class=m></pre><form id=wfm><input id=ws placeholder='home network name' style='flex:1'>"
-"<input id=wp type=password placeholder=password><button>Save</button><button type=button id=wsb>Search</button></form>"
-"<input id=wq placeholder='filter the list' style='display:none;margin-top:6px;width:100%;box-sizing:border-box'><div id=wl></div></div>"
 "<div class=c><h2>Cable</h2><pre id=cab class=m>waiting for the cable...</pre><pre id=st class=m></pre></div>"
 "<div class=c id=dcrc style='display:none'><h2>Dreamcast test reports</h2><p class=m>From the test program on the Dreamcast (dccheck). <button type=button id=dcrb>Copy reports</button></p><pre id=dcr></pre></div>"
 "<div class=c><h2>Status lines</h2><pre id=log></pre></div>"
@@ -57,20 +57,26 @@ static const char PAGE[] =
 "<div class=c><h2>Traffic log</h2><p class=m>Every packet between the Dreamcast and this box: serial and modem calls (PPP, and the AT commands), the cable's W5500 network, the wired port. The file opens in Wireshark.</p><label><input type=checkbox id=tlo> on (stays on after a restart)</label><label><input type=checkbox id=tlr> also every serial byte as it went over the wire (for line faults; fills the log faster)</label><label><input type=checkbox id=tls> save to the SD card (folder DCPLINK: when a call ends, and whenever the log is half full)</label><form><a id=tld href=/api/tlog.pcapng download>Download (.pcapng)</a> <button type=button id=tlv>Save to the SD card now</button> <button type=button id=tlc>Clear</button> <label><input type=checkbox id=tlp checked> show the lines</label></form><pre id=tlst class=m></pre><pre id=tll></pre></div>"
 "<div class=c><h2>dc1 to the cable</h2><form id=df><input id=dv value='get link.*' style='flex:1'><button>Send</button></form><pre id=ans class=m></pre></div>"
 "<div class=c><h2>Internet for the Dreamcast</h2><pre id=net class=m></pre><form id=nf>"
-"<label><input type=checkbox id=np> Internet over serial (PPP)</label><label><input type=checkbox id=nd> report to DCNow!</label><label><input type=checkbox id=ndr> answer every DNS question from the Dreamcast here, whatever DNS it has saved (as DreamPi; off: a Dreamcast set to its own DNS server asks that one)</label><label>DCNow! ID <select id=nds><option value=0>this box<option value=1>other device<option value=2>other device, only while it is away</select></label><label>Clone a DreamPi on this network (its address, or empty to find dreampi.local) <input id=nci size=14> <button type=button id=ncb>Clone DreamPi</button></label><pre id=ncm class=m></pre><label><input type=checkbox id=nv> VPN (Dreamcast Live)</label><label><input type=checkbox id=nva> everything from the Dreamcast through the VPN (slower; off: only Dreamcast Live's game networks, as DreamPi)</label><p class=m>Experiments (off by default; serial and modem calls take them from the next call):</p><label><input type=checkbox id=nms> smaller TCP packets on serial and modem calls (536 bytes: game packets wait less behind downloads; a game that expects big messages in one piece may break)</label><label><input type=checkbox id=nvj> TCP header compression towards the Dreamcast (VJ; faster lobbies and web pages; DreamPi has it off)</label><label><input type=checkbox id=nw40> the wired W5500 module at 40 MHz instead of 20 (faster downloads; short wires; after a restart)</label><label>VPN server <select id=nvp><option value=auto>auto (fastest ping)</select></label><label><input type=checkbox id=npf> port forwarding (UPnP)</label><button>Save</button></form><details class=m><summary>VPN profiles: the DreamPi ones are built in. Tap here only to replace them</summary>Files: dreampi-vpn.txt from tools/dreampi_vpn_extract.py, or the .conf files and server.list from a DreamPi 2.1's /etc/openvpn/client: <input type=file id=vf multiple> <button type=button id=vb>Upload</button> <span id=vs></span></details><details class=m><summary>Firmware update</summary>ESP32: <input type=file id=uf accept=.bin> <button type=button id=ub>Update</button> <span id=us></span><br>Cable (.uf2; over the stack's pins or USB, no button): <input type=file id=cf accept=.uf2> <button type=button id=cb>Update</button> <span id=cs></span><br>Cable from a computer: <button type=button id=zb>Restart into USB update mode</button> then copy the .uf2 to the RPI-RP2 drive</details></div>"
+"<label><input type=checkbox id=np> Internet over serial (PPP)</label><label><input type=checkbox id=nd> report to DCNow!</label><label><input type=checkbox id=ndr> answer every DNS question from the Dreamcast here, whatever DNS it has saved (as DreamPi; off: a Dreamcast set to its own DNS server asks that one)</label><label>DCNow! ID <select id=nds><option value=0>this box<option value=1>other device<option value=2>other device, only while it is away</select></label><label>Clone a DreamPi on this network (its address, or empty to find dreampi.local) <input id=nci size=14> <button type=button id=ncb>Clone DreamPi</button></label><pre id=ncm class=m></pre><label><input type=checkbox id=nv> VPN (Dreamcast Live)</label><label><input type=checkbox id=nva> everything from the Dreamcast through the VPN (slower; off: only Dreamcast Live's game networks, as DreamPi)</label><p class=m>Experiments (off by default; serial and modem calls take them from the next call):</p><label><input type=checkbox id=nms> smaller TCP packets on serial and modem calls (536 bytes: game packets wait less behind downloads; a game that expects big messages in one piece may break)</label><label><input type=checkbox id=nvj> TCP header compression towards the Dreamcast (VJ; faster lobbies and web pages; DreamPi has it off)</label><label><input type=checkbox id=nw40> the wired W5500 module at 40 MHz instead of 20 (faster downloads; short wires; after a restart)</label><label>VPN server <select id=nvp><option value=auto>auto (fastest ping)</select></label><label><input type=checkbox id=npf> port forwarding (UPnP)</label><button>Save</button></form><details class=m><summary>VPN profiles: the DreamPi ones are built in. Tap here only to replace them</summary>Files: dreampi-vpn.txt from tools/dreampi_vpn_extract.py, or the .conf files and server.list from a DreamPi 2.1's /etc/openvpn/client: <input type=file id=vf multiple> <button type=button id=vb>Upload</button> <span id=vs></span></details></div>"
 "<div class=c><h2>SD card (saves to and from this computer)</h2><pre id=sds class=m>...</pre>"
 "<form><button type=button id=sdt>Take the card</button><button type=button id=sdg style=display:none>Give it back to the Dreamcast</button></form>"
 "<div id=sdb style=display:none><pre id=sdp class=m></pre><div id=sdl></div>"
 "<form id=sdu><input type=file id=sdfile multiple><button>Upload here</button><input id=sdn placeholder='new folder'><button type=button id=sdm>Make folder</button></form></div><pre id=sdr class=m></pre></div>"
-"</main><script>"
+"</main>"
+"<dialog id=dwf><div class=dh><h2>Wi-Fi</h2><button type=button class=hb data-x=dwf>Close</button></div><pre id=wf class=m></pre><form id=wfm><input id=ws placeholder='home network name' style='flex:1'>"
+"<input id=wp type=password placeholder=password><button>Save</button><button type=button id=wsb>Search</button></form>"
+"<input id=wq placeholder='filter the list' style='display:none;margin-top:6px;width:100%;box-sizing:border-box'><div id=wl></div></dialog>"
+"<dialog id=dup><div class=dh><h2>Update</h2><button type=button class=hb data-x=dup>Close</button></div><pre id=uin class=m>...</pre><form><button type=button id=ugo style=display:none>Update</button><button type=button id=uck class=hb>Check now</button></form><pre id=ust></pre><label>Look for <select id=uch><option value=release>releases (stable)<option value=test>test builds (the newest, not tried on hardware yet)</select></label><label><input type=checkbox id=unt> show a note on this page when there is a new version (checks every 6 hours)</label><p class=m>The ESP32 goes first (it restarts; settings stay, and it goes back to the old firmware if the new one does not start), then the cable over the link. Keep the power on.</p><h2 style=margin-top:14px>By hand</h2><p class=m>ESP32: <input type=file id=uf accept=.bin> <button type=button id=ub>Update</button> <span id=us></span><br>Cable (.uf2; over the stack's pins or USB, no button): <input type=file id=cf accept=.uf2> <button type=button id=cb>Update</button> <span id=cs></span><br>Cable from a computer: <button type=button id=zb>Restart into USB update mode</button> then copy the .uf2 to the RPI-RP2 drive</p></dialog>"
+"<script>"
 "let ln=0,sn=0,asq=-1,nfx=false,nds=false,s69x=false,wlist=[];const $=i=>document.getElementById(i);"
 "function hexs(h){let s='';for(let i=0;i<h.length;i+=2){const c=parseInt(h.substr(i,2),16);s+=c==13?'':c==10?'\\n':(c>=32&&c<127)?String.fromCharCode(c):'\\u00b7'}return s}"
 "const sp={dc:'',esp:''},spt={dc:0,esp:0};function serLine(d,t){if(!t.trim())return;const e=document.createElement('div');if(d=='dc')e.className='dc';e.textContent=(d=='dc'?'DC> ':'>DC ')+t;$('ser').appendChild(e)}function serAdd(d,h){for(let i=0;i<h.length;i+=2){const c=parseInt(h.substr(i,2),16);if(c==13||c==10){serLine(d,sp[d]);sp[d]='';continue}sp[d]+=(c>=32&&c<127)?String.fromCharCode(c):'\\u00b7';if(sp[d].length>=120){serLine(d,sp[d]);sp[d]=''}}spt[d]=Date.now()}function serFlush(){for(const d of ['dc','esp'])if(sp[d]&&Date.now()-spt[d]>1500){serLine(d,sp[d]);sp[d]=''}}"
+"let uchx=false;function updDraw(u){if(!u)return;let t=`This box: ESP32 ${u.esp}, cable ${u.cable||'not answering'}`;t+='\\n'+(u.latest?`${u.ch=='test'?'Newest test build':'Newest release'}: ${u.latest}${u.date?' ('+u.date+(u.ch=='test'&&u.from?', '+u.from:'')+')':''}${u.need?'':' (both boards run it)'}`:u.checked<0?'Not checked yet':'Nothing found');if(u.checked>=0)t+=`\\nChecked ${u.checked<90?u.checked+' s':Math.round(u.checked/60)+' min'} ago`;$('uin').textContent=t;$('ust').textContent=(u.busy||'')+(u.err?(u.busy?'\\n':'')+u.err:'');const go=$('ugo');go.style.display=u.latest&&u.need?'':'none';go.textContent='Update '+(u.need==3?'both boards':u.need==1?'the ESP32':'the cable')+' to '+u.latest;go.disabled=u.running;$('uck').disabled=u.running;if(!uchx)$('uch').value=u.ch;$('unt').checked=u.notify;const nw=!!(u.need&&u.latest);$('hubd').style.display=nw?'block':'none';$('unb').style.display=nw&&u.notify&&u.latest!=u.seen?'':'none';$('unv').textContent=u.latest}function wfDraw(w){if(!w)return;const lv=!w.up?0:w.rssi>-60?3:w.rssi>-72?2:1;for(let i=1;i<=3;i++)$('b'+i).style.opacity=i<=lv?1:.25;$('wx').style.display=w.up?'none':'';$('hwf').title=w.up?`Wi-Fi: ${w.ssid}, ${w.rssi} dBm`:'Wi-Fi: not connected'}const up=o=>fetch('/api/upd',{method:'POST',body:new URLSearchParams(o)});$('hwf').onclick=()=>$('dwf').showModal();$('hub').onclick=()=>$('dup').showModal();$('unu').onclick=()=>$('dup').showModal();for(const b of document.querySelectorAll('[data-x]'))b.onclick=()=>$(b.dataset.x).close();$('ugo').onclick=()=>{if(confirm($('ugo').textContent+'? The ESP32 restarts during it; keep the power on.'))up({go:1})};$('uck').onclick=()=>up({check:1});$('uch').onchange=async e=>{uchx=true;await up({ch:e.target.value});uchx=false};$('unt').onchange=e=>up({notify:e.target.checked?1:0});$('unx').onclick=()=>{up({seen:$('unv').textContent});$('unb').style.display='none'};"
 "async function tick(){try{const r=await fetch('/api/status?log='+ln+'&ser='+sn);const j=await r.json();"
 "$('lk').className=j.link.up?'up':'';$('lkt').textContent='link: '+(j.link.up?'up':'down');"
 "{const dv=[],wd=j.wired||{};if(j.link.up)dv.push('cable ('+({usb:'USB',spi:'pins',uart:'UART'})[j.link.via]+')');if(j.modem&&j.modem.present)dv.push('modem '+j.modem.id);if(wd.present)dv.push('W5500 module'+(wd.role=='uplink'?' (Internet)':wd.role=='bba'?' (BBA)':''));if(sdcard)dv.push('SD card');$('dv').textContent=dv.length?dv.join(' · '):''}"
 ""
-"$('cab').textContent=j.cable||'waiting for the cable...';"
+"wfDraw(j.wifi);updDraw(j.upd);$('cab').textContent=j.cable||'waiting for the cable...';"
 "const s=j.link;$('st').textContent=`packets ${s.good} good, ${s.crc_bad} bad checksum, ${s.broken} broken, ${s.lost} lost; sent ${s.sent} (${s.send_full} queue full); serial in ${s.ser_in} B, out ${s.ser_out} B; network frames in ${s.eth_in}`;"
 "const L=$('log'),at=L.scrollTop+L.clientHeight>=L.scrollHeight-8;for(const e of j.log){const d=document.createElement('div');"
 "d.textContent=(e.t/1000).toFixed(1).padStart(8)+'  '+(e.src=='esp32'?'[esp32] ':'')+e.text;if(e.src=='esp32')d.className='m';L.appendChild(d)}"
@@ -136,7 +142,15 @@ static void sroom(httpd_req_t *r, size_t need) { if (SB_SIZE - sn < need) sflush
 #define SPUT(...) (sn += (size_t)snprintf(sb + sn, SB_SIZE - sn, __VA_ARGS__))
 #define SPART(r, key, fn) do { sroom(r, 1400); SPUT(",\"" key "\":"); sn += fn(sb + sn, SB_SIZE - sn); } while (0)
 
+static esp_err_t status_u(httpd_req_t *r);
+static SemaphoreHandle_t st_lk;             /* the page over http and https at once: one status at a time (sb) */
 static esp_err_t status(httpd_req_t *r) {
+    xSemaphoreTake(st_lk, portMAX_DELAY);
+    esp_err_t e = status_u(r);
+    xSemaphoreGive(st_lk);
+    return e;
+}
+static esp_err_t status_u(httpd_req_t *r) {
     httpd_resp_set_type(r, "application/json");
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
     sn = 0;
@@ -152,6 +166,7 @@ static esp_err_t status(httpd_req_t *r) {
     sn += json_escape(sb + sn, SB_SIZE - sn, t, k);
     SPUT("\"");
     SPART(r, "wifi", wifi_info_json);
+    SPART(r, "upd", update_info_json);
     SPART(r, "net", net_info_json);
     SPART(r, "eth", eth_info_json);
     SPART(r, "wired", wired_info_json);
@@ -245,6 +260,15 @@ static esp_err_t get_wifiscan(httpd_req_t *r) {
     return e;
 }
 
+/* POST /api/upd: the online update's switches and buttons (update.c) */
+static esp_err_t post_upd(httpd_req_t *r) {
+    char b[160] = "";
+    int n = httpd_req_recv(r, b, sizeof b - 1);
+    if (n > 0) b[n] = 0;
+    update_post(b);
+    return httpd_resp_sendstr(r, "ok");
+}
+
 static esp_err_t post_net(httpd_req_t *r) {
     char b[320], v[8];
     if (body(r, b, sizeof b) < 0) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "too long");
@@ -283,6 +307,7 @@ static esp_err_t post_update_esp(httpd_req_t *r, uint8_t *b, int first_k);
    the stack's pins too, no button), else over the USB port (cableflash.c) */
 static esp_err_t post_cable_update(httpd_req_t *r, uint8_t *b, int k) {
     size_t total = r->content_len, got = (size_t)k;
+    if (update_busy()) return httpd_resp_sendstr(r, "cable update: an online update is running; try again when it is done");
     bool via_link = cablefw_link_ok();
     bool (*feed)(const uint8_t *, size_t, bool) = via_link ? cablefw_feed : cableflash_feed;
     bool ok = feed(b, (size_t)k, true);
@@ -303,6 +328,7 @@ static esp_err_t post_cable_update(httpd_req_t *r, uint8_t *b, int k) {
 }
 
 static esp_err_t post_update(httpd_req_t *r) {
+    if (update_busy()) return httpd_resp_sendstr(r, "update: an online update is running; try again when it is done");
     static uint8_t *b;                      /* 2 KB, only once an update has been sent (PSRAM when there is some) */
     if (!b && !(b = ext_alloc(2048))) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
     {   /* the first piece says which: a .uf2 (the cable) or an ESP32 image */
@@ -380,15 +406,23 @@ esp_err_t sdfs_post(httpd_req_t *r);
 esp_err_t dclog_post(httpd_req_t *r);
 esp_err_t dclog_get(httpd_req_t *r);
 
+#define WEB_HANDLERS 26                /* these 14 + the DC API's 6 (dcapi.c) + the traffic log's 3 (tracelog.c) */
+static void register_all(httpd_handle_t h);
 void web_start(void) {
     httpd_handle_t h = NULL;
     sb = ext_alloc(SB_SIZE);
+    st_lk = xSemaphoreCreateMutex();
     httpd_config_t c = HTTPD_DEFAULT_CONFIG();
     c.stack_size = 8192;
     c.max_open_sockets = 2;                 /* browsers keep connections open: at most 2 (RAM: each holds lwIP buffers), the oldest closed first */
     c.lru_purge_enable = true;
-    c.max_uri_handlers = 25;           /* these 13 + the DC API's 6 (dcapi.c) + the traffic log's 3 (tracelog.c) */
+    c.max_uri_handlers = WEB_HANDLERS;
     if (httpd_start(&h, &c) != ESP_OK) return;
+    register_all(h);
+    https_start(WEB_HANDLERS, register_all);   /* the same page on https:// (https.c) */
+}
+
+static void register_all(httpd_handle_t h) {
     static const httpd_uri_t u[] = {
         { .uri = "/", .method = HTTP_GET, .handler = page },
         { .uri = "/api/status", .method = HTTP_GET, .handler = status },
@@ -399,6 +433,7 @@ void web_start(void) {
         { .uri = "/api/net", .method = HTTP_POST, .handler = post_net },
         { .uri = "/api/vpnprof", .method = HTTP_POST, .handler = post_vpnprof },
         { .uri = "/api/update", .method = HTTP_POST, .handler = post_update },
+        { .uri = "/api/upd", .method = HTTP_POST, .handler = post_upd },
         { .uri = "/api/sd", .method = HTTP_GET, .handler = sdfs_get },
         { .uri = "/api/sd", .method = HTTP_POST, .handler = sdfs_post },
         { .uri = "/api/dclog", .method = HTTP_GET, .handler = dclog_get },

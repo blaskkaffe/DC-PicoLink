@@ -49,7 +49,15 @@ void tracelog_register(void *httpd_handle);
 bool cablefw_link_ok(void);
 bool cablefw_feed(const uint8_t *p, size_t n, bool first);
 const char *cablefw_end(bool upload_ok);
-void cablefw_from_cable(const uint8_t *p, size_t n);   /* LINK_CH_SD answers (sdfs.c) */                          /* from the link: the cable took bytes (serial queue, ppp_srv.c) */
+void cablefw_from_cable(const uint8_t *p, size_t n);
+/* update.c: online update from GitHub (releases or test builds), both boards */
+void update_init(void);
+bool update_busy(void);
+void update_post(const char *body);
+size_t update_info_json(char *out, size_t cap);
+/* https.c: the page on https:// too (the box's own certificate) */
+#include "esp_http_server.h"
+void https_start(int handlers, void (*register_all)(httpd_handle_t));   /* LINK_CH_SD answers (sdfs.c) */                          /* from the link: the cable took bytes (serial queue, ppp_srv.c) */
 void link_wait_room(int ms);                         /* until the cable takes bytes, at most ms (not from the link task) */
 
 typedef struct {

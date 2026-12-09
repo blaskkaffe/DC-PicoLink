@@ -102,6 +102,7 @@ void say_line(const char *fmt, ...) {
 int https_req(const char *url, http_event_handle_cb ev, int timeout_ms, const char *ua, const char *post, esp_err_t *er) {
     esp_http_client_config_t c = { .url = url, .event_handler = ev, .timeout_ms = timeout_ms,
                                    .crt_bundle_attach = esp_crt_bundle_attach, .buffer_size = 1024,
+                                   .buffer_size_tx = 2048,     /* GitHub's download redirects carry long URLs */
                                    .method = post ? HTTP_METHOD_POST : HTTP_METHOD_GET };
     tls_lock();
     esp_http_client_handle_t h = esp_http_client_init(&c);
@@ -344,6 +345,7 @@ void app_main(void) {
     portfwd_start();
     web_start();
     tracelog_start();
+    update_init();
     const esp_timer_create_args_t oa = { .callback = ota_check, .name = "otachk" };
     if (esp_timer_create(&oa, &ota_t) == ESP_OK) esp_timer_start_periodic(ota_t, 5ULL * 1000000);
     static esp_timer_handle_t mt;

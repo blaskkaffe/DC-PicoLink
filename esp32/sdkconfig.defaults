@@ -21,6 +21,8 @@ CONFIG_LWIP_LCP_ECHOINTERVAL=0
 CONFIG_LWIP_IPV4_NAPT_PORTMAP=y
 # HTTPS to dcnow-2016.appspot.com and dreamcast.online
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+# the page on https:// too (https.c: the box's own certificate)
+CONFIG_ESP_HTTPS_SERVER_ENABLE=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y
 CONFIG_ESP_TLS_USING_MBEDTLS=y
 # E-7: OpenVPN client: TLS buffers are freed after the handshake

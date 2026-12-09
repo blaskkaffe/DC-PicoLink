@@ -209,7 +209,8 @@ jobs:
 
   publish:
     needs: [build, dctest, esp32]
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.publish && needs.build.result == 'success' }}
+    # by hand (publish ticked), and every push to main: the box's online update offers it as the newest test build
+    if: ${{ always() && needs.build.result == 'success' && needs.esp32.result == 'success' && ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
@@ -219,6 +220,12 @@ jobs:
         run: |
           cd pub
           echo "Built from ${GITHUB_REF_NAME} at ${GITHUB_SHA} (run ${GITHUB_RUN_ID})" > BUILT-FROM.txt
+          # what the box's online update reads (update_model.h: "test builds")
+          esp=$(cd . && ls dc-picolink-esp32/*-esp32.bin | head -1); uf2=$(ls dc-picolink/*-rp2040.uf2 | head -1)
+          ver=$(basename "$uf2" | sed 's/^dc-picolink-//; s/-rp2040\.uf2$//')
+          printf '{"version":"%s","esp32":"%s","cable":"%s","branch":"%s","commit":"%s","date":"%s"}\n' \
+            "$ver" "$esp" "$uf2" "$GITHUB_REF_NAME" "$GITHUB_SHA" "$(date -u '+%Y-%m-%d %H:%M')" > latest.json
+          cat latest.json
           ls -lR
           git init -q -b ci-binaries
           git -c user.name=ci -c user.email=ci@example.invalid add -A

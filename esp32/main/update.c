@@ -1,0 +1,277 @@
+/*
+ * Online update from GitHub (update_model.h): the page's Update window shows what runs and what
+ * GitHub offers, and one button updates both boards: the ESP32 first (its spare app slot, as an
+ * upload on the page: settings kept, the old one back if the new one does not start), then, after
+ * its restart, the cable over the link (cablefw.c: the stack's pins, no button).
+ *   Where to look: releases (default) or the newest test build (CI's ci-binaries branch).
+ *   Notice: optional; a check 1 minute after the start and every 6 hours, the page shows a note
+ *   when the offered version is not the one running (until "not now" for that version).
+ * Nothing is ever installed without the button.
+ */
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdarg.h>
+#include "esp_http_server.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_timer.h"
+#include "esp_system.h"
+#include "esp_http_client.h"
+#include "esp_ota_ops.h"
+#include "esp_app_desc.h"
+#include "nvs.h"
+#include "update_model.h"
+#include "app.h"
+
+#define UA            "DC-PicoLink"
+#define CHECK_EVERY_US (6LL * 3600 * 1000000)
+#define FIRST_CHECK_US (60LL * 1000000)
+#define JSON_MAX      (96 * 1024)
+#define UF2_MAX       (600 * 1024)
+
+static upd_offer_t offer;
+static bool have;
+static int64_t checked_us;
+static char err[120], busy[160], seen[48];
+static volatile bool running;
+static volatile int ch;                       /* 0 releases, 1 test builds */
+static volatile bool notify;
+static TaskHandle_t task_h;
+enum { REQ_CHECK = 1, REQ_GO = 2 };
+
+static void nvs_str(const char *k, const char *v) {
+    nvs_handle_t h;
+    if (nvs_open("dcl", NVS_READWRITE, &h) == ESP_OK) { if (v) nvs_set_str(h, k, v); else nvs_erase_key(h, k); nvs_commit(h); nvs_close(h); }
+}
+static void nvs_u8(const char *k, uint8_t v) {
+    nvs_handle_t h;
+    if (nvs_open("dcl", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, k, v); nvs_commit(h); nvs_close(h); }
+}
+
+static const char *esp_ver(void) { return esp_app_get_description()->version; }
+static void cable_ver(char *out, size_t cap) {
+    char ci[512]; link_cable_info(ci, sizeof ci);
+    out[0] = 0;
+    const char *v = link_is_up() ? strstr(ci, "hello.version ") : NULL;
+    if (!v) return;
+    v += 14;
+    size_t k = 0;
+    while (v[k] && v[k] != '\n' && k + 1 < cap) { out[k] = v[k]; k++; }
+    out[k] = 0;
+}
+static void set_busy(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void set_busy(const char *fmt, ...) {
+    va_list a; va_start(a, fmt); vsnprintf(busy, sizeof busy, fmt, a); va_end(a);
+}
+
+/* ---- downloads: whole into a buffer (answers, the .uf2), or streamed (the ESP32 image) ---- */
+typedef struct { uint8_t *b; size_t n, cap; bool over; void (*sink)(const uint8_t *, size_t); } dl_t;
+static dl_t dl;
+static esp_err_t dl_ev(esp_http_client_event_t *e) {
+    if (e->event_id != HTTP_EVENT_ON_DATA || esp_http_client_get_status_code(e->client) != 200) return ESP_OK;   /* redirects' bodies */
+    if (dl.sink) { dl.sink(e->data, (size_t)e->data_len); dl.n += (size_t)e->data_len; return ESP_OK; }
+    if (dl.n + (size_t)e->data_len > dl.cap) { dl.over = true; return ESP_OK; }
+    memcpy(dl.b + dl.n, e->data, (size_t)e->data_len); dl.n += (size_t)e->data_len;
+    return ESP_OK;
+}
+static int get(const char *url, int timeout_ms) {
+    esp_err_t e;
+    int code = https_req(url, dl_ev, timeout_ms, UA, NULL, &e);
+    if (e != ESP_OK && !code) code = -1;
+    return code;
+}
+
+/* ---- what GitHub offers ---- */
+static void check(void) {
+    char *j = ext_alloc(JSON_MAX + 1);
+    if (!j) { snprintf(err, sizeof err, "no memory for the answer"); return; }
+    dl = (dl_t){ .b = (uint8_t *)j, .cap = JSON_MAX };
+    int c = ch;
+    set_busy("asking GitHub...");
+    int code = get(c ? UPD_TEST_URL : UPD_RELEASE_URL, 15000);
+    busy[0] = 0;
+    checked_us = esp_timer_get_time();
+    upd_offer_t o;
+    const char *why = NULL;
+    if (code == 404 && !c) why = "no release on GitHub yet";
+    else if (code != 200) { snprintf(err, sizeof err, code < 0 ? "GitHub did not answer (no Internet?)" : "GitHub answered %d", code); free(j); return; }
+    else if (dl.over) why = "the answer was too long";
+    else { j[dl.n] = 0; why = c ? upd_parse_test(j, dl.n, &o) : upd_parse_release(j, dl.n, &o); }
+    free(j);
+    if (why) { snprintf(err, sizeof err, "%s", why); have = false; return; }
+    err[0] = 0;
+    bool news = !have || strcmp(o.ver, offer.ver);
+    offer = o; have = true;
+    char cv[48]; cable_ver(cv, sizeof cv);
+    if (news && upd_needed(&offer, esp_ver(), cv))
+        say_line("update: %s %s is on GitHub (this box: ESP32 %s, cable %s)", c ? "test build" : "release", offer.ver, esp_ver(), cv[0] ? cv : "not answering");
+}
+
+/* ---- the ESP32 image into the spare slot (the merged file: its app part from 0x20000) ---- */
+static struct { esp_ota_handle_t h; const esp_partition_t *to; bool begun, bad; size_t off, skip; char why[80]; } ota;
+static void ota_sink(const uint8_t *p, size_t n) {
+    if (ota.bad) return;
+    size_t off = ota.off; ota.off += n;
+    leds_update_mark();
+    if (off == 0) {
+        uint32_t m = n >= 36 ? (uint32_t)p[32] | p[33] << 8 | p[34] << 16 | (uint32_t)p[35] << 24 : 0;
+        if (!n || p[0] != 0xE9) { ota.bad = true; snprintf(ota.why, sizeof ota.why, "not an ESP32 image"); return; }
+        ota.skip = m == 0xABCD5432u ? 0 : 0x20000;
+    }
+    if (off + n <= ota.skip) return;
+    size_t from = off < ota.skip ? ota.skip - off : 0;
+    if (!ota.begun) {
+        if (p[from] != 0xE9) { ota.bad = true; snprintf(ota.why, sizeof ota.why, "no app in the file"); return; }
+        if (esp_ota_begin(ota.to, OTA_WITH_SEQUENTIAL_WRITES, &ota.h) != ESP_OK) { ota.bad = true; snprintf(ota.why, sizeof ota.why, "could not start writing"); return; }
+        ota.begun = true;
+    }
+    if (esp_ota_write(ota.h, p + from, n - from) != ESP_OK) { ota.bad = true; snprintf(ota.why, sizeof ota.why, "write failed (file too big?)"); }
+    if ((ota.off >> 18) != (off >> 18)) set_busy("ESP32: %u KB downloaded...", (unsigned)(ota.off >> 10));
+}
+
+static bool update_esp(void) {
+    memset(&ota, 0, sizeof ota);
+    ota.to = esp_ota_get_next_update_partition(NULL);
+    if (!ota.to) { snprintf(err, sizeof err, "this flash layout has no second app slot: flash the .bin over USB once"); return false; }
+    say_line("update: downloading the ESP32 firmware %s", offer.ver);
+    set_busy("ESP32: downloading %s...", offer.ver);
+    dl = (dl_t){ .sink = ota_sink };
+    int code = get(offer.esp_url, 120000);
+    const char *why = code != 200 ? "the download failed" : ota.bad ? ota.why : !ota.begun ? "no app in the file" : NULL;
+    if (ota.begun && why) esp_ota_abort(ota.h);
+    if (!why && esp_ota_end(ota.h) != ESP_OK) why = "the image did not check out (damaged, or not for this board)";
+    if (!why && esp_ota_set_boot_partition(ota.to) != ESP_OK) why = "could not switch to it";
+    busy[0] = 0;
+    if (why) { snprintf(err, sizeof err, "ESP32: %s; still on %s", why, esp_ver()); say_line("update: %s", err); return false; }
+    return true;
+}
+
+/* ---- the cable over the link (after the ESP32, or alone) ---- */
+static void update_cable(const char *ver, const char *url) {
+    char cv[48];
+    for (int i = 0; i < 90 && !cablefw_link_ok(); i++) { set_busy("cable: waiting for it to answer..."); vTaskDelay(pdMS_TO_TICKS(1000)); }
+    cable_ver(cv, sizeof cv);
+    if (!cablefw_link_ok()) {
+        snprintf(err, sizeof err, cv[0] ? "the cable runs %s, which cannot be updated over the link yet: update it by hand once (BOOTSEL)" : "the cable does not answer; update it later from this window", cv);
+        say_line("update: %s", err); busy[0] = 0; return;
+    }
+    if (!strcmp(cv, ver)) { busy[0] = 0; return; }
+    uint8_t *b = ext_alloc(UF2_MAX);
+    if (!b) { snprintf(err, sizeof err, "cable: no memory for the file"); busy[0] = 0; return; }
+    say_line("update: downloading the cable firmware %s", ver);
+    set_busy("cable: downloading %s...", ver);
+    dl = (dl_t){ .b = b, .cap = UF2_MAX };
+    int code = get(url, 60000);
+    if (code != 200 || dl.over || !dl.n) {
+        snprintf(err, sizeof err, "cable: the download failed (%d)", code); say_line("update: %s", err);
+        free(b); busy[0] = 0; return;
+    }
+    set_busy("cable: writing %u KB over the link (keep the power on)...", (unsigned)(dl.n >> 10));
+    bool ok = true;
+    for (size_t i = 0; i < dl.n && ok; i += 2048) ok = cablefw_feed(b + i, dl.n - i < 2048 ? dl.n - i : 2048, i == 0);
+    const char *m = cablefw_end(true);
+    free(b);
+    cable_ver(cv, sizeof cv);
+    if (strcmp(cv, ver)) snprintf(err, sizeof err, "%s", m);
+    else err[0] = 0;
+    busy[0] = 0;
+}
+
+static void task(void *a) {
+    (void)a;
+    /* after the ESP32 restarted into a new version: the cable's turn */
+    char pend[48] = "", purl[240] = "";
+    { nvs_handle_t h; size_t n1 = sizeof pend, n2 = sizeof purl;
+      if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_str(h, "upd_cver", pend, &n1); nvs_get_str(h, "upd_curl", purl, &n2); nvs_close(h); } }
+    if (pend[0]) {
+        nvs_str("upd_cver", NULL); nvs_str("upd_curl", NULL);      /* once: a failing cable never loops */
+        running = true;
+        if (strcmp(esp_ver(), pend)) {
+            snprintf(err, sizeof err, "the ESP32 did not start the new version (%s runs): the cable was left as it is", esp_ver());
+            say_line("update: %s", err);
+        } else {
+            set_busy("cable: next (the ESP32 is on %s)", pend);
+            vTaskDelay(pdMS_TO_TICKS(5000));
+            update_cable(pend, purl);
+            char cv[48]; cable_ver(cv, sizeof cv);
+            if (!strcmp(cv, pend)) say_line("update: both boards run %s", pend);
+        }
+        running = false;
+    }
+    int64_t next = esp_timer_get_time() + FIRST_CHECK_US;
+    for (;;) {
+        uint32_t req = 0;
+        int64_t wait = next - esp_timer_get_time();
+        xTaskNotifyWait(0, UINT32_MAX, &req, wait > 0 ? pdMS_TO_TICKS(wait / 1000) + 1 : 1);
+        if (!req && esp_timer_get_time() >= next) {
+            next = esp_timer_get_time() + CHECK_EVERY_US;
+            if (notify && inet_up()) check();
+            continue;
+        }
+        if (req & REQ_CHECK) { running = true; check(); running = false; }
+        if (req & REQ_GO) {
+            running = true;
+            err[0] = 0;
+            check();
+            char cv[48]; cable_ver(cv, sizeof cv);
+            int need = have ? upd_needed(&offer, esp_ver(), cv) : 0;
+            if (have && !need) { set_busy("both boards already run %s", offer.ver); vTaskDelay(pdMS_TO_TICKS(3000)); busy[0] = 0; }
+            else if (need & 1) {
+                if (update_esp()) {
+                    nvs_str("upd_cver", offer.ver); nvs_str("upd_curl", offer.cable_url);
+                    say_line("update: the ESP32 restarts into %s; the cable follows", offer.ver);
+                    set_busy("the ESP32 restarts into %s; the cable follows (reload the page in a minute)", offer.ver);
+                    vTaskDelay(pdMS_TO_TICKS(1500));
+                    esp_restart();
+                }
+            } else if (need & 2) update_cable(offer.ver, offer.cable_url);
+            running = false;
+        }
+    }
+}
+
+void update_init(void) {
+    nvs_handle_t h; uint8_t c = 0, n = 1; size_t sl = sizeof seen;
+    if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_u8(h, "upd_ch", &c); nvs_get_u8(h, "upd_note", &n); nvs_get_str(h, "upd_seen", seen, &sl);
+        nvs_close(h);
+    }
+    ch = c ? 1 : 0; notify = n;
+    xTaskCreate(task, "update", 6144, NULL, 3, &task_h);
+}
+
+bool update_busy(void) { return running; }
+
+/* POST /api/upd: ch=release|test notify=0|1 check=1 go=1 seen=<version> */
+void update_post(const char *body) {
+    char v[48];
+    if (httpd_query_key_value(body, "ch", v, sizeof v) == ESP_OK) {
+        int c = !strcmp(v, "test");
+        if (c != ch) { ch = c; nvs_u8("upd_ch", (uint8_t)c); have = false; err[0] = 0; xTaskNotify(task_h, REQ_CHECK, eSetBits); }
+    }
+    if (httpd_query_key_value(body, "notify", v, sizeof v) == ESP_OK) { notify = v[0] == '1'; nvs_u8("upd_note", notify); }
+    if (httpd_query_key_value(body, "seen", v, sizeof v) == ESP_OK) { snprintf(seen, sizeof seen, "%s", v); nvs_str("upd_seen", seen); }
+    if (httpd_query_key_value(body, "check", v, sizeof v) == ESP_OK && !running) xTaskNotify(task_h, REQ_CHECK, eSetBits);
+    if (httpd_query_key_value(body, "go", v, sizeof v) == ESP_OK && !running) { running = true; xTaskNotify(task_h, REQ_GO, eSetBits); }
+}
+
+static size_t jesc(char *o, size_t cap, const char *s) {
+    size_t k = 0;
+    for (; *s && k + 2 < cap; s++) { char c = *s; if (c == '"' || c == '\\') c = '\''; if ((unsigned char)c < 32) c = ' '; o[k++] = c; }
+    o[k] = 0;
+    return k;
+}
+
+size_t update_info_json(char *out, size_t cap) {
+    char cv[48], e1[130], b1[170], lv[50], dt[26], br[34];
+    cable_ver(cv, sizeof cv);
+    jesc(e1, sizeof e1, err); jesc(b1, sizeof b1, busy);
+    jesc(lv, sizeof lv, have ? offer.ver : ""); jesc(dt, sizeof dt, have ? offer.date : ""); jesc(br, sizeof br, have ? offer.branch : "");
+    int need = have ? upd_needed(&offer, esp_ver(), cv) : 0;
+    return (size_t)snprintf(out, cap,
+        "{\"ch\":\"%s\",\"notify\":%s,\"esp\":\"%s\",\"cable\":\"%s\",\"latest\":\"%s\",\"date\":\"%s\",\"from\":\"%s\",\"need\":%d,"
+        "\"checked\":%ld,\"seen\":\"%s\",\"busy\":\"%s\",\"err\":\"%s\",\"running\":%s}",
+        ch ? "test" : "release", notify ? "true" : "false", esp_ver(), cv, lv, dt, br, need,
+        checked_us ? (long)((esp_timer_get_time() - checked_us) / 1000000) : -1L, seen, b1, e1, running ? "true" : "false");
+}
