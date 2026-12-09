@@ -96,9 +96,15 @@ only then copies it over its old program and restarts. Keep the power on for tha
    `esptool.py --chip esp32s3 write_flash 0x0 dc-picolink-<version>-esp32.bin`.)
 4. Unplug and plug in again.
 
-After that, update the ESP32 from its own page (*Firmware update*, the same kind of `...-esp32.bin`
-file): no button, and your settings stay. Flashing over USB erases the saved settings (Wi-Fi,
-DCNow! ID, switches); the page never does.
+After that, update from the box's own page: the **Update** button in the top bar. It shows which
+version each board runs and the newest one on GitHub (releases, or the newest test build if you
+choose that), and one button updates both: the ESP32 first, then the cable over the stack's pins.
+No buttons on the boards, and your settings stay. Tick *show a note* to be told when a new version
+is out (the box never installs anything by itself). Files by hand go in the same window. Flashing
+over USB erases the saved settings (Wi-Fi, DCNow! ID, switches); the page never does.
+
+The page also opens as `https://` (for browsers that insist): the box makes its own certificate,
+so the browser warns once that nobody vouches for it; accept it for this address.
 
 ## First setup of the ESP32 (builds 1 and 3)
 

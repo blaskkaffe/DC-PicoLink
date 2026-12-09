@@ -56,11 +56,13 @@ Serial, USB modem, BBA and W5500 are on the stack; the DreamPi column says which
 
 | Function | Stack | DreamPi | Notes |
 |---|:-:|:-:|---|
-| Wi-Fi, setup network, web page | ✅ | — |  |
+| Wi-Fi, setup network, web page | ✅ | — | Wi-Fi and Update now in windows from the top bar |
 | Extra memory (PSRAM) found | ✅ | — | 2048 KB |
 | ESP32 update from the page | ✅ | — | now one `-esp32.bin` file: check the settings stay |
 | Cable update from the page | 🧪 | — | now over the stack's pins too, no BOOTSEL |
-| Traffic log: page, Wireshark file, SD card | 🧪 | — |  |
+| Traffic log: page, Wireshark file, SD card | 🔶 | — | on the page: works; the card file and a call not tried yet |
+| Online update from GitHub, update note | 🧪 | — | releases or test builds |
+| The page on https:// | 🧪 | — | the box's own certificate: the browser warns once |
 | Crash report kept over a restart | ✅ | — |  |
 | No crash when openMenu starts on W5500 | 🔧 | — | a task ran out of stack; given more |
 
