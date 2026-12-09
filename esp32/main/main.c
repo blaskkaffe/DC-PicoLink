@@ -25,8 +25,8 @@
 /* the last status lines, kept through a restart that is not a power cut (RTC memory, not cleared at
    start): after a crash or a watchdog the log says why the ESP32 restarted and what it was doing */
 #define CRUMB_N 8
-#define CRUMB_MAGIC 0xDC1C0DE5u
-typedef struct { uint32_t magic, next; char line[CRUMB_N][112]; } crumbs_t;
+#define CRUMB_MAGIC 0xDC1C0DE6u
+typedef struct { uint32_t magic, next; char ver[32]; char line[CRUMB_N][112]; } crumbs_t;   /* ver: the firmware that wrote them */
 static RTC_NOINIT_ATTR crumbs_t crumbs;
 static crumbs_t before;                           /* what was there at start */
 
@@ -300,6 +300,7 @@ void app_main(void) {
     bool had = crumbs.magic == CRUMB_MAGIC && crumbs.next <= 1000000u;
     if (had) before = crumbs;
     memset(&crumbs, 0, sizeof crumbs); crumbs.magic = CRUMB_MAGIC;
+    snprintf(crumbs.ver, sizeof crumbs.ver, "%s", esp_app_get_description()->version);
     esp_reset_reason_t rr = esp_reset_reason();
     static const char *const rr_txt[] = { [ESP_RST_UNKNOWN] = "unknown", [ESP_RST_POWERON] = "power on", [ESP_RST_EXT] = "reset pin",
         [ESP_RST_SW] = "restarted by the firmware (update, settings)", [ESP_RST_PANIC] = "a CRASH (panic)", [ESP_RST_INT_WDT] = "a CRASH (interrupt watchdog)",
@@ -321,7 +322,10 @@ void app_main(void) {
             if (c == '\n' || k == sizeof l - 1) { l[k] = 0; if (k) say_line("crash: %s", l); k = 0; if (c != '\n') l[k++] = c; continue; }
             l[k++] = c;
         }
-        say_line("crash: firmware %s (send these lines: the addresses say where it stopped)", esp_app_get_description()->version);
+        const char *cv = had && before.ver[0] ? before.ver : esp_app_get_description()->version;
+        say_line("crash: in firmware %s (send these lines: the addresses say where it stopped)", cv);
+        if (strcmp(cv, esp_app_get_description()->version))
+            say_line("crash: the new firmware %s crashed while starting; the ESP32 went back to %s", cv, esp_app_get_description()->version);
     }
     panic_txt.magic = 0;
     if (crash && had) {

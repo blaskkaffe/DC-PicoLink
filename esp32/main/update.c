@@ -238,7 +238,7 @@ void update_init(void) {
         nvs_close(h);
     }
     ch = c ? 1 : 0; notify = n;
-    xTaskCreate(task, "update", 6144, NULL, 3, &task_h);
+    xTaskCreate(task, "update", 8192, NULL, 3, &task_h);
 }
 
 bool update_busy(void) { return running; }

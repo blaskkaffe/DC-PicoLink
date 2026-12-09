@@ -8,6 +8,8 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_https_server.h"
 #include "esp_random.h"
 #include "nvs.h"
@@ -54,7 +56,18 @@ static bool make_cert(char *crt, char *key) {
     return ok;
 }
 
+static int hs_n;
+static void (*hs_reg)(httpd_handle_t);
+static void https_task(void *a);
+/* in its own task: making the key and certificate needs about 8 KB of stack, more than the
+   start-up task has (that overflowed: a crash at every start, and the update went back) */
 void https_start(int handlers, void (*register_all)(httpd_handle_t)) {
+    hs_n = handlers; hs_reg = register_all;
+    if (xTaskCreate(https_task, "https_start", 12288, NULL, 3, NULL) != pdPASS) say_line("https: no memory to start; the page stays on http:// only");
+}
+
+static void https_go(void) {
+    int handlers = hs_n; void (*register_all)(httpd_handle_t) = hs_reg;
     char *crt = ext_alloc(PEM_MAX), *key = ext_alloc(PEM_MAX);
     if (!crt || !key) { free(crt); free(key); say_line("https: no memory; the page stays on http:// only"); return; }
     nvs_handle_t h;
@@ -78,3 +91,5 @@ void https_start(int handlers, void (*register_all)(httpd_handle_t)) {
     register_all(s);
     say_line("https: the page is also on https:// (port 443)");
 }
+
+static void https_task(void *a) { (void)a; https_go(); vTaskDelete(NULL); }
