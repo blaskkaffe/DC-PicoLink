@@ -57,10 +57,12 @@ Serial, USB modem, BBA and W5500 are on the stack; the DreamPi column says which
 | Function | Stack | DreamPi | Notes |
 |---|:-:|:-:|---|
 | Wi-Fi, setup network, web page | ✅ | — |  |
-| Extra memory (PSRAM) found | 🧪 | — | shown in a status line |
+| Extra memory (PSRAM) found | ✅ | — | 2048 KB |
 | ESP32 update from the page | ✅ | — | now one `-esp32.bin` file: check the settings stay |
-| Cable update from the page | 🧪 | — | cable on the ESP32's USB |
-| Crash report kept over a restart | 🔧 | — | the header line was missing |
+| Cable update from the page | 🧪 | — | now over the stack's pins too, no BOOTSEL |
+| Traffic log: page, Wireshark file, SD card | 🧪 | — |  |
+| Crash report kept over a restart | ✅ | — |  |
+| No crash when openMenu starts on W5500 | 🔧 | — | a task ran out of stack; given more |
 
 **Serial cable**
 
@@ -83,8 +85,8 @@ Serial, USB modem, BBA and W5500 are on the stack; the DreamPi column says which
 | Function | Stack | DreamPi | Notes |
 |---|:-:|:-:|---|
 | SD card from DreamPi's image | — | ✅ | KOS SD driver |
-| SD card reader on the cable | 🔧 |  | reads right after a write failed; retest with dccheck |
-| SD card files on the web page | 🧪 | — |  |
+| SD card reader on the cable | 🔶 |  | reads right after a write still fail; the "SD reads:" status line measures why |
+| SD card files on the web page | 🔶 | — | the list works; upload and download not tried |
 
 **Internet services**
 
@@ -113,7 +115,7 @@ Serial, USB modem, BBA and W5500 are on the stack; the DreamPi column says which
 
 | Function | Stack | DreamPi | Notes |
 |---|:-:|:-:|---|
-| dccheck tests | ✅ |  | back to its menu after a test: retest |
+| dccheck tests | ✅ |  | two checks fixed (Dec 2026): DNS name, modem without a USB modem |
 | dctest |  |  |  |
 | openMenu online over W5500 | 🔶 |  | connected once |
 | openMenu serial after W5500 | 🔧 |  | fixed in openMenu |
@@ -299,13 +301,16 @@ Leaderboards, downloads and chat, over the modem.
 | Alien Front Online | Serial (stack) | the ESP32 ran out of memory during the call; fixed, retest |
 | Alien Front Online | Serial (DreamPi) | drops while fetching the game information |
 | ChuChu Rocket! | Serial (stack) | the ESP32 ran out of memory while dialling; fixed, retest |
-| dccheck | W5500 (stack) | its Quake III master check fails to look up the master's name, while the game finds it |
+| dccheck | all | Dreamcast Live's DNS has no `master.id-q3a.games.sega.net`; dccheck now shows that as information, not a failure |
+| openMenu | W5500 (stack) | the ESP32 crashed as openMenu started (a task out of stack); fixed, retest |
 
 ## To do
 
 * **USB Ethernet adapters** on the ESP32's USB socket (CDC-ECM/NCM; Realtek RTL8152/8153 in ECM
   mode), as wired Internet or a BBA socket.
 * In-game ping on the web page (on hold).
+* **Online storage as an SD card** (Google Drive or another web service), after serial, W5500 and
+  the modem are tested in many apps and games.
 * Retest everything marked 🔧, then try the 🧪 rows.
 * Decide about the serial packet queue (off for now).
 * More: [ROADMAP.md](ROADMAP.md).

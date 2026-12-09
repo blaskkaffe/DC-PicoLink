@@ -351,6 +351,8 @@ CI builds every push; tagged versions (`v*`) become releases with three files:
 `dc-picolink-<version>-esp32.bin` (the ESP32: over USB at 0x0, and the page's *Firmware update*
 takes the same file and keeps the settings) and `dc-picolink-<version>-dreampi-setup.sh`. Other
 builds (the older pin layout, ELFs for crash reports) are in the run's `more-*` artifacts.
+After the first flash the cable updates from the ESP32's page too (*Firmware update*, the `.uf2`):
+over the stack's pins, no BOOTSEL (fwup_model.h).
 
 Part of a family of `DC-` Dreamcast projects.
 

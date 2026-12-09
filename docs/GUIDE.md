@@ -80,6 +80,12 @@ You can also build them yourself: [Building from source](#building-from-source).
 2. A drive called **RPI-RP2** appears.
 3. Copy the `.uf2` file onto it. The board restarts by itself. Done.
 
+You only do this once. After that, in a stack (build 3) or with the cable on the ESP32's USB
+socket, update the RP2040 from the ESP32's page: *Firmware update* → *Cable (.uf2)*. No button and
+no computer: the ESP32 sends the file over the stack's pins, the RP2040 keeps it, checks it, and
+only then copies it over its old program and restarts. Keep the power on for that last part
+(about 2 seconds); if the power goes just then, do the BOOT-button way above once.
+
 **An ESP32-S3 (the first time):**
 
 1. Hold the **BOOT** button and plug the board into a computer.
@@ -408,7 +414,11 @@ Both boards' lights show the same thing at the same time.
 2. The first status line says which firmware version runs: both boards should come from the
    same release.
 3. Make sure only one USB cable is plugged in.
-4. Ask for help with the log and the version line (GitHub issues). The full test list is in
+4. For network problems switch on the **Traffic log** on the page (it stays on after a restart):
+   every packet between the Dreamcast and the box, one line each, and a *Download* that opens in
+   Wireshark. With *save to the SD card* it also goes into the folder `DCPLINK` on the card in the
+   RP2040's slot, when a call ends and whenever the log is half full.
+5. Ask for help with the log and the version line (GitHub issues). The full test list is in
    [TESTING.md](TESTING.md).
 
 ## Building from source
