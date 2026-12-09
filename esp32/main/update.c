@@ -33,7 +33,7 @@
 static upd_offer_t offer;
 static bool have;
 static int64_t checked_us;
-static char err[120], busy[160], seen[48];
+static char err[300], busy[200], seen[48];
 static volatile bool running;
 static volatile int ch;                       /* 0 releases, 1 test builds */
 static volatile bool notify;
@@ -143,7 +143,7 @@ static bool update_esp(void) {
     if (!why && esp_ota_end(ota.h) != ESP_OK) why = "the image did not check out (damaged, or not for this board)";
     if (!why && esp_ota_set_boot_partition(ota.to) != ESP_OK) why = "could not switch to it";
     busy[0] = 0;
-    if (why) { snprintf(err, sizeof err, "ESP32: %s; still on %s", why, esp_ver()); say_line("update: %s", err); return false; }
+    if (why) { snprintf(err, sizeof err, "ESP32: %.100s; still on %.40s", why, esp_ver()); say_line("update: %s", err); return false; }
     return true;
 }
 
@@ -153,7 +153,7 @@ static void update_cable(const char *ver, const char *url) {
     for (int i = 0; i < 90 && !cablefw_link_ok(); i++) { set_busy("cable: waiting for it to answer..."); vTaskDelay(pdMS_TO_TICKS(1000)); }
     cable_ver(cv, sizeof cv);
     if (!cablefw_link_ok()) {
-        snprintf(err, sizeof err, cv[0] ? "the cable runs %s, which cannot be updated over the link yet: update it by hand once (BOOTSEL)" : "the cable does not answer; update it later from this window", cv);
+        snprintf(err, sizeof err, cv[0] ? "the cable runs %.40s, which cannot be updated over the link yet: update it by hand once (BOOTSEL)" : "the cable does not answer; update it later from this window", cv);
         say_line("update: %s", err); busy[0] = 0; return;
     }
     if (!strcmp(cv, ver)) { busy[0] = 0; return; }
@@ -173,7 +173,7 @@ static void update_cable(const char *ver, const char *url) {
     const char *m = cablefw_end(true);
     free(b);
     cable_ver(cv, sizeof cv);
-    if (strcmp(cv, ver)) snprintf(err, sizeof err, "%s", m);
+    if (strcmp(cv, ver)) snprintf(err, sizeof err, "%.250s", m);
     else err[0] = 0;
     busy[0] = 0;
 }
@@ -264,7 +264,7 @@ static size_t jesc(char *o, size_t cap, const char *s) {
 }
 
 size_t update_info_json(char *out, size_t cap) {
-    char cv[48], e1[130], b1[170], lv[50], dt[26], br[34];
+    char cv[48], e1[310], b1[210], lv[50], dt[26], br[34];
     cable_ver(cv, sizeof cv);
     jesc(e1, sizeof e1, err); jesc(b1, sizeof b1, busy);
     jesc(lv, sizeof lv, have ? offer.ver : ""); jesc(dt, sizeof dt, have ? offer.date : ""); jesc(br, sizeof br, have ? offer.branch : "");
