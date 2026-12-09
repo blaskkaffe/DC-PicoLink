@@ -295,7 +295,7 @@ static const char *ready(bool write) {
     return fs ? NULL : "take the card first";
 }
 
-esp_err_t sdfs_get(httpd_req_t *r) {
+static esp_err_t sdfs_get_u(httpd_req_t *r) {
     char op[12];
     arg(r, "op", op, sizeof op);
     if (!wake) wake = xSemaphoreCreateBinary();
@@ -367,7 +367,7 @@ esp_err_t sdfs_get(httpd_req_t *r) {
     return reply(r, "unknown op");
 }
 
-esp_err_t sdfs_post(httpd_req_t *r) {
+static esp_err_t sdfs_post_u(httpd_req_t *r) {
     char op[12], v[4];
     arg(r, "op", op, sizeof op);
     if (!wake) wake = xSemaphoreCreateBinary();
@@ -427,4 +427,61 @@ esp_err_t sdfs_post(httpd_req_t *r) {
         return reply(r, NULL);
     }
     return reply(r, "unknown op");
+}
+
+/* one at a time: the web server's requests and the traffic log's saves (tracelog.c) */
+static SemaphoreHandle_t op_lk;
+static void op_lock(void) {
+    static portMUX_TYPE m = portMUX_INITIALIZER_UNLOCKED;
+    taskENTER_CRITICAL(&m);
+    if (!op_lk) op_lk = xSemaphoreCreateMutex();
+    taskEXIT_CRITICAL(&m);
+    xSemaphoreTake(op_lk, portMAX_DELAY);
+}
+esp_err_t sdfs_get(httpd_req_t *r) { op_lock(); esp_err_t x = sdfs_get_u(r); xSemaphoreGive(op_lk); return x; }
+esp_err_t sdfs_post(httpd_req_t *r) { op_lock(); esp_err_t x = sdfs_post_u(r); xSemaphoreGive(op_lk); return x; }
+
+/* a file written from the box itself (the traffic log): folder/name made or appended to, its bytes
+   from fill() until it gives 0. The card is taken as for an upload (waits while the Dreamcast uses
+   it) and given back right after. Stops early, with what is written on the card, when the
+   Dreamcast asks for the card: fill() is then not called again, so its bytes are not lost.
+   NULL = done (*more: stopped early), else why not. */
+const char *sdfs_save(const char *folder, const char *name, bool append,
+                      size_t (*fill)(uint8_t *b, size_t cap, void *ctx), void *ctx, uint32_t *wrote_n, bool *more) {
+    *wrote_n = 0; *more = false;
+    op_lock();
+    if (!wake) wake = xSemaphoreCreateBinary();
+    last_op_us = esp_timer_get_time();
+    const char *why = ready(true);
+    char path[96];
+    xfer_t *x = why ? NULL : malloc(sizeof *x);
+    if (!why && !x) why = "out of memory";
+    if (!why) {
+        snprintf(path, sizeof path, "%s/%s", drv, folder);
+        FRESULT fr = f_mkdir(path);
+        if (fr != FR_OK && fr != FR_EXIST) why = fr_text(fr);
+        snprintf(path, sizeof path, "%s/%s/%s", drv, folder, name);
+        if (!why) {
+            fr = f_open(&x->f, path, FA_WRITE | (append ? FA_OPEN_APPEND : FA_CREATE_ALWAYS));
+            if (fr != FR_OK) why = fr_text(fr);
+        }
+        if (!why) {
+            size_t k;
+            while ((k = fill(x->b, XFER_BUF, ctx)) > 0) {
+                UINT w = 0;
+                fr = f_write(&x->f, x->b, (UINT)k, &w);
+                if (fr == FR_OK && w != k) fr = FR_DENIED;
+                if (fr != FR_OK) { why = fr == FR_DENIED ? "the card is full" : fr_text(fr); break; }
+                *wrote_n += (uint32_t)k;
+                if (shared() && (e.state & SDLK_DC_WANTS)) { *more = true; break; }   /* the Dreamcast first */
+            }
+            fr = f_close(&x->f);
+            if (!why && fr != FR_OK) why = fr_text(fr);
+        }
+    }
+    free(x);
+    if (shared()) give_back("the traffic log is saved");
+    else wrote();
+    xSemaphoreGive(op_lk);
+    return why;
 }

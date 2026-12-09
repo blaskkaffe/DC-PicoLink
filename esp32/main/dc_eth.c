@@ -64,6 +64,7 @@ static esp_err_t tx_cb(void *h, void *buf, size_t len) {
     if (!link_is_up() || len > 1514) { cnt.tx_drop++; return ESP_OK; }
     ipf_in.public_ip = pubip_get(); ipf_in.dnat = dnat_rules();
     ipf_ether_to_dc(&ipf_in, buf, len);         /* dc2k2 / dcvoip rules (ipfilter_model.h) */
+    tracelog_eth(false, false, buf, len);
     /* no waiting here (lwIP's thread: a wait stalled every other path, up to 200 ms): with the
        link full the frame is dropped, as a real W5500 drops what does not fit its receive buffer
        and a network card with a full ring does; TCP sends it again, a game's next UDP packet is
@@ -137,6 +138,7 @@ void dcside_dhcp_pool(esp_netif_t *nif) {
 /* a frame from the Dreamcast (link reader task) */
 void eth_from_dc(const uint8_t *p, size_t n) {
     if (!eth_if || n < 14 || n > 1514) return;
+    if (!link_eth_is_computer()) tracelog_eth(false, true, p, n);
     uint8_t *c = malloc(n);
     if (!c) { cnt.rx_drop++; return; }
     memcpy(c, p, n);
@@ -186,6 +188,7 @@ static void watch_task(void *arg) {
             const char *m = now ? "Ethernet: the Dreamcast is sending" : "Ethernet: the Dreamcast has been quiet for 30 s";
             log_add("esp32", m, strlen(m));
             dcnow_set_online(1, now);
+            if (!now) tracelog_session_end();
         }
         vTaskDelay(pdMS_TO_TICKS(1000));
     }

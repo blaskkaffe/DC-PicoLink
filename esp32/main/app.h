@@ -35,7 +35,16 @@ void ppp_cable_check(void);
 uint32_t dnsd_cached(void);
 bool ppp_exp_mss(void); bool ppp_exp_vj(void); void ppp_set_exp(bool mss, bool vj);   /* the page's PPP experiments */
 bool wired_fast(void); void wired_set_fast(bool on);  /* the W5500 module at 40 MHz (next start) */                          /* DNS questions answered from the cache */                          /* ppp_srv.c, every second: end a serial call whose Dreamcast is gone */
-void sdfs_from_cable(const uint8_t *p, size_t n);   /* LINK_CH_SD answers (sdfs.c) */                          /* from the link: the cable took bytes (serial queue, ppp_srv.c) */
+void sdfs_from_cable(const uint8_t *p, size_t n);
+const char *sdfs_save(const char *folder, const char *name, bool append,
+                      size_t (*fill)(uint8_t *b, size_t cap, void *ctx), void *ctx, uint32_t *wrote_n, bool *more);   /* sdfs.c: a file from the box itself */
+/* tracelog.c: the traffic log (every packet to and from the Dreamcast; page, pcapng, SD card) */
+void tracelog_init(void);
+void tracelog_start(void);
+void tracelog_serial(bool modem, bool from_dc, const uint8_t *p, size_t n);
+void tracelog_eth(bool bba, bool from_dc, const uint8_t *p, size_t n);
+void tracelog_session_end(void);
+void tracelog_register(void *httpd_handle);   /* LINK_CH_SD answers (sdfs.c) */                          /* from the link: the cable took bytes (serial queue, ppp_srv.c) */
 void link_wait_room(int ms);                         /* until the cable takes bytes, at most ms (not from the link task) */
 
 typedef struct {

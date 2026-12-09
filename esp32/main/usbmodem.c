@@ -81,6 +81,7 @@ static void push(uint8_t what, uint8_t val) { ev_t e = { what, val }; xQueueSend
 static bool data_cb(const uint8_t *d, size_t n, void *arg) {
     (void)arg;
     cnt.bytes_in += (uint32_t)n;
+    tracelog_serial(true, true, d, n);
     size_t i = 0;
     if (capturing && phase == PH_CMD) {
         size_t c = caplen;
@@ -126,6 +127,7 @@ static void event_cb(const cdc_acm_host_dev_event_data_t *ev, void *arg) {
 /* ---- to the modem ---- */
 size_t usbmodem_write(const void *data, size_t len) {
     const uint8_t *p = data; size_t done = 0;
+    tracelog_serial(true, false, p, len);
     xSemaphoreTake(devlk, portMAX_DELAY);
     while (dev && done < len) {
         size_t c = len - done; if (c > 512) c = 512;

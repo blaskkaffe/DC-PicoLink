@@ -314,6 +314,7 @@ void app_main(void) {
         for (uint32_t i = before.next - k; i < before.next; i++) say_line("  before: %s", before.line[i % CRUMB_N]);
     }
     usbmodem_start();                /* first: the USB host needs internal DMA memory before Wi-Fi and the rest take it */
+    tracelog_init();                 /* before the link: the first bytes of a session are logged too */
     wifi_start();
     link_start();
     ppp_srv_start();
@@ -327,6 +328,7 @@ void app_main(void) {
     dclan_start();
     portfwd_start();
     web_start();
+    tracelog_start();
     const esp_timer_create_args_t oa = { .callback = ota_check, .name = "otachk" };
     if (esp_timer_create(&oa, &ota_t) == ESP_OK) esp_timer_start_periodic(ota_t, 5ULL * 1000000);
     static esp_timer_handle_t mt;

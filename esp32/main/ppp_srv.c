@@ -74,6 +74,7 @@ static struct { uint32_t sessions, dials, stray, lwip_drop, q_drop; } cnt;
 static size_t ser_out(const void *data, size_t len) {
     const uint8_t *d = data; size_t done = 0;
     if (carrier == 1) return usbmodem_write(data, len);
+    tracelog_serial(false, false, d, len);
     while (done < len) {
         size_t c = len - done; if (c > SERQ_PIECE) c = SERQ_PIECE;   /* the cable holds ~20 ms + two pieces: small pieces keep that short */
         int tries = 0;
@@ -284,6 +285,7 @@ static bool start_ppp(int who) {
 }
 
 void ser_from_dc(const uint8_t *p, size_t n) {
+    tracelog_serial(false, true, p, n);
     xSemaphoreTake(lk, portMAX_DELAY);
     if (!enabled || carrier == 1) {             /* off, or a USB modem call is up: only the monitor */
         ser_mon_add(true, p, n);
@@ -427,6 +429,7 @@ static void ctl_task(void *arg) {
                 "closed", "connection lost", "login refused", "protocol failed", "no answer from the Dreamcast",
                 "idle", "time limit", "loopback" };
             say("PPP %s", c.err >= 0 && c.err < 13 ? why[c.err] : "ended");
+            tracelog_session_end();
             xSemaphoreTake(lk, portMAX_DELAY);
             if (c.session == session) {
                 bool modem = carrier == 1;
