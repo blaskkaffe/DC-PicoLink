@@ -25,6 +25,8 @@ Cross-repo plan, vocabulary, decisions and licenses of the DC- family: `docs/uni
 - The slot card has one writer: the ESP32 reads between the Dreamcast's requests (the Dreamcast first), and writes only while it holds the card; the Dreamcast's requests wait meanwhile (sdlink_model.h). Never let both write the FAT; read it again after the other side wrote.
 - The debug build (DC_DIAG=1) runs from RAM and is near full: big buffers are allocated at start (see the capture ring), not static with alignment.
 - The serial line to the Dreamcast keeps whole packets on the ESP32 (serq_model.h); never wait inside lwIP's thread for link room. tests/test_serq_sim.c must pass.
+- Cable update over the link (fwup_model.h): LINK_CH_FW only to a cable whose hello.caps has fwup; the image stays in the upper MiB until its CRC checks out; the copy over the program runs from RAM with core1 reset and interrupts off (the build is copy_to_ram: keep it so).
+- Traffic log (tracelog_model.h / esp32 tracelog.c): its hooks take a spinlock for short copies only, never wait; SD saves go through sdfs_save (the card's one-writer rule).
 
 ## Conventions
 - Status lines are plain English, read by users in `journalctl`; keep them short and specific.
