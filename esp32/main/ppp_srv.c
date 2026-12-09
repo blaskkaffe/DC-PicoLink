@@ -98,6 +98,27 @@ static u32_t out_cb(ppp_pcb *p, const void *data, u32_t len, void *ctx) {
     return (u32_t)ser_out(data, len);
 }
 
+/* PAP as DreamPi asks for it (its peers file has "auth", its pap-secrets `* * "" *`): every call
+   is asked for a login and any user name and password is taken. Alien Front Online waits at
+   "Verifying user name and password..." for this and never went on without it (2026-12-09); its
+   user name is the game's account name. lwIP's server only knows one fixed login, so its check
+   is replaced at link time (CMakeLists.txt: --wrap=auth_check_passwd). A Dreamcast that refuses to
+   log in gets the next call without it. */
+static char login_user[33];
+static volatile bool login_seen;
+static bool no_auth_next;
+int __wrap_auth_check_passwd(ppp_pcb *p, char *auser, unsigned int userlen, char *apasswd, unsigned int passwdlen, const char **msg, int *msglen);
+int __wrap_auth_check_passwd(ppp_pcb *p, char *auser, unsigned int userlen, char *apasswd, unsigned int passwdlen, const char **msg, int *msglen) {
+    (void)p; (void)apasswd; (void)passwdlen;
+    size_t k = userlen < sizeof login_user - 1 ? userlen : sizeof login_user - 1;
+    for (size_t i = 0; i < k; i++) login_user[i] = (auser[i] >= 32 && auser[i] < 127) ? auser[i] : '?';
+    login_user[k] = 0;
+    login_seen = true;
+    *msg = "Login ok";
+    *msglen = 8;
+    return 1;
+}
+
 static void status_cb(ppp_pcb *p, int err, void *ctx) {
     (void)p;
     ctl_t c = { .what = err == PPPERR_NONE ? C_UP : C_DOWN, .session = (uint32_t)(uintptr_t)ctx, .err = err };
@@ -280,6 +301,9 @@ static bool start_ppp(int who) {
     ppp_set_ipcp_hisaddr(pcb, &his);
     ppp_set_ipcp_dnsaddr(pcb, 0, &our);
     if (fast_echo) { pcb->settings.lcp_echo_interval = 1; pcb->settings.lcp_echo_fails = 4; fast_echo = false; }
+    login_seen = false;
+    if (!no_auth_next) { ppp_set_auth(pcb, PPPAUTHTYPE_PAP, "dream", "cast"); ppp_set_auth_required(pcb, 1); }
+    no_auth_next = false;
     if (pppapi_listen(pcb) != ERR_OK) {
         say("PPP: could not start the server");
         pppapi_free(pcb); pcb = NULL;
@@ -431,11 +455,16 @@ static void ctl_task(void *arg) {
             flt.ipf.dnr = ipf_in.dnr = dnsd_redirect_table();     /* every DNS question to this box (dnsd.c's switch) */
             flt.ipf.dns_box = ipf_in.dns_box = o;
             dcnow_set_online(0, true);
+            if (login_seen) say("PPP: the Dreamcast logged in as \"%s\" (any user name and password is taken, as on DreamPi)", login_user);
         } else {
             static const char *const why[] = { "ended", "bad parameter", "could not open", "no device", "out of memory",
                 "closed", "connection lost", "login refused", "protocol failed", "no answer from the Dreamcast",
                 "idle", "time limit", "loopback" };
             say("PPP %s", c.err >= 0 && c.err < 13 ? why[c.err] : "ended");
+            if (c.err == PPPERR_AUTHFAIL && !login_seen) {
+                no_auth_next = true;
+                say("PPP: the Dreamcast did not log in (PAP); the next call goes without a login");
+            }
             tracelog_session_end();
             xSemaphoreTake(lk, portMAX_DELAY);
             if (c.session == session) {

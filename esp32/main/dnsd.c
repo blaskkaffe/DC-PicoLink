@@ -363,5 +363,5 @@ void dnsd_start(void) {
     { uint8_t v = 1; nvs_handle_t h; if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "dns_redir", &v); nvs_close(h); } redir.on = v != 0; }
     dns_ip(DNS_REVIVAL_1, strlen(DNS_REVIVAL_1), &def_up[0]);
     dns_ip(DNS_REVIVAL_2, strlen(DNS_REVIVAL_2), &def_up[1]);
-    xTaskCreate(dns_task, "dnsd", 4096, NULL, 5, NULL);
+    xTaskCreate(dns_task, "dnsd", 5120, NULL, 5, NULL);   /* 4 KB left 344 bytes (field log 2026-12-09) */
 }
