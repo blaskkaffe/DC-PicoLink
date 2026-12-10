@@ -248,7 +248,7 @@ optional [add-ons](#add-on-a-an-sd-card-reader-on-the-rp2040).
    | GP8 | GPIO7 | "ESP32 has data" |
 
    **Never** join 3V3 to 3V3, and never the other left-side pins (GP29, GP28, GP27, GP26, GP15,
-   GP14): they have other jobs. The full table is in the [README](../README.md#the-stack-which-pins-are-joined).
+   GP14): they have other jobs. The full table is in the [README](OVERVIEW.md#the-stack-which-pins-are-joined).
 4. **Wire the Dreamcast** to the Zero's bottom edge:
 
    | Zero | SD contact (full-size) | Dreamcast signal |
@@ -417,14 +417,16 @@ Both boards' lights show the same thing at the same time.
 ## Save backups (in testing)
 
 The card **Save backups (testing)** at the bottom of the page keeps VMU saves in the ESP32's
-flash (compressed: a new version of a save costs only the blocks that changed; the newest 5
-versions of each are kept, the oldest saves go when it is full) and copies them to a cloud folder
+flash (compressed: a new version of a save costs only the blocks that changed; up to 5
+versions of each; when it is full, more games go before more versions: older versions go first,
+and a game's last copy only when every game is down to one, the one played longest ago first) and copies them to a cloud folder
 of yours. It is off until you tick **On**, and nothing in it runs while the Dreamcast is online.
 
 * **Add saves**: a `.DCI` file, or a `.VMS` with its `.VMI`. Each save can be downloaded as `.DCI`.
 * **Cloud**, folder `DC-PicoLink saves` with one folder per save: the newest as `.VMS` + `.VMI`
-  (other tools read those), every version as `vNNNN.DCI`, and `state.txt`. The box checks every
-  15 minutes and on **Sync now**. A save changed both here and in the cloud is kept twice: the
+  (other tools read those), every version as `vNNNN.DCI`, and `state.txt`. A save changed on the
+  box goes up within half a minute; every 2 minutes the box asks the cloud what changed there and
+  fetches only that (everything is compared at start, on **Sync now** and every 6 hours). A save changed both here and in the cloud is kept twice: the
   cloud's copy gets `~C` after its name.
   * **WebDAV** (Nextcloud, ownCloud, Koofr, a NAS): the WebDAV address of your files (Nextcloud:
     `https://<server>/remote.php/dav/files/<user>/`), user name and password (an app password
@@ -471,5 +473,5 @@ idf.py -B build-modem -D SDKCONFIG=build-modem/sdkconfig \
 idf.py -B build-modem -p /dev/ttyACM0 flash         # or: the page takes build-modem/dc_picolink_esp32.bin
 ```
 
-Tests without hardware: `tools/run-tests.sh`. More detail: [README](../README.md#building) and
+Tests without hardware: `tools/run-tests.sh`. More detail: [README](OVERVIEW.md#building) and
 [esp32/README.md](../esp32/README.md).

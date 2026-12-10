@@ -10,6 +10,11 @@
  * it registered at run time at the same place.
  *
  * Saves get here from the page for now (a .DCI, or .VMS + .VMI); openMenu's VMU backups come later.
+ *
+ * Sync only on changes: a save changed here goes up within LOCAL_POLL; the cloud is asked every
+ * CLOUD_POLL what changed (WebDAV: the save folders' ETag/time in one PROPFIND; Google: Drive's
+ * changes list), and only those saves are compared. Everything is compared at start, on "Sync
+ * now", every FULL_EVERY, and when the service cannot tell what changed.
  */
 #include <string.h>
 #include <strings.h>
@@ -43,7 +48,10 @@ static void *ps_realloc(void *p, size_t n) {          /* the store's index: PSRA
 #define STORE_OFF   0x320000u
 #define STORE_SIZE  0x0E0000u
 #define STORE_SUB   0x41
-#define SYNC_EVERY_US (15LL * 60 * 1000000)
+#define LOCAL_POLL_US (30LL * 1000000)
+#define CLOUD_POLL_US (2LL * 60 * 1000000)
+#define FULL_EVERY_US (6LL * 3600 * 1000000)
+#define BLIND_EVERY_US (15LL * 60 * 1000000)   /* a WebDAV server without folder ETags/times: compare all this often */
 #define FILE_MAX    (SS_MAX_BLOCKS * SS_BLK + VF_DIRENT)
 
 enum { SVC_OFF = 0, SVC_DAV = 1, SVC_GOOGLE = 2 };
@@ -61,6 +69,13 @@ static char state_txt[96];               /* what the sync does / did, for the pa
 static char last_err[160];
 static int64_t last_sync_us;
 static volatile bool sync_now;
+static int64_t last_cloud_us, last_full_us;
+#define NDIRTY 64
+static char (*dirty)[SS_KEY]; static int ndirty;        /* saves changed here since they were last synced (PSRAM; under lk) */
+typedef struct { char name[SS_KEY]; uint32_t sig; } snap_t;
+#define NSNAP 160
+static snap_t *snap; static int nsnap; static bool snap_have;   /* WebDAV: the save folders' signatures at the last poll */
+static char g_ptok[64];                                  /* Google: the changes list's page token */
 static uint32_t n_up, n_down, n_conflict;
 static uint8_t *fbuf, *fbuf2;            /* FILE_MAX each, PSRAM */
 
@@ -231,7 +246,8 @@ static int dav_put(const char *key, const char *name, const void *d, size_t n, c
     }
     return c;
 }
-static int dav_list(char (*names)[SS_KEY], int max) {
+/* the save folders, with what tells each one changed (dav_sig; 0: the server does not say) */
+static int dav_list(char (*names)[SS_KEY], uint32_t *sigs, int max) {
     size_t got = 0;
     int c = dav_req(HTTP_METHOD_PROPFIND, NULL, NULL, true, DAV_PROPFIND_BODY, strlen(DAV_PROPFIND_BODY), "application/xml; charset=utf-8", lbuf, LBUF - 1, &got);
     if (c == 404) return 0;
@@ -242,12 +258,33 @@ static int dav_list(char (*names)[SS_KEY], int max) {
     dav_url(d_url, parts, 1, false, url, sizeof url);
     const char *p = strstr(url, "://"); p = p ? strchr(p + 3, '/') : NULL;
     cs_urldec(p ? p : "/", strlen(p ? p : "/"), path, sizeof path);
-    dav_entry_t *ent = ext_alloc(64 * sizeof *ent);
+    dav_entry_t *ent = ext_alloc(NSNAP * sizeof *ent);
     if (!ent) return -1;
-    int k = dav_parse_propfind((const char *)lbuf, got, path, ent, 64), n = 0;
-    for (int i = 0; i < k && n < max; i++) if (ent[i].dir) cs_cpy(names[n++], SS_KEY, ent[i].name);
+    int k = dav_parse_propfind((const char *)lbuf, got, path, ent, NSNAP), n = 0;
+    for (int i = 0; i < k && n < max; i++) if (ent[i].dir) { if (sigs) sigs[n] = dav_sig(&ent[i]); cs_cpy(names[n++], SS_KEY, ent[i].name); }
     free(ent);
     return n;
+}
+/* the save folders that changed since the last poll; -2: cannot tell (compare all) */
+static int dav_changes(char (*out)[SS_KEY], int max) {
+    char (*nm)[SS_KEY] = ext_alloc(NSNAP * SS_KEY);
+    uint32_t *sg = ext_alloc(NSNAP * sizeof *sg);
+    int n = nm && sg ? dav_list(nm, sg, NSNAP) : -1, k = 0;
+    if (n >= 0) {
+        bool blind = n > 0;
+        for (int i = 0; i < n; i++) if (sg[i]) blind = false;
+        if (blind || !snap_have) k = -2;
+        else for (int i = 0; i < n && k < max; i++) {
+            bool same = false;
+            for (int j = 0; j < nsnap; j++) if (!strcmp(snap[j].name, nm[i])) { same = snap[j].sig == sg[i]; break; }
+            if (!same) cs_cpy(out[k++], SS_KEY, nm[i]);
+        }
+        nsnap = n < NSNAP ? n : NSNAP;
+        for (int i = 0; i < nsnap; i++) { cs_cpy(snap[i].name, SS_KEY, nm[i]); snap[i].sig = sg[i]; }
+        snap_have = !blind;
+    } else k = n;
+    free(nm); free(sg);
+    return k;
 }
 
 /* -- Google Drive -- */
@@ -355,6 +392,45 @@ static int g_list(char (*names)[SS_KEY], int max) {
     return n;
 }
 
+/* the save folders that changed since the last poll (Drive's changes list); -2: cannot tell */
+static int g_changes(char (*out)[SS_KEY], int max) {
+    if (g_token()) return -1;
+    hdr_t h[] = { { "Authorization", bearer } };
+    size_t got = 0;
+    if (!g_ptok[0]) {                                        /* the first time: where the list starts */
+        int c = http(HTTP_METHOD_GET, "https://www.googleapis.com/drive/v3/changes/startPageToken", h, 1, NULL, 0, NULL, 0, NULL, 0, lbuf, LBUF - 1, &got);
+        if (c != 200 || !cs_json_str((const char *)lbuf, (const char *)lbuf + got, "startPageToken", g_ptok, sizeof g_ptok)) return c > 0 ? -c : -1;
+        return -2;
+    }
+    if (g_root_id(false) != 200) return -2;
+    gd_change_t *ch = ext_alloc(100 * sizeof *ch);
+    if (!ch) return -1;
+    int k = 0; bool unknown = false;
+    char tok[64]; cs_cpy(tok, sizeof tok, g_ptok);
+    for (int page = 0; page < 10; page++) {
+        char url[300];
+        snprintf(url, sizeof url, "https://www.googleapis.com/drive/v3/changes?pageToken=%s&spaces=drive&pageSize=100"
+                 "&fields=nextPageToken,newStartPageToken,changes(file(name,parents))", tok);
+        int c = http(HTTP_METHOD_GET, url, h, 1, NULL, 0, NULL, 0, NULL, 0, lbuf, LBUF - 1, &got);
+        char nx[64], ns[64];
+        int n = c == 200 ? gd_parse_changes((const char *)lbuf, got, ch, 100, nx, sizeof nx, ns, sizeof ns) : -1;
+        if (n < 0) { free(ch); return c > 0 ? -c : -1; }
+        for (int i = 0; i < n; i++) {
+            const char *key = NULL;
+            if (!strcmp(ch[i].parent, g_root)) key = ch[i].name;                       /* a save folder itself */
+            else for (int d = 0; d < gdir_n; d++) if (!strcmp(gdir[d].id, ch[i].parent)) key = gdir[d].key;
+            if (!key) { if (ch[i].parent[0]) unknown = true; continue; }               /* a folder the box has not looked up yet */
+            bool seen = false; for (int j = 0; j < k; j++) if (!strcmp(out[j], key)) seen = true;
+            if (!seen && k < max) cs_cpy(out[k++], SS_KEY, key);
+        }
+        if (ns[0]) { cs_cpy(g_ptok, sizeof g_ptok, ns); break; }
+        if (!nx[0]) break;
+        cs_cpy(tok, sizeof tok, nx);
+    }
+    free(ch);
+    return unknown ? -2 : k;
+}
+
 static int be_get(const char *key, const char *name, uint8_t *out, size_t cap, size_t *got) {
     return svc == SVC_DAV ? dav_get(key, name, out, cap, got) : svc == SVC_GOOGLE ? g_get(key, name, out, cap, got) : -1;
 }
@@ -362,7 +438,10 @@ static int be_put(const char *key, const char *name, const void *d, size_t n, co
     return svc == SVC_DAV ? dav_put(key, name, d, n, mime) : svc == SVC_GOOGLE ? g_put(key, name, d, n, mime) : -1;
 }
 static int be_list(char (*names)[SS_KEY], int max) {
-    return svc == SVC_DAV ? dav_list(names, max) : svc == SVC_GOOGLE ? g_list(names, max) : -1;
+    return svc == SVC_DAV ? dav_list(names, NULL, max) : svc == SVC_GOOGLE ? g_list(names, max) : -1;
+}
+static int be_changes(char (*out)[SS_KEY], int max) {
+    return svc == SVC_DAV ? dav_changes(out, max) : svc == SVC_GOOGLE ? g_changes(out, max) : -1;
 }
 static bool ok2xx(int c) { return c >= 200 && c < 300; }
 
@@ -477,9 +556,28 @@ static int sync_key(const char *key) {
     return 0;
 }
 
+/* compare these saves only; returns how many failed */
+static int sync_some(char (*keys)[SS_KEY], int nk, const char *why) {
+    int bad = 0, done = 0;
+    for (int i = 0; i < nk; i++) {
+        if (busy() || !on) break;                             /* the Dreamcast went online: later */
+        int c = sync_key(keys[i]);
+        done++;
+        if (c) { bad++; snprintf(last_err, sizeof last_err, "%s: %d", keys[i], c); }
+    }
+    if (!bad && done) last_err[0] = 0;
+    if (done) snprintf(state_txt, sizeof state_txt, "%d %s checked", done, why);
+    last_sync_us = esp_timer_get_time();
+    return bad + (nk - done);
+}
+
 static void sync_all(void) {
+    last_full_us = last_cloud_us = esp_timer_get_time();
     if (svc == SVC_DAV) dav_auth();
     if (svc == SVC_GOOGLE && g_token()) { last_sync_us = esp_timer_get_time(); return; }
+    /* the change detectors start from here (their first answer: compare all, done now) */
+    { char (*tmp)[SS_KEY] = ext_alloc(4 * SS_KEY); if (tmp) { be_changes(tmp, 4); free(tmp); } }
+    xSemaphoreTake(lk, portMAX_DELAY); ndirty = 0; xSemaphoreGive(lk);
     /* the box's keys, then the cloud's keys the box does not have */
     char (*keys)[SS_KEY] = ext_alloc(128 * SS_KEY), (*cl)[SS_KEY] = ext_alloc(128 * SS_KEY);
     int nk = 0;
@@ -496,17 +594,38 @@ static void sync_all(void) {
         bool seen = false; for (int j = 0; j < nk; j++) if (!strcmp(keys[j], cl[i])) seen = true;
         if (!seen) cs_cpy(keys[nk++], SS_KEY, cl[i]);
     }
-    int bad = 0, first = 0;
-    for (int i = 0; i < nk; i++) {
-        if (busy() || !on) break;                             /* the Dreamcast went online: later */
-        int c = sync_key(keys[i]);
-        if (c) { if (!bad++) first = c; snprintf(last_err, sizeof last_err, "%s: %d", keys[i], c); }
-    }
-    if (!bad) last_err[0] = 0;
-    else if (bad > 1) snprintf(last_err + strlen(last_err), sizeof last_err - strlen(last_err), " (and %d more; first %d)", bad - 1, first);
-    snprintf(state_txt, sizeof state_txt, "%d saves checked", nk);
-    last_sync_us = esp_timer_get_time();
+    if (sync_some(keys, nk, "saves (all)")) last_full_us = 0;   /* something was left: again at the next poll */
     free(keys); free(cl);
+}
+
+/* the polls: saves changed here, then what the cloud says changed */
+static void sync_poll(void) {
+    int64_t now = esp_timer_get_time();
+    if (svc == SVC_DAV) dav_auth();
+    char (*keys)[SS_KEY] = ext_alloc(NDIRTY * SS_KEY);
+    if (!keys) return;
+    xSemaphoreTake(lk, portMAX_DELAY);
+    int nk = ndirty; memcpy(keys, dirty, (size_t)nk * SS_KEY); ndirty = 0;
+    xSemaphoreGive(lk);
+    if (nk && sync_some(keys, nk, "saves changed here")) {     /* not all went up: keep them for the next poll */
+        xSemaphoreTake(lk, portMAX_DELAY);
+        for (int i = 0; i < nk && ndirty < NDIRTY; i++) cs_cpy(dirty[ndirty++], SS_KEY, keys[i]);
+        xSemaphoreGive(lk);
+    }
+    if (now - last_cloud_us >= CLOUD_POLL_US) {
+        last_cloud_us = now;
+        int n = be_changes(keys, NDIRTY);
+        if (n == -2) { if (svc == SVC_GOOGLE || now - last_full_us >= BLIND_EVERY_US) sync_all(); }
+        else if (n > 0) sync_some(keys, n, "saves changed in the cloud");
+        else if (n < 0 && n != -2) snprintf(last_err, sizeof last_err, "the cloud did not answer (%d)", -n);
+    }
+    free(keys);
+}
+
+static void mark_dirty(const char *key) {                    /* under lk */
+    for (int i = 0; i < ndirty; i++) if (!strcmp(dirty[i], key)) return;
+    if (ndirty < NDIRTY) cs_cpy(dirty[ndirty++], SS_KEY, key);
+    else last_full_us = 0;                                    /* too many: compare all */
 }
 
 /* ---------- Google sign-in (as on a TV) ---------- */
@@ -547,7 +666,7 @@ static void g_signin_poll(void) {
     cs_cpy(g_ref, sizeof g_ref, gtok->refresh); save_str("g_ref", g_ref);
     g_tok_until = now + (int64_t)(gtok->expires - 60) * 1000000;
     snprintf(bearer, 2100, "Bearer %s", gtok->access);
-    g_root[0] = 0; gdir_n = 0;
+    g_root[0] = 0; gdir_n = 0; g_ptok[0] = 0;
     say_line("Save backups: signed in to Google Drive");
     sync_now = true;
 }
@@ -566,10 +685,9 @@ static void cs_task(void *arg) {
         }
         if (svc == SVC_GOOGLE && g_signing && wifi_sta_up()) g_signin_poll();
         int64_t now = esp_timer_get_time();
-        if (svc && wifi_sta_up() && !busy() && (sync_now || !last_sync_us || now - last_sync_us > SYNC_EVERY_US)) {
-            sync_now = false;
-            sync_all();
-        }
+        if (!svc || !wifi_sta_up() || busy() || g_signing) continue;
+        if (sync_now || !last_full_us || now - last_full_us >= FULL_EVERY_US) { sync_now = false; sync_all(); }
+        else if (now - last_sync_us >= LOCAL_POLL_US) sync_poll();
     }
 }
 static void start_task(void) {
@@ -721,8 +839,9 @@ static esp_err_t post_saves(httpd_req_t *r) {
                     uint32_t ver = 0;
                     xSemaphoreTake(lk, portMAX_DELAY);
                     int rr = ss_put(st, key, de, VF_DIRENT, data, (uint32_t)n, now_unix(), &ver);
+                    if (rr == SS_OK) mark_dirty(key);
                     xSemaphoreGive(lk);
-                    if (rr == SS_OK) { snprintf(mb, sizeof mb, "kept as %s, version %lu", key, (unsigned long)ver); msg = mb; sync_now = true; start_task(); }
+                    if (rr == SS_OK) { snprintf(mb, sizeof mb, "kept as %s, version %lu", key, (unsigned long)ver); msg = mb; start_task(); }
                     else { snprintf(mb, sizeof mb, "not kept (store error %d)", rr); msg = mb; }
                 }
             }
@@ -739,7 +858,7 @@ static esp_err_t post_saves(httpd_req_t *r) {
         int n = httpd_req_recv(r, b, sizeof b - 1);
         if (n > 0) b[n] = 0;
         if (httpd_query_key_value(b, "on", v, sizeof v) == ESP_OK) { on = v[0] == '1'; save_u8("on", on); if (on) start_task(); }
-        if (httpd_query_key_value(b, "svc", v, sizeof v) == ESP_OK) { int s = atoi(v); if (s != svc) { svc = s; save_u8("svc", (uint8_t)s); last_err[0] = 0; sync_now = true; } }
+        if (httpd_query_key_value(b, "svc", v, sizeof v) == ESP_OK) { int s = atoi(v); if (s != svc) { svc = s; save_u8("svc", (uint8_t)s); last_err[0] = 0; sync_now = true; snap_have = false; nsnap = 0; g_ptok[0] = 0; } }
         if (httpd_query_key_value(b, "url", v, sizeof v) == ESP_OK) { char d[160]; cs_urldec(v, strlen(v), d, sizeof d); cs_cpy(d_url, sizeof d_url, d); save_str("dav_url", d_url); }
         if (httpd_query_key_value(b, "user", v, sizeof v) == ESP_OK) { char d[64]; cs_urldec(v, strlen(v), d, sizeof d); cs_cpy(d_user, sizeof d_user, d); save_str("dav_user", d_user); }
         if (httpd_query_key_value(b, "pass", v, sizeof v) == ESP_OK && v[0]) { char d[64]; cs_urldec(v, strlen(v), d, sizeof d); cs_cpy(d_pass, sizeof d_pass, d); save_str("dav_pass", d_pass); }
@@ -769,6 +888,8 @@ void cloudsave_start(void) {
     lbuf = ext_alloc(LBUF);
     bearer = ext_alloc(2100);
     gdir = ext_alloc(GDIRS * sizeof *gdir);
+    dirty = ext_alloc(NDIRTY * SS_KEY);
+    snap = ext_alloc(NSNAP * sizeof *snap);
     if (!gtok) gtok = ext_alloc(sizeof *gtok);
     uint8_t mac[6] = { 0 };
     esp_read_mac(mac, ESP_MAC_WIFI_STA);

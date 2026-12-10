@@ -1,7 +1,7 @@
 # Wiring the RP2040 to the Dreamcast
 
 > **Older layout.** New builds, a Pico alone included, use the stack's pins (the Dreamcast on
-> GP9-13): [README, Wiring](../README.md#wiring-full-pinout) and [docs/GUIDE.md](../docs/GUIDE.md).
+> GP9-13): [README, Wiring](../docs/OVERVIEW.md#wiring-full-pinout) and [docs/GUIDE.md](../docs/GUIDE.md).
 > This page stays for boards already wired on GPIO2-7 (firmware `...-250mhz.uf2`) and for what it
 > explains (the SD contacts, the 1 kΩ resistor, the sense wire).
 

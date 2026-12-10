@@ -1,6 +1,6 @@
 # Hardware
 
-The full pinout of every build is in the main [README](../README.md#wiring-full-pinout).
+The full pinout of every build is in the main [README](../docs/OVERVIEW.md#wiring-full-pinout).
 
 * [WIRING.md](WIRING.md): the Pico wiring to the Dreamcast serial port through a DC SD Adapter V2
   (the SD-card-shaped plug build). An internal install uses the same signals soldered to the

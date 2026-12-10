@@ -119,7 +119,7 @@ port at a time** (the RP2040-Zero has no diode on its USB 5 V). Power from the D
 to GND; tried and working with the SD card reader and a USB modem (see Power below).
 
 **Firmware:** cable `-DDC_BOARD=zero-stack`; ESP32 with `sdkconfig.zero-stack` (link: SPI; pins
-MOSI 6, MISO 3, SCLK 5, CS 4, HS 2, DR 1). Build commands: [../README.md#building](../README.md#building).
+MOSI 6, MISO 3, SCLK 5, CS 4, HS 2, DR 1). Build commands: [../docs/OVERVIEW.md#building](../docs/OVERVIEW.md#building).
 
 ### Self-test: the first thing to look at
 

@@ -133,7 +133,15 @@ static inline size_t cs_urldec(const char *in, size_t n, char *out, size_t cap) 
 #define DAV_PROPFIND_BODY "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\"><d:prop>" \
                           "<d:resourcetype/><d:getcontentlength/><d:getlastmodified/><d:getetag/></d:prop></d:propfind>"
 
-typedef struct { char name[64]; bool dir; uint32_t size; char etag[48]; } dav_entry_t;
+typedef struct { char name[64]; bool dir; uint32_t size; char etag[48], mod[40]; } dav_entry_t;
+
+/* what tells a folder changed: its ETag and last-modified time (0: the server gives neither) */
+static inline uint32_t dav_sig(const dav_entry_t *e) {
+    if (!e->etag[0] && !e->mod[0]) return 0;
+    char t[96]; int n = snprintf(t, sizeof t, "%s|%s", e->etag, e->mod);
+    uint32_t c = cs_crc32(t, n > 0 ? (size_t)n : 0);
+    return c ? c : 1;
+}
 
 /* the next element with local name `tag` from p (opening tag); returns a pointer after its '>' or NULL */
 static inline const char *dav__open(const char *p, const char *end, const char *tag, bool *selfclose) {
@@ -217,6 +225,7 @@ static inline int dav_parse_propfind(const char *x, size_t n, const char *self_p
             e->dir = dir;
             char t[32]; dav__text(r, re, "getcontentlength", t, sizeof t); e->size = (uint32_t)strtoul(t, NULL, 10);
             dav__text(r, re, "getetag", e->etag, sizeof e->etag);
+            dav__text(r, re, "getlastmodified", e->mod, sizeof e->mod);
         }
         p = re + 1;
     }
@@ -377,3 +386,40 @@ static inline size_t gd_mp_head(const char *parent, const char *name, const char
     return n > 0 && (size_t)n < cap ? (size_t)n : 0;
 }
 static inline const char *gd_mp_tail(void) { return "\r\n--" GD_MP_B "--\r\n"; }
+
+/* Drive's changes list (changes?pageToken=...&fields=nextPageToken,newStartPageToken,changes(removed,file(name,parents))):
+   each change's file name and first parent folder id; the tokens for the next poll. Returns the
+   number of changes read into out (up to max), -1 if it is not such an answer. */
+typedef struct { char name[64], parent[64]; } gd_change_t;
+static inline int gd_parse_changes(const char *j, size_t n, gd_change_t *out, int max, char *next, size_t ncap, char *newstart, size_t scap) {
+    const char *e = j + n;
+    next[0] = newstart[0] = 0;
+    cs_json_str(j, e, "nextPageToken", next, ncap);
+    cs_json_str(j, e, "newStartPageToken", newstart, scap);
+    const char *c = strstr(j, "\"changes\"");
+    if (!c || c >= e) return next[0] || newstart[0] ? 0 : -1;
+    int k = 0;
+    const char *p = c;
+    while (k < max) {
+        const char *f = strstr(p, "\"file\"");
+        if (!f || f >= e) break;
+        const char *ob = memchr(f, '{', (size_t)(e - f));
+        if (!ob) break;
+        int depth = 0; const char *q = ob;
+        for (; q < e; q++) { if (*q == '{') depth++; else if (*q == '}' && --depth == 0) break; }
+        if (q >= e) break;
+        gd_change_t *g = &out[k];
+        memset(g, 0, sizeof *g);
+        cs_json_str(ob, q, "name", g->name, sizeof g->name);
+        const char *pa = strstr(ob, "\"parents\"");
+        if (pa && pa < q) {
+            const char *b = memchr(pa, '[', (size_t)(q - pa));
+            const char *qs = b ? memchr(b, '"', (size_t)(q - b)) : NULL;
+            const char *qe = qs ? memchr(qs + 1, '"', (size_t)(q - qs - 1)) : NULL;
+            if (qe && (size_t)(qe - qs - 1) < sizeof g->parent) { memcpy(g->parent, qs + 1, (size_t)(qe - qs - 1)); g->parent[qe - qs - 1] = 0; }
+        }
+        k++;
+        p = q;
+    }
+    return k;
+}

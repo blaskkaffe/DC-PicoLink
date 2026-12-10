@@ -482,14 +482,24 @@ static inline bool ss__drop(ss_t *s, const char *key, uint32_t upto) {
     return at && ss__scan_record(s, SS_REC_DROP, p, sizeof p, at);
 }
 
-/* the oldest version that may go: an older version first, a key's newest last; false = nothing.
-   A key's versions go oldest first, so a drop record up to it says exactly this. */
+/* what goes when the store is full: more games before more versions of one game. First an older
+   version of the game that keeps the most versions (the oldest of them); only when every game is
+   down to its newest version, the game played longest ago. A key's versions go oldest first, so a
+   drop record up to it says exactly this. */
+static inline uint32_t ss__versions(const ss_t *s, const char *key) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < s->ns; i++) if (s->sv[i].live == 1 && !strncmp(s->sv[i].key, key, SS_KEY)) n++;
+    return n;
+}
 static inline bool ss__evict_one(ss_t *s) {
-    int pick = -1; bool pick_newest = true;
+    int pick = -1; uint32_t pick_n = 0;
     for (uint32_t i = 0; i < s->ns; i++) {
         ss_save_t *v = &s->sv[i];
+        if (v->live != 1) continue;
+        uint32_t n = ss__versions(s, v->key);
         bool newest = ss_newest(s, v->key, NULL) == v->ver;
-        if (pick < 0 || (pick_newest && !newest) || (pick_newest == newest && v->time < s->sv[pick].time)) { pick = (int)i; pick_newest = newest; }
+        if (n > 1 && newest) continue;                       /* never a newest while older versions of it are there */
+        if (pick < 0 || n > pick_n || (n == pick_n && v->time < s->sv[pick].time)) { pick = (int)i; pick_n = n; }
     }
     if (pick < 0) return false;
     char key[SS_KEY]; memcpy(key, s->sv[pick].key, SS_KEY);

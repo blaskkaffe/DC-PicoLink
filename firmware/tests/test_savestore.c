@@ -107,6 +107,28 @@ int main(void) {
     CHECK(ss_mount(&st, &FL) == SS_OK && ss_newest(&st, "ODD", NULL) == 0);
     CHECK(ss_put(&st, "ODD", NULL, 0, buf, 700, 1400, &ver) == SS_OK && ver == 2);
 
+    /* ---- what goes first: the game with the most versions loses its oldest ---- */
+    {
+        st.keep = 5;
+        CHECK(ss_mount(&st, &FL) == SS_OK && ss_format(&st) == SS_OK);
+        uint32_t tt = 100;
+        for (int v = 0; v < 4; v++) { n = make_save(buf, 40, 1000 + v, 100); CHECK(ss_put(&st, "MANY", NULL, 0, buf, n, ++tt, &ver) == SS_OK); }
+        n = make_save(buf, 40, 2000, 100); CHECK(ss_put(&st, "TWO", NULL, 0, buf, n, ++tt, &ver) == SS_OK);
+        n = make_save(buf, 40, 2001, 100); CHECK(ss_put(&st, "TWO", NULL, 0, buf, n, ++tt, &ver) == SS_OK);
+        n = make_save(buf, 40, 3000, 100); CHECK(ss_put(&st, "ONE", NULL, 0, buf, n, ++tt, &ver) == SS_OK);
+        CHECK(ss__evict_one(&st)); ss__refs(&st); ss__prune(&st);
+        CHECK(ss__versions(&st, "MANY") == 3 && ss__versions(&st, "TWO") == 2 && ss__versions(&st, "ONE") == 1);
+        CHECK(ss_get(&st, "MANY", 1, out, sizeof out, &sz, NULL, NULL, NULL, NULL) == SS_ERR_NONE);
+        CHECK(ss__evict_one(&st)); ss__refs(&st); ss__prune(&st);
+        CHECK(ss__evict_one(&st)); ss__refs(&st); ss__prune(&st);
+        CHECK(ss__versions(&st, "MANY") == 1 && ss__versions(&st, "TWO") == 2);    /* MANY 3 -> 2, then a tie 2/2: MANY's older is the older one */
+        CHECK(ss__evict_one(&st)); ss__refs(&st); ss__prune(&st);
+        CHECK(ss__versions(&st, "MANY") == 1 && ss__versions(&st, "TWO") == 1 && ss__versions(&st, "ONE") == 1);
+        CHECK(ss__evict_one(&st)); ss__refs(&st); ss__prune(&st);              /* all at one: the game played longest ago */
+        CHECK(ss__versions(&st, "MANY") == 0 && ss__versions(&st, "TWO") == 1);
+        CHECK(ss_mount(&st, &FL) == SS_OK && ss__versions(&st, "MANY") == 0 && ss__versions(&st, "ONE") == 1);   /* also after a restart */
+    }
+
     /* ---- a full store: many games, the oldest go, the rest reads back ---- */
     st.keep = 5;
     CHECK(ss_mount(&st, &FL) == SS_OK && ss_format(&st) == SS_OK);
@@ -130,6 +152,13 @@ int main(void) {
     printf("full store: %u saves put, %u kept (%u games), %u KB of saves in %u KB (live %u of %u KB), %u evicted, %u compactions\n",
            puts, sx.saves, sx.keys, sx.raw / 1024, sx.packed / 1024, sx.live / 1024, sx.cap / 1024, st.evicted, st.compactions);
     CHECK(st.evicted > 0 && sx.live <= sx.cap);
+    /* more games before more versions: games were dropped, so every game left has one version */
+    {
+        int distinct = 0; for (int g = 0; g < GAMES; g++) if (blocks_of[g]) distinct++;
+        CHECK((int)sx.keys < distinct);
+        for (uint32_t i = 0; i < st.ns; i++) CHECK(ss__versions(&st, st.sv[i].key) == 1);
+        printf("full store: %d games saved over time, %u kept, one version each\n", distinct, sx.keys);
+    }
     for (int pass = 0; pass < 2; pass++) {
         for (uint32_t i = 0; i < st.ns; i++) {
             int g = atoi(st.sv[i].key + 4);

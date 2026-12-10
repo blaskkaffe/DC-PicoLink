@@ -126,6 +126,29 @@ int main(void) {
     const char *empty = "{\n \"files\": []\n}"; CHECK(!gd_first_id(empty, strlen(empty), id, sizeof id));
     CHECK(gd_mp_head("1AbC", "v0001.DCI", "application/octet-stream", body, sizeof body) && strstr(body, "\"parents\":[\"1AbC\"]"));
 
+    /* folder signatures: a changed ETag or time is a changed folder */
+    {
+        const char *x =
+            "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/d/R/A/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype>"
+            "<d:getlastmodified>Thu, 10 Dec 2026 14:00:00 GMT</d:getlastmodified><d:getetag>\"e1\"</d:getetag></d:prop></d:propstat></d:response>"
+            "<d:response><d:href>/d/R/B/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response></d:multistatus>";
+        dav_entry_t en[4];
+        int kk = dav_parse_propfind(x, strlen(x), "/d/R", en, 4);
+        CHECK(kk == 2 && !strcmp(en[0].mod, "Thu, 10 Dec 2026 14:00:00 GMT") && dav_sig(&en[0]) != 0 && dav_sig(&en[1]) == 0);
+        uint32_t s1 = dav_sig(&en[0]); strcpy(en[0].etag, "\"e2\""); CHECK(dav_sig(&en[0]) != s1);
+    }
+    /* Drive's changes */
+    {
+        const char *ch = "{\n \"newStartPageToken\": \"4711\",\n \"changes\": [\n  {\n   \"removed\": false,\n   \"file\": {\n    \"name\": \"state.txt\",\n    \"parents\": [\n     \"1KeyFolder\"\n    ]\n   }\n  },\n"
+                         "  {\"removed\": false, \"file\": {\"name\": \"SONICADV2___\", \"parents\": [\"1Root\"]}},\n  {\"removed\": true}\n ]\n}";
+        gd_change_t g[8]; char nx[64], ns[64];
+        int kk = gd_parse_changes(ch, strlen(ch), g, 8, nx, sizeof nx, ns, sizeof ns);
+        CHECK(kk == 2 && !strcmp(g[0].name, "state.txt") && !strcmp(g[0].parent, "1KeyFolder") && !strcmp(g[1].name, "SONICADV2___") && !strcmp(g[1].parent, "1Root"));
+        CHECK(!nx[0] && !strcmp(ns, "4711"));
+        const char *pg = "{\"nextPageToken\":\"99\",\"changes\":[]}";
+        CHECK(gd_parse_changes(pg, strlen(pg), g, 8, nx, sizeof nx, ns, sizeof ns) == 0 && !strcmp(nx, "99"));
+        CHECK(gd_parse_changes("{\"error\":1}", 11, g, 8, nx, sizeof nx, ns, sizeof ns) == -1);
+    }
     printf("cloudsave: ok\n");
     return 0;
 }
