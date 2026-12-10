@@ -347,6 +347,7 @@ void app_main(void) {
     netlink_start();
     dclan_start();
     portfwd_start();
+    cloudsave_start();              /* before the page: its handlers use the store's lock */
     web_start();
     tracelog_start();
     update_init();

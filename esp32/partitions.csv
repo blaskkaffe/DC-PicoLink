@@ -1,5 +1,6 @@
 # DC-PicoLink ESP32: two app slots for updates from the web page (with rollback), plus room for
 # VPN profiles uploaded on the page. nvs keeps its place and size (saved settings survive).
+# vmusave: the save backups' store (cloudsave.c; a box with an older table registers it at run time).
 # Name,   Type, SubType, Offset,   Size
 nvs,      data, nvs,     0x9000,   0x6000,
 otadata,  data, ota,     0xf000,   0x2000,
@@ -7,3 +8,4 @@ phy_init, data, phy,     0x11000,  0x1000,
 ota_0,    app,  ota_0,   0x20000,  0x170000,
 ota_1,    app,  ota_1,   0x190000, 0x170000,
 vpnprof,  data, 0x40,    0x300000, 0x20000,
+vmusave,  data, 0x41,    0x320000, 0xE0000,

@@ -56,7 +56,7 @@ static const char PAGE[] =
 "dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--fg);width:calc(100% - 24px);max-width:600px;padding:16px}dialog::backdrop{background:#0009}"
 ".dh{display:flex;align-items:center;gap:8px;margin-bottom:10px}.dh h2{flex:1;margin:0}"
 ".ap{display:flex;gap:8px;padding:10px 4px;border-bottom:1px solid var(--line);cursor:pointer}.ap span:first-child{flex:1}"
-".fr{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}.fr a{flex:1;word-break:break-all}.fr .m{font-size:13px}"
+".fr{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}.fr a{flex:1;word-break:break-all}.fr .m{font-size:13px}.fr a.btn{flex:none;min-height:28px;padding:0 10px;font-size:13px}"
 ".ban{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-color:var(--acc)}.ban span{flex:1;min-width:200px}"
 ".upr{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:10px 0}.upr b{font-weight:500;width:60px}.upr input{flex:1;min-width:0}.upr span{flex-basis:100%;font-size:13px;color:var(--mut)}a{color:var(--acc)}select{max-width:100%}"
 "details summary{cursor:pointer;margin-top:12px}"
@@ -102,6 +102,15 @@ static const char PAGE[] =
 "<div class=act><button type=button id=sdt>Take the card</button><button type=button id=sdg style=display:none>Give it back to the Dreamcast</button></div>"
 "<div id=sdb style=display:none><pre id=sdp class=m style=margin-top:12px></pre><div id=sdl></div>"
 "<form id=sdu><div class=act><input type=file id=sdfile multiple class=grow><button>Upload here</button></div><div class=act><input id=sdn placeholder='New folder' class=grow><button type=button id=sdm class=sec>Make folder</button></div></form></div><pre id=sdr class='box m'></pre></div>"
+"<div class=c id=svc><h2>Save backups (testing)</h2><p class=hint>VMU saves kept in this box (compressed) and copied to a cloud folder of yours. Nothing here runs while the Dreamcast is online.</p>"
+"<label class=ck><input type=checkbox id=svo><span>On</span></label>"
+"<div id=svb style=display:none><pre id=svs class='box m'></pre><div id=svl></div>"
+"<div class=act><input type=file id=svf multiple accept='.dci,.vms,.vmi' class=grow><button type=button id=svu class=sec>Add saves</button></div><p class=hint>A .DCI file, or a .VMS with its .VMI.</p>"
+"<h3>Cloud</h3><label class=fld><span>Service</span><select id=svk><option value=0>none<option value=1>WebDAV (Nextcloud, a NAS, ...)<option value=2>Google Drive</select></label>"
+"<div id=svd style=display:none><label class=fld><span>WebDAV address</span><input id=sdu1 placeholder='https://cloud.example.com/remote.php/dav/files/me/'></label><label class=fld><span>User name</span><input id=sdu2 autocomplete=off></label><label class=fld><span>Password</span><input id=sdu3 type=password placeholder='(kept)' autocomplete=new-password></label></div>"
+"<div id=svg style=display:none><p class=hint>Your own Google Cloud OAuth client (type: TVs and Limited Input devices) with the Google Drive API on. The box sees only the files it makes.</p><label class=fld><span>Client ID</span><input id=sgi></label><label class=fld><span>Client secret</span><input id=sgs type=password placeholder='(kept)' autocomplete=new-password></label>"
+"<div class=act><button type=button id=sgo class=sec>Sign in</button><button type=button id=sgx class=sec>Sign out</button></div><pre id=sgc class=box></pre></div>"
+"<div class=act><button type=button id=svv>Save</button><button type=button id=svn class=sec>Sync now</button></div><pre id=svm class='box m'></pre></div></div>"
 "</main>"
 "<dialog id=dwf><div class=dh><h2>Wi-Fi</h2><button type=button class=sec data-x=dwf>Close</button></div><pre id=wf class='box m'></pre><form id=wfm><div class=act><input id=ws placeholder='Home network name' class=grow>"
 "<input id=wp type=password placeholder=Password class=grow></div><div class=act><button>Save</button><button type=button id=wsb class=sec>Search</button></div></form>"
@@ -158,6 +167,29 @@ static const char PAGE[] =
 "$('cpp').onclick=()=>{const b=$('cpb');b.style.display='none';const t=document.body.innerText.trim();b.style.display='';cpgo(t)};"
 "let dcrt='';async function dcrl(){try{const t=await (await fetch('/api/dclog')).text();dcrt=t;$('dcr').textContent=t;$('dcrc').style.display=t?'':'none'}catch(e){}setTimeout(dcrl,10000)}"
 "$('dcrb').onclick=()=>cpgo(dcrt);"
+"let svS=null,svE=false;"
+"function svF(){fetch('/api/saves').then(r=>r.json()).then(j=>{svS=j;svD()}).catch(()=>{})}"
+"function svD(){const j=svS;if(!j)return;$('svo').checked=j.on;$('svb').style.display=j.on?'':'none';"
+"if(!svE){$('svk').value=j.svc;$('sdu1').value=j.url;$('sdu2').value=j.user;$('sgi').value=j.gid}"
+"$('svd').style.display=$('svk').value=='1'?'':'none';$('svg').style.display=$('svk').value=='2'?'':'none';"
+"const s=j.stats;let t=s?s.games+' games, '+s.saves+' saves: '+Math.round(s.raw/1024)+' KB kept in '+Math.round(s.live/1024)+' of '+Math.round(s.cap/1024)+' KB':'the store is not open yet';"
+"t+='\\n'+(j.svc?'cloud: '+(j.state||'not synced yet')+(j.ago>=0?', last sync '+j.ago+' s ago':'')+'; up '+j.up+', down '+j.down+(j.conflicts?', changed on both sides '+j.conflicts:''):'cloud: none');"
+"if(j.busy)t+='\\nwaiting: the Dreamcast is online';if(j.err)t+='\\n'+j.err;$('svs').textContent=t;"
+"$('sgc').textContent=j.gcode?'Open '+j.gurl+' and type in '+j.gcode:(j.gsigned?'signed in':'');"
+"const L=$('svl');L.textContent='';(j.list||[]).forEach(v=>{const r=document.createElement('div');r.className='fr';"
+"const n=document.createElement('span');n.style.flex='1';n.textContent=v.key+(v.desc?' - '+v.desc:'');"
+"const m=document.createElement('span');m.className='m';m.textContent='v'+v.ver+(v.n>1?' ('+v.n+' kept)':'')+(v.synced?', in the cloud':'');"
+"const a=document.createElement('a');a.className='btn';a.textContent='.DCI';a.href='/api/save?key='+encodeURIComponent(v.key)+'&fmt=dci';"
+"const x=document.createElement('button');x.className='sec sm';x.textContent='Delete';x.onclick=()=>{if(confirm('Delete '+v.key+' on this box?'))svP('op=del&key='+encodeURIComponent(v.key))};"
+"r.append(n,m,a,x);L.appendChild(r)})}"
+"function svP(q,b){return fetch('/api/saves?'+q,{method:'POST',body:b||''}).then(r=>r.text()).then(t=>{$('svm').textContent=t;svF()})}"
+"$('svo').onchange=()=>svP('op=cfg','on='+($('svo').checked?1:0));"
+"$('svk').onchange=()=>{svE=true;svD()};['sdu1','sdu2','sdu3','sgi','sgs'].forEach(i=>$(i).oninput=()=>{svE=true});"
+"$('svv').onclick=()=>{const e=encodeURIComponent;svE=false;svP('op=cfg','svc='+$('svk').value+'&url='+e($('sdu1').value)+'&user='+e($('sdu2').value)+'&pass='+e($('sdu3').value)+'&gid='+e($('sgi').value)+'&gsec='+e($('sgs').value));$('sdu3').value='';$('sgs').value=''};"
+"$('svn').onclick=()=>svP('op=sync');$('sgo').onclick=()=>svP('op=gsignin');$('sgx').onclick=()=>svP('op=gsignout');"
+"$('svu').onclick=async()=>{const fs=[...$('svf').files],vm={};for(const f of fs)if(/\\.vmi$/i.test(f.name)){const b=new Uint8Array(await f.arrayBuffer());vm[f.name.slice(0,-4).toUpperCase()]=[...b].map(x=>x.toString(16).padStart(2,'0')).join('')}"
+"for(const f of fs){if(/\\.vmi$/i.test(f.name))continue;let q='op=put&name='+encodeURIComponent(f.name);const h=vm[f.name.replace(/\\.[^.]*$/,'').toUpperCase()];if(h)q+='&vmi='+h;await svP(q,f)}};"
+"svF();setInterval(()=>{if(svS&&svS.on)svF()},5000);"
 "tick();sdst();dcrl();</script></body></html>";
 
 static esp_err_t page(httpd_req_t *r) {
@@ -448,7 +480,7 @@ esp_err_t sdfs_post(httpd_req_t *r);
 esp_err_t dclog_post(httpd_req_t *r);
 esp_err_t dclog_get(httpd_req_t *r);
 
-#define WEB_HANDLERS 26                /* these 14 + the DC API's 6 (dcapi.c) + the traffic log's 3 (tracelog.c) */
+#define WEB_HANDLERS 29                /* these 14 + the DC API's 6 (dcapi.c) + the traffic log's 3 (tracelog.c) + save backups' 3 (cloudsave.c) */
 static void register_all(httpd_handle_t h);
 void web_start(void) {
     httpd_handle_t h = NULL;
@@ -484,4 +516,5 @@ static void register_all(httpd_handle_t h) {
     for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) httpd_register_uri_handler(h, &u[i]);
     dcapi_register(h);
     tracelog_register(h);
+    cloudsave_register(h);
 }

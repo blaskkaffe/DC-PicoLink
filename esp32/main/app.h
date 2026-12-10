@@ -48,6 +48,8 @@ void tracelog_eth(bool bba, bool from_dc, const uint8_t *p, size_t n);
 void tracelog_session_end(void);
 int64_t dc_sd_seen_us(void);                           /* leds.c: when the Dreamcast last used the slot card (0 = not since the start) */
 void tracelog_register(void *httpd_handle);
+void cloudsave_register(void *httpd_handle);           /* cloudsave.c: save backups (in testing) */
+void cloudsave_start(void);
 /* cablefw.c: the cable's firmware over the link (any link, no USB or BOOTSEL); the cable must say fwup */
 bool cablefw_link_ok(void);
 bool cablefw_feed(const uint8_t *p, size_t n, bool first);
