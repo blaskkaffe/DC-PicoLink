@@ -9,7 +9,7 @@ static uint8_t outbuf[64 * 1024]; static size_t outn;
 static void emit(void *ctx, const uint8_t *p, size_t n) { (void)ctx; memcpy(outbuf + outn, p, n); outn += n; }
 
 /* decode what the filter wrote: returns number of frames, fills frame[i] / len[i] (FCS checked and removed) */
-static uint8_t fr[16][2000]; static size_t frl[16];
+static uint8_t fr[64][2000]; static size_t frl[64];   /* 64: a test decodes up to ~20 frames at once */
 static int decode_out(void) {
     int nf = 0; size_t i = 0;
     while (i < outn) {
@@ -155,5 +155,19 @@ int main(void) {
     hdlc_feed(&g, (const uint8_t *)"at\r", 3, 0);            CHECK(g.saw_at);
 
     printf("hdlc: ok (frames %u, ttl fixed %u, syn dropped %u)\n", h.frames, h.ipf.ttl_fixed, h.ipf.syn_dropped);
+    {   /* the Dreamcast's settings from its first LCP and IPCP requests (AFO's trace, Dec 2026) */
+        pppcfg_t c; memset(&c, 0, sizeof c);
+        const uint8_t lcp[] = { 1, 1, 0, 14, 2, 6, 0, 0, 0, 0, 3, 4, 0xC0, 0x23 };
+        pppcfg_frame(&c, 0xC021, lcp, sizeof lcp);
+        const uint8_t ipcp1[] = { 1, 1, 0, 22, 3, 6, 0, 0, 0, 0, 129, 6, 46, 101, 91, 123, 131, 6, 0, 0, 0, 0 };
+        pppcfg_frame(&c, 0x8021, ipcp1, sizeof ipcp1);
+        const uint8_t ipcp2[] = { 1, 2, 0, 16, 3, 6, 10, 200, 6, 159, 129, 6, 10, 200, 6, 160 };
+        pppcfg_frame(&c, 0x8021, ipcp2, sizeof ipcp2);          /* a later request: what the box suggested */
+        CHECK(c.lcp_seen && c.auth == 0xC023 && c.ipcp_seen && c.has_addr && !c.addr[0] && c.has_dns1 && c.dns1[0] == 46 && c.has_dns2 && !c.dns2[0] && !c.vj);
+        const uint8_t ack[] = { 2, 1, 0, 4 }; pppcfg_t d; memset(&d, 0, sizeof d);
+        pppcfg_frame(&d, 0x8021, ack, sizeof ack); CHECK(!d.ipcp_seen);
+        const uint8_t bad[] = { 1, 1, 0, 12, 3, 9, 0 }; pppcfg_frame(&d, 0x8021, bad, sizeof bad); CHECK(!d.has_addr);
+        printf("pppcfg: ok\n");
+    }
     return 0;
 }

@@ -333,6 +333,7 @@ static void one_call(void) {
     via_dcnet = !capcom && dcnet_wanted(dcnet_mode(), dial, now_ms() - prefix_ms < 10000, number, sizeof number);
     prefix_ms = -100000;
     say("USB modem: the Dreamcast dialled %s; answering%s", dial, via_dcnet ? " (DCNet)" : capcom ? " (Capcom matching: PPP)" : " in 8 s");
+    dial_note(dial);
     state = "the Dreamcast is dialling";
     phase = PH_CMD;
     usbm_init(&rx);

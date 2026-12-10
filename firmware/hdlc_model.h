@@ -18,6 +18,36 @@
 
 typedef void (*hdlc_emit_fn)(void *ctx, const uint8_t *p, size_t n);
 
+/* What the Dreamcast's ISP settings put into its first LCP and IPCP requests of a call, for the
+   page (games read different copies of the settings: AFO e.g. not Dreamkey 3.0's). Only the
+   first IPCP request counts: later ones carry what the box suggested. */
+typedef struct {
+    bool lcp_seen, ipcp_seen;
+    uint16_t auth;                       /* an auth protocol it asked for (0xC023 PAP, 0xC223 CHAP); 0 none */
+    bool has_addr, has_dns1, has_dns2, vj;
+    uint8_t addr[4], dns1[4], dns2[4];   /* 0.0.0.0 = "give me one" */
+} pppcfg_t;
+
+static inline void pppcfg_frame(pppcfg_t *c, uint16_t proto, const uint8_t *p, size_t n) {
+    if (n < 4 || p[0] != 1) return;                          /* Configure-Request only */
+    size_t len = (size_t)(p[2] << 8 | p[3]);
+    if (len > n || len < 4) return;
+    bool lcp = proto == 0xC021, ipcp = proto == 0x8021;
+    if ((lcp && c->lcp_seen) || (ipcp && c->ipcp_seen) || (!lcp && !ipcp)) return;
+    for (size_t i = 4; i + 2 <= len; ) {
+        uint8_t t = p[i], l = p[i + 1];
+        if (l < 2 || i + l > len) break;
+        const uint8_t *v = p + i + 2;
+        if (lcp && t == 3 && l >= 4) c->auth = (uint16_t)(v[0] << 8 | v[1]);
+        if (ipcp && t == 3 && l == 6) { c->has_addr = true; memcpy(c->addr, v, 4); }
+        if (ipcp && t == 129 && l == 6) { c->has_dns1 = true; memcpy(c->dns1, v, 4); }
+        if (ipcp && t == 131 && l == 6) { c->has_dns2 = true; memcpy(c->dns2, v, 4); }
+        if (ipcp && t == 2) c->vj = true;
+        i += l;
+    }
+    if (lcp) c->lcp_seen = true; else c->ipcp_seen = true;
+}
+
 typedef struct {
     uint8_t buf[HDLC_MAX_FRAME];
     uint16_t n;
@@ -25,6 +55,7 @@ typedef struct {
     uint8_t stray_prev;                  /* last byte seen outside a frame */
     bool saw_at;                         /* "AT" seen where a frame should start (cleared by the reader) */
     ipf_t ipf;                           /* TTL / SYN rules and their counters */
+    pppcfg_t cfg;                        /* the Dreamcast's settings as its requests show them */
     /* counters */
     uint32_t frames, fcs_bad, too_long, aborted;
     hdlc_emit_fn emit; void *ctx;
@@ -74,6 +105,7 @@ static inline void hdlc__frame(hdlc_t *h, uint32_t now_ms) {
     else return;
 
     if (proto == 0x0021 && !ipf_packet(&h->ipf, b + p, n - p, now_ms)) return;
+    if (proto == 0xC021 || proto == 0x8021) pppcfg_frame(&h->cfg, proto, b + p, n - p);
 
     uint8_t out[2 * (HDLC_MAX_FRAME + 2) + 2];
     size_t k = hdlc_encode(b, n, out);

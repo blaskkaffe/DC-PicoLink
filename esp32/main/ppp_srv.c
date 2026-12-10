@@ -119,6 +119,30 @@ int __wrap_auth_check_passwd(ppp_pcb *p, char *auser, unsigned int userlen, char
     return 1;
 }
 
+/* Alien Front Online (and a few others) will not dial a number shorter than 7 digits (Dreamcast Live) */
+void dial_note(const char *number) {
+    size_t d = 0;
+    for (const char *c = number; c && *c; c++) if (*c >= '0' && *c <= '9') d++;
+    if (number && *number && d < 7) say("note: %s is a short number; Alien Front Online needs a 7-digit one such as 111-1111 in the Dreamcast's settings", number);
+}
+
+/* what the Dreamcast's ISP settings sent in this call (games read different copies of them:
+   comparing a game that works with one that does not shows the difference) */
+static void ip4s(char *o, size_t cap, bool has, const uint8_t *a) {
+    if (!has) snprintf(o, cap, "not asked");
+    else if (!(a[0] | a[1] | a[2] | a[3])) snprintf(o, cap, "automatic");
+    else snprintf(o, cap, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+}
+static void settings_line(void) {
+    const pppcfg_t *c = &flt.cfg;
+    char a[20], d1[20], d2[20], lg[48];
+    ip4s(a, sizeof a, c->has_addr, c->addr); ip4s(d1, sizeof d1, c->has_dns1, c->dns1); ip4s(d2, sizeof d2, c->has_dns2, c->dns2);
+    if (login_seen) snprintf(lg, sizeof lg, "login \"%.24s\"", login_user); else snprintf(lg, sizeof lg, "no login");
+    say("PPP: the Dreamcast's settings: %s%s, address %s, DNS %s / %s%s (all taken, as on DreamPi)", lg,
+        c->auth == 0xC223 ? " (asked for CHAP)" : "", a, d1, d2,
+        (c->has_dns1 && (c->dns1[0] | c->dns1[1] | c->dns1[2] | c->dns1[3]) && dnsd_redirect_on()) ? "; its saved DNS is answered here too" : "");
+}
+
 static void status_cb(ppp_pcb *p, int err, void *ctx) {
     (void)p;
     ctl_t c = { .what = err == PPPERR_NONE ? C_UP : C_DOWN, .session = (uint32_t)(uintptr_t)ctx, .err = err };
@@ -343,6 +367,7 @@ void ser_from_dc(const uint8_t *p, size_t n) {
             } else if (ev == HAYES_DIAL) {
                 cnt.dials++;
                 say("Dreamcast dialled%s%s; starting PPP", hay.number[0] ? " " : "", hay.number);
+                dial_note(hay.number);
                 if (!start_ppp(0)) {
                     size_t k = hayes_no_carrier(&hay, o, sizeof o);
                     ser_out(o, k);
@@ -457,7 +482,7 @@ static void ctl_task(void *arg) {
             flt.ipf.dnr = ipf_in.dnr = dnsd_redirect_table();     /* every DNS question to this box (dnsd.c's switch) */
             flt.ipf.dns_box = ipf_in.dns_box = o;
             dcnow_set_online(0, true);
-            if (login_seen) say("PPP: the Dreamcast logged in as \"%s\" (any user name and password is taken, as on DreamPi)", login_user);
+            settings_line();
         } else {
             static const char *const why[] = { "ended", "bad parameter", "could not open", "no device", "out of memory",
                 "closed", "connection lost", "login refused", "protocol failed", "no answer from the Dreamcast",
