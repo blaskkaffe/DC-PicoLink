@@ -423,7 +423,8 @@ Both boards' lights show the same thing at the same time.
 4. For network problems switch on the **Traffic log** on the page (it stays on after a restart):
    every packet between the Dreamcast and the box, one line each, and a *Download* that opens in
    Wireshark. With *save to the SD card* it also goes into the folder `DCPLINK` on the card in the
-   RP2040's slot, when a call ends and whenever the log is half full.
+   RP2040's slot: every minute, after each call and when the Dreamcast is switched off, always in a
+   pause of the Dreamcast's own card use (5 s without a request), so its SD work is never cut into.
 5. Ask for help with the log and the version line (GitHub issues). The full test list is in
    [TESTING.md](TESTING.md).
 

@@ -9,12 +9,12 @@
  *   wired.c     frames on the wired port when it is the BBA socket
  * The ring is in PSRAM when there is some (1 MiB), else 48 KiB of internal memory.
  *
- * To the SD card: a file per start of the log, folder DCPLINK. On its own only when the Dreamcast
- * has not used the card for 10 minutes (or is switched off, when the box still has power): a
- * program running on it may have the card's file system open and cannot see the box add a file
- * (dccheck's readback broke when the log was saved in the middle of its SD tests, 2026-12-09).
- * Games do not use the card, so a game session gets saved; "Save to the SD card now" on the page
- * writes at once. The card is taken as the page takes it for an upload (sdfs.c): the Dreamcast first.
+ * To the SD card: a file per start of the log, folder DCPLINK, saved every minute while there is
+ * something new, when a call ends and when the Dreamcast is switched off. Only in a pause of the
+ * Dreamcast's own SD use (5 s without a request): a program in the middle of its card work (a
+ * dccheck test writing and reading back a file) is not interrupted, and one that keeps the card's
+ * file system open between such bursts has to read it again (dccheck mounts it for each test).
+ * The card is taken as the page takes it for an upload (sdfs.c): the Dreamcast first.
  */
 #include <string.h>
 #include <stdio.h>
@@ -33,7 +33,7 @@
 #define RING_PSRAM   (1024u * 1024u)
 #define RING_INTERNAL (48u * 1024u)
 #define SD_EVERY_US  (60LL * 1000000)
-#define SD_QUIET_US  (600LL * 1000000)   /* the Dreamcast left the card alone this long: no program of it has it open */
+#define SD_QUIET_US  (5LL * 1000000)     /* the Dreamcast left the card alone this long: between its card jobs */
 #define SD_RETRY_US  (30LL * 1000000)
 #define SD_FOLDER    "DCPLINK"
 
@@ -205,7 +205,7 @@ static void sd_save(const char *why) {
         if (first) say_line("traffic log: saving to the SD card as /" SD_FOLDER "/%s (%s)", name, why);
         if (sd_lost != lost0) say_line("traffic log: %lu records went before they reached the card (the log filled faster than it could be saved)",
                                        (unsigned long)(sd_lost - lost0));
-        if (more) save_now = true;                          /* the Dreamcast had asked: the rest next time */
+        if (more) session_end = true;                       /* the Dreamcast had asked: the rest in its next pause */
     }
     free(f);
 }
@@ -228,8 +228,9 @@ static void task(void *a) {
         bool off = dc_off_for(5000);
         if (save_now) why = "asked on the page";
         else if (off && (session_end || newer > 0)) why = "the Dreamcast is switched off";
-        else if ((session_end || newer > ring_cap / 2) && now - dc_sd_seen_us() > SD_QUIET_US && now - sd_last_us > SD_EVERY_US)
-            why = session_end ? "a call or session ended" : "the log is half full";
+        else if (now - dc_sd_seen_us() > SD_QUIET_US &&
+                 (session_end || newer > ring_cap / 2 || now - sd_last_us > SD_EVERY_US))
+            why = session_end ? "a call or session ended" : newer > ring_cap / 2 ? "the log is half full" : "every minute";
         if (!why) continue;
         session_end = save_now = false;
         sd_save(why);

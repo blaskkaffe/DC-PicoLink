@@ -157,7 +157,10 @@ static void sd_checks(void) {
             else if (bad1) result("sd.readback2", bad ? 'F' : 'I', "read again: %d of 512 sectors wrong (%s)", bad,
                                   !bad ? "the card has the right data: the first read failed or was stale" : bad == bad1 ? "the same" : "a different number: reads fail at random");
             if (!bad1) break;
+            /* the box may have saved its traffic log meanwhile: read the file system again before the second look */
+            fs_fat_unmount("/sd");
             thd_sleep(1000);
+            if (fs_fat_mount("/sd", &dev, FS_FAT_MOUNT_READWRITE) != 0) { result("sd.readback2", 'F', "the card's file system could not be read again"); break; }
         }
         if (bad1 && got == -2) result("sd.readback", 'F', "%d of 512 sectors not read: the file read stopped at byte %ld (a read error), %lu ms", bad1, first, (unsigned long)dtr);
         else if (bad1) result("sd.readback", 'F', "%d of 512 sectors differ, first at byte %ld (%02X, wanted %02X), %lu ms", bad1, first, got & 255, want & 255, (unsigned long)dtr);

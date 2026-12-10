@@ -75,7 +75,7 @@ static const char PAGE[] =
 "<div class=c><h2>Traffic log</h2><p class=m>Every packet between the Dreamcast and this box: serial and modem calls (PPP and the AT commands), the cable's W5500 network and the wired port. The file opens in Wireshark.</p>"
 "<label class=ck><input type=checkbox id=tlo><span>On<span class=hint>Stays on after a restart.</span></span></label>"
 "<label class=ck><input type=checkbox id=tlr><span>Also every serial byte as it went over the wire<span class=hint>For line faults; fills the log faster.</span></span></label>"
-"<label class=ck><input type=checkbox id=tls><span>Save to the SD card (folder DCPLINK)<span class=hint>On its own only when the Dreamcast has not used the card for 10 minutes: a program on it cannot see files change.</span></span></label>"
+"<label class=ck><input type=checkbox id=tls><span>Save to the SD card (folder DCPLINK)<span class=hint>Every minute, after each call and when the Dreamcast is switched off; always in a pause of the Dreamcast's own card use.</span></span></label>"
 "<label class=ck><input type=checkbox id=tlp checked><span>Show the lines here</span></label>"
 "<div class=act><a id=tld class=btn href=/api/tlog.pcapng download>Download (.pcapng)</a><button type=button id=tlv class=sec>Save to the SD card now</button><button type=button id=tlc class=sec>Clear</button></div><pre id=tlst class='box m'></pre><pre id=tll class=box></pre></div>"
 "<div class=c><h2>dc1 to the cable</h2><form id=df class=act style=margin-top:0><input id=dcv value='get link.*' class=grow><button>Send</button></form><pre id=ans class='box m'></pre></div>"
