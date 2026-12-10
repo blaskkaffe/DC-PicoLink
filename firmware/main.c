@@ -97,10 +97,18 @@ _Static_assert(PIN_SDC_CS < DC_PIN_BASE || PIN_SDC_CS > PIN_RTS, "the SD card's 
 #define SDL_SLOW()    spi_set_baudrate(SDC_SPI, 400000)
 #define SDL_FAST()    spi_set_baudrate(SDC_SPI, DC_SDC_HZ)
 #define SDL_NOW_US()  time_us_32()
+/* the debug build runs from RAM and is near full: the slot card's code is built small there (its
+   block data still goes through the SDK's SPI loops). .bss starts on a 16 KiB boundary (rx_ring), so
+   a few hundred bytes more code can cost 16 KiB. */
 #if DC_DIAG
-#define SDL_POLL_ATTR __attribute__((noinline, optimize("Os")))   /* the debug build runs from RAM and is near full */
+#define SDL_POLL_ATTR __attribute__((noinline, optimize("Os")))
+#pragma GCC push_options
+#pragma GCC optimize("Os")
 #endif
 #include "sdcard_model.h"
+#if DC_DIAG
+#pragma GCC pop_options
+#endif
 
 /* ---- configuration ---------------------------------------------------- */
 
