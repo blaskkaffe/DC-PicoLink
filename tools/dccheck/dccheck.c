@@ -201,14 +201,19 @@ static void sd_checks(void) {
 /* ---------- the ISP settings in the Dreamcast's flash: every copy programs keep (isp.h) ---------- */
 static uint8_t isp_part[16384]; static int isp_size;
 static void isp_checks(void) {
-    int start = 0, size = 0;
-    int rv = flashrom_info(FLASHROM_PT_BLOCK_1, &start, &size);
+    /* read straight from the flash chip, not through the BIOS (flashrom_info/flashrom_read): with
+       the SD card on the serial port, the BIOS call broke the SD reads after it (52a4133: every first
+       read failed) and hung when it came after them (a5b976f). The partition is fixed: 16 KB at
+       0x1C000 of the 128 KB flash, mapped at 0xA0200000; it starts with "KATANA_FLASH". */
+    const int start = 0x1C000, size = 0x4000;
     isp_size = 0;
-    if (rv != 0 || size <= 0 || size > (int)sizeof isp_part) {
-        result("isp", 'F', "the flash's settings part was not found (info %d, size %d)", rv, size); return;
+    const volatile uint8_t *fl = (const volatile uint8_t *)(0xA0200000u + (uint32_t)start);
+    for (int i = 0; i < size; i++) isp_part[i] = fl[i];
+    if (memcmp(isp_part, "KATANA_FLASH", 12)) {
+        result("isp", 'F', "the flash's settings part does not start with KATANA_FLASH (%02X %02X %02X %02X)",
+               isp_part[0], isp_part[1], isp_part[2], isp_part[3]);
+        return;
     }
-    rv = flashrom_read(start, isp_part, size);        /* the BIOS answers 0 when it read (KallistiOS checks < 0 too) */
-    if (rv < 0) { result("isp", 'F', "the flash's settings could not be read (read %d)", rv); return; }
     isp_size = size;
     isp_all_t a; isp_read(isp_part, (size_t)size, &a);
     char t[120];
