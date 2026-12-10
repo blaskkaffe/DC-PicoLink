@@ -29,6 +29,8 @@ after a reset, test it first after a reset to compare. The page keeps the last r
 
 | Name | What |
 |---|---|
+| `isp.dreamkey` / `isp.planetweb` / `isp.sega` | every run, read only: the three copies of the dial-up settings in the Dreamcast's flash (Dreamkey/Dreampassport, PlanetWeb and the US games, SEGA's E blocks): login, whether a password is set, phone number, DNS. Games read different copies (Alien Front Online does not see Dreamkey 3.0's) |
+| `isp.same` / `isp.phone` | whether the copies agree; a number shorter than 7 digits. The full report lists the blocks themselves (passwords blanked out), and the whole settings partition is saved as `DCISP.BIN` on the SD card |
 | `sd.init` / `sd.read0` / `sd.readspeed` | the slot card answers; block 0 (`55AA`); 1 MB read speed |
 | `sd.fat` / `sd.write` / `sd.readback` / `sd.delete` | FAT mounted read-write; 256 KB file written, read back and compared, removed |
 | `sd.shared` | by hand (press **X** when asked): 60 s of the Dreamcast reading the card (4 s on, 6 s quiet) while you list, download and upload on the page; errors and the slowest read. Writes from the page go in during the quiet parts. KallistiOS caches the folder, so "root changed" may stay 0 even when the page added a file: that is the Dreamcast's view, not an error |

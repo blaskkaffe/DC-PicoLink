@@ -26,6 +26,7 @@ if gcc -O1 -Wall -I$dcc $dcc/test_report.c $dcc/qrcodegen.c -o "$out/test_report
     fi
     echo "PASS dccheck report: $msg"
 else echo "FAIL dccheck report"; cat "$out/rep.log" 2>/dev/null; fail=1; fi
+if gcc -O1 -Wall -Wextra -I$dcc $dcc/test_isp.c -o "$out/test_isp" && "$out/test_isp" > "$out/isp.log"; then echo "PASS dccheck ISP settings: $(tail -1 "$out/isp.log")"; else echo "FAIL dccheck ISP settings"; cat "$out/isp.log"; fail=1; fi
 fi
 # dctest: Dreamcast test tool: syntax check of the KOS path against stub headers, then the Python
 # host tool against the host build of the DC program (serial, baud switching, UDP, TCP; ~1 min)

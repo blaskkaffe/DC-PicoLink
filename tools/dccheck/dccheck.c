@@ -21,6 +21,7 @@
 #include <dc/fs_dcload.h>
 #include <dc/scif.h>
 #include <dc/sd.h>
+#include <dc/flashrom.h>
 #include <dc/net/w5500_adapter.h>
 #include <dc/net/broadband_adapter.h>
 #include <dc/modem/modem.h>
@@ -36,6 +37,7 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include "report.h"
+#include "isp.h"
 
 KOS_INIT_FLAGS(INIT_DEFAULT);         /* no INIT_NET: the path chosen decides which adapter starts */
 
@@ -194,12 +196,54 @@ static void sd_checks(void) {
     fs_fat_unmount("/sd");
     sd_shutdown();
 }
+/* ---------- the ISP settings in the Dreamcast's flash: every copy programs keep (isp.h) ---------- */
+static uint8_t isp_part[16384]; static int isp_size;
+static void isp_checks(void) {
+    int start = 0, size = 0;
+    if (flashrom_info(FLASHROM_PT_BLOCK_1, &start, &size) != 0 || size <= 0 || size > (int)sizeof isp_part ||
+        flashrom_read(start, isp_part, size) != size) { isp_size = 0; result("isp", 'F', "the flash's settings could not be read"); return; }
+    isp_size = size;
+    isp_all_t a; isp_read(isp_part, (size_t)size, &a);
+    char t[120];
+    isp_set_text(&a.dk, t, sizeof t); result("isp.dreamkey", 'I', "%s", t);
+    isp_set_text(&a.pw, t, sizeof t); result("isp.planetweb", 'I', "%s", t);
+    isp_set_text(&a.sega, t, sizeof t); result("isp.sega", 'I', "%s", t);
+    /* do the copies agree? (login and phone digits of each copy that has them) */
+    const isp_set_t *sets[3] = { &a.dk, &a.pw, &a.sega };
+    const char *names[3] = { "Dreamkey", "PlanetWeb", "SEGA" };
+    int n = 0, shortn = 0; bool same = true; char d0[40] = "", l0[32] = "", dg[40];
+    for (int i = 0; i < 3; i++) {
+        if (!sets[i]->present) continue;
+        isp_digits(sets[i]->phone, dg, sizeof dg);
+        if (sets[i]->phone[0] && strlen(dg) < 7) shortn++;
+        if (!n++) { strcpy(d0, dg); strcpy(l0, sets[i]->login); continue; }
+        if ((dg[0] && d0[0] && strcmp(dg, d0)) || (sets[i]->login[0] && l0[0] && strcmp(sets[i]->login, l0))) same = false;
+    }
+    if (!n) result("isp.same", 'F', "no dial-up settings at all: set them in a browser or a game");
+    else if (n == 1) result("isp.same", 'I', "only the %s copy: games that read another one see none", a.dk.present ? names[0] : a.pw.present ? names[1] : names[2]);
+    else result("isp.same", same ? 'P' : 'F', same ? "the copies agree" : "the copies differ: games see different settings");
+    if (shortn) result("isp.phone", 'F', "a number shorter than 7 digits: Alien Front Online needs one like 111-1111");
+    /* the blocks themselves, for the full report (they hold passwords: those bytes are left out) */
+    static const uint16_t ids[] = { 0x80, 0x81, 0x82, 0x83, 0x84, 0xC0, 0xC1, 0xC2, 0xC6, 0xC7, 0xC8, 0xE0, 0xE8, 0xE9, 0xEB };
+    for (size_t k = 0; k < sizeof ids / sizeof ids[0]; k++) {
+        const uint8_t *b = isp_block(isp_part, (size_t)size, ids[k]);
+        if (!b) continue;
+        uint8_t c[64]; memcpy(c, b, 64);
+        if (ids[k] == 0xC6) memset(c + 34, '*', 16);
+        if (ids[k] == 0xC0) memset(c + 38, '*', 16);
+        if (ids[k] == 0xE9) memset(c + 42, '*', 20);
+        char hx[140]; for (int i = 0; i < 64; i++) snprintf(hx + 2 * i, 3, "%02X", c[i]);
+        rep_log(&rep, "isp block %02X: %s", ids[k], hx);
+    }
+}
+
 static void sd_save_report(const char *text, size_t n) {
     if (!sd_there) return;
     kos_blockdev_t dev; uint8_t pt;
     if (sd_init() != 0 || sd_blockdev_for_partition(0, &dev, &pt) != 0 || fs_fat_mount("/sd", &dev, FS_FAT_MOUNT_READWRITE) != 0) return;
     FILE *f = fopen("/sd/DCCHECK.TXT", "w");
     if (f) { sd_saved = fwrite(text, 1, n, f) == n; fclose(f); }
+    if (isp_size > 0 && (f = fopen("/sd/DCISP.BIN", "w"))) { fwrite(isp_part, 1, (size_t)isp_size, f); fclose(f); }   /* the whole settings partition, to compare */
     fs_fat_unmount("/sd");
     sd_shutdown();
 }
@@ -567,6 +611,7 @@ int main(int argc, char **argv) {
     rep_init(&rep, DCC_BUILD, path_name);
     show(C_TXT, "testing: %s", path_name);
 
+    isp_checks();
     if (!loaded_serial()) sd_checks(); else result("sd.init", 'S', "dcload-serial holds the serial port");
     bool up = b & CONT_A ? path_serial() : b & CONT_B ? path_w5500() : b & CONT_X ? path_modem() : path_bba();
     if (up) { net_checks(); send_report(path_name); }
