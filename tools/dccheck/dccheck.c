@@ -226,7 +226,10 @@ static void isp_checks(void) {
     }
     if (!n) result("isp.same", 'F', "no dial-up settings at all: set them in a browser or a game");
     else if (n == 1) result("isp.same", 'I', "only the %s copy: games that read another one see none", a.dk.present ? names[0] : a.pw.present ? names[1] : names[2]);
-    else result("isp.same", same ? 'P' : 'F', same ? "the copies agree" : "the copies differ: games see different settings");
+    else result("isp.same", same ? 'P' : 'F', same ? "the copies that are filled in agree" : "the copies differ: games see different settings");
+    for (int i = 0; i < 3; i++)                       /* a copy that is there but has no number: games that read it dial nothing useful */
+        if (sets[i]->present && !sets[i]->phone[0] && n > 1)
+            result("isp.empty", 'F', "the %s copy has no phone number or login; games that read it see none", names[i]);
     if (shortn) result("isp.phone", 'F', "a number shorter than 7 digits: Alien Front Online needs one like 111-1111");
     /* the blocks themselves, for the full report (they hold passwords: those bytes are left out) */
     static const uint16_t ids[] = { 0x80, 0x81, 0x82, 0x83, 0x84, 0xC0, 0xC1, 0xC2, 0xC6, 0xC7, 0xC8, 0xE0, 0xE8, 0xE9, 0xEB };
@@ -616,8 +619,15 @@ int main(int argc, char **argv) {
     rep_init(&rep, DCC_BUILD, path_name);
     show(C_TXT, "testing: %s", path_name);
 
-    isp_checks();
+    /* the SD card first: since the flash reads came first (52a4133), the first SD read failed every
+       time; sd.after_isp reads block 0 again after them to see whether they are the cause */
     if (!loaded_serial()) sd_checks(); else result("sd.init", 'S', "dcload-serial holds the serial port");
+    isp_checks();
+    if (sd_there) {
+        static uint8_t b0[512] __attribute__((aligned(32)));
+        if (sd_read_blocks(0, 1, b0) != 0) result("sd.after_isp", 'F', "block 0 could not be read after the flash reads");
+        else result("sd.after_isp", 'P', "block 0 still reads after the flash reads");
+    }
     bool up = b & CONT_A ? path_serial() : b & CONT_B ? path_w5500() : b & CONT_X ? path_modem() : path_bba();
     if (up) { net_checks(); send_report(path_name); }
     else result("net", 'S', "the network path did not come up: no network checks, no report on the page");
