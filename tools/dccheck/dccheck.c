@@ -571,6 +571,18 @@ static bool path_bba(void) {
     return path_dhcp("BBA");
 }
 
+/* KallistiOS keeps the W5500 in its device list after w5500_adapter_shutdown: the next net_init
+   (a serial or modem call) probed it again, which turned the serial port into SPI mode and ended
+   the call at once ("the Dreamcast's port is in SPI mode"), and a later W5500 run could not
+   register it again. Take it out of the list too. */
+static void w5500_off(void) {
+    w5500_adapter_shutdown();
+    for (netif_t *c = LIST_FIRST(&net_if_list), *nx; c; c = nx) {
+        nx = LIST_NEXT(c, if_list);
+        if (c->name && !strcmp(c->name, "w5500") && (c->flags & NETIF_REGISTERED)) net_unreg_device(c);
+    }
+}
+
 /* ---------- a newer dccheck over the W5500 ----------
    At start: the box (dcprog.c) says which dccheck the newest test build has; when it is not this
    one, A fetches its raw program through the box and starts it in place of this one, so a new
@@ -658,13 +670,13 @@ static void self_update(void) {
     show(C_OK, "got %u KB in %lu ms; starting dccheck %s", (unsigned)(len / 1024), (unsigned long)(ms() - t0), ver);
     thd_sleep(800);
     net_shutdown();
-    w5500_adapter_shutdown();
+    w5500_off();
     memset(img + len, 0, 4);
     arch_exec(img, (uint32_t)((len + 3) & ~3u));               /* does not come back */
 down:
     if (img) free(img);
     net_shutdown();
-    w5500_adapter_shutdown();
+    w5500_off();
     memset(box_ip, 0, sizeof box_ip);
 }
 
@@ -758,7 +770,7 @@ int main(int argc, char **argv) {
     }
     /* everything this path started goes down again, so the next run starts as after a reset */
     net_shutdown();
-    if (b & CONT_B) w5500_adapter_shutdown();
+    if (b & CONT_B) w5500_off();
     if (b & CONT_Y) bba_shutdown();
     memset(box_ip, 0, sizeof box_ip);
     }
