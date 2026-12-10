@@ -26,7 +26,7 @@ static inline int ethtrace_is_discover(const uint8_t *f, size_t n) {
     return 0;
 }
 
-static size_t ethtrace_line(const uint8_t *f, size_t n, char *o, size_t cap) {
+static inline size_t ethtrace_line(const uint8_t *f, size_t n, char *o, size_t cap) {
     if (!cap) return 0;
     o[0] = 0;
     if (n < 14) return (size_t)snprintf(o, cap, "short frame (%u bytes)", (unsigned)n);

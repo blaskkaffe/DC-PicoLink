@@ -94,6 +94,7 @@ typedef struct {
 } pend_t;
 static pend_t *pend;                             /* PENDING entries, ext_alloc (PSRAM when there is some) */
 static uint16_t next_uid = 1;
+static dns_once_t once;                     /* one answer per question (dns_model.h): dns_task only */
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -151,6 +152,7 @@ static void send_up(int us, int i) {
             if (k == (int)sizeof a) a[2] |= 2;                          /* longer than fits in UDP: truncated */
             a[0] = (uint8_t)(pend[i].cid >> 8); a[1] = (uint8_t)pend[i].cid;
             sendto(g_ls[pend[i].via], a, (size_t)k, 0, (struct sockaddr *)&pend[i].client, sizeof pend[i].client);
+            dns_once_answered(&once, pend[i].client.sin_addr.s_addr, pend[i].client.sin_port, pend[i].cid, now_ms());
             pend[i].used = false;
             cnt.tcp++;
             return;
@@ -168,6 +170,7 @@ static void on_client(int via, int ls, int us) {
     int n = recvfrom(ls, buf, sizeof buf, 0, (struct sockaddr *)&from, &fl);
     dns_q_t q;
     if (n <= 0 || n > Q_MAX || !dns_parse(buf, (size_t)n, &q)) return;
+    if (dns_once_repeat(&once, from.sin_addr.s_addr, from.sin_port, q.id, now_ms())) return;   /* our answer is waiting for it */
 
     xSemaphoreTake(conf_lk, portMAX_DELAY);
     cnt.q++;
@@ -183,7 +186,7 @@ static void on_client(int via, int ls, int us) {
     if (ovr) k = q.qtype == DNS_A ? dns_reply_a(buf, &q, ip, 0, out, sizeof out) : dns_reply_rcode(buf, &q, DNS_NOERROR, out, sizeof out);
     else if (local) k = dns_reply_rcode(buf, &q, DNS_NXDOMAIN, out, sizeof out);
     if (!k && (k = dnc_lookup(&cache, &q, buf, now_ms(), out, sizeof out))) { cnt.cached++; cnt.fwd--; }   /* asked before: at once */
-    if (k) { sendto(ls, out, k, 0, (struct sockaddr *)&from, fl); return; }
+    if (k) { sendto(ls, out, k, 0, (struct sockaddr *)&from, fl); dns_once_answered(&once, from.sin_addr.s_addr, from.sin_port, q.id, now_ms()); return; }
 
     /* the same question again (KallistiOS asks every 500 ms, four times): still waiting for the
        first server, so ask the second one now instead of starting over */
@@ -232,8 +235,10 @@ static void on_upstream(const int *ls, int us) {
                 }
             }
             buf[0] = (uint8_t)(pend[i].cid >> 8); buf[1] = (uint8_t)pend[i].cid;
-            if (ls[pend[i].via] >= 0)
+            if (ls[pend[i].via] >= 0) {
                 sendto(ls[pend[i].via], buf, (size_t)n, 0, (struct sockaddr *)&pend[i].client, sizeof pend[i].client);
+                dns_once_answered(&once, pend[i].client.sin_addr.s_addr, pend[i].client.sin_port, pend[i].cid, now_ms());
+            }
             pend[i].used = false;
             return;
         }

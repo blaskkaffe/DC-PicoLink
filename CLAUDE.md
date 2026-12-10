@@ -28,6 +28,10 @@ Cross-repo plan, vocabulary, decisions and licenses of the DC- family: `docs/uni
 - Cable update over the link (fwup_model.h): LINK_CH_FW only to a cable whose hello.caps has fwup; the image stays in the upper MiB until its CRC checks out; the copy over the program runs from RAM with core1 reset and interrupts off (the build is copy_to_ram: keep it so).
 - Traffic log (tracelog_model.h / esp32 tracelog.c): its hooks take a spinlock for short copies only, never wait; SD saves go through sdfs_save (the card's one-writer rule) and only in a 5 s pause of the Dreamcast's SD use; a Dreamcast program must mount the FAT again after such a pause (dccheck does).
 
+- The Dreamcast's ways to the network share one address plan: TCP to it passes only to ports it sent from in this session (ipfilter_model.h tcp_ports, cleared by dcside_new_session on a call, a DHCP request or another interface), so an older program's answers never reach the next one.
+- DNS: KallistiOS asks every 500 ms from port 1024 and takes any answer; the box answers each question once (dns_model.h dns_once) or the extra answer lands in the next query.
+- Port numbers of the box's own servers: http 80/32768, DCNow! 1998/32769, https 443/32770 (ctrl ports must differ or httpd_start fails with ESP_FAIL).
+
 ## Conventions
 - Status lines are plain English, read by users in `journalctl`; keep them short and specific.
 - Models (`*_model.h`) stay host-compilable and get a test in firmware/tests for every fix.

@@ -120,5 +120,22 @@ int main(void) {
         CHECK(strstr(t, "BROKEN") != NULL);
     }
     printf("dns: ok\n");
+    {   /* one answer per question: KallistiOS asks again after 500 ms though our answer is waiting for it */
+        static dns_once_t o;
+        uint32_t dc = 0x0AC8069Fu;
+        CHECK(!dns_once_repeat(&o, dc, 1024, 7, 0));               /* first ask */
+        dns_once_answered(&o, dc, 1024, 7, 32);
+        CHECK(dns_once_repeat(&o, dc, 1024, 7, 502));              /* its retry: no second answer */
+        CHECK(!dns_once_repeat(&o, dc, 1024, 8, 560));             /* the next query is new */
+        dns_once_answered(&o, dc, 1024, 8, 590);
+        CHECK(!dns_once_repeat(&o, dc, 1024, 7, 1002));            /* a third ask: the answer was lost, answer */
+        dns_once_answered(&o, dc, 1024, 7, 1030);
+        CHECK(dns_once_repeat(&o, dc, 1024, 7, 1500));
+        CHECK(!dns_once_repeat(&o, dc, 1024, 8, 590 + DNS_ONCE_MS));   /* much later: answer again */
+        CHECK(!dns_once_repeat(&o, dc, 1025, 8, 600));             /* another port, another client */
+        CHECK(!dns_once_repeat(&o, dc + 1, 1024, 8, 600));
+        CHECK(o.skipped == 2);
+        printf("dns: one answer per question ok\n");
+    }
     return 0;
 }

@@ -206,13 +206,13 @@ static err_t ppp_output_to_dc(struct netif *nif, struct pbuf *p, const ip4_addr_
     leds_dc_data++;
     ipf_in.public_ip = pubip_get(); ipf_in.dnat = dnat_rules();
     if (carrier != 0) {                                        /* the USB modem has its own buffer */
-        if (p->len == p->tot_len) ipf_to_dc(&ipf_in, (uint8_t *)p->payload, p->len);
+        if (p->len == p->tot_len && !ipf_to_dc(&ipf_in, (uint8_t *)p->payload, p->len)) return ERR_OK;
         return ppp_output_orig(nif, p, dst);
     }
 #if DCL_SERQ
     struct pbuf *c = pbuf_clone(PBUF_RAW, PBUF_RAM, p);       /* own copy: a Wi-Fi buffer must not wait here */
     if (!c) { cnt.q_drop++; return ERR_OK; }
-    ipf_to_dc(&ipf_in, (uint8_t *)c->payload, c->len);
+    if (!ipf_to_dc(&ipf_in, (uint8_t *)c->payload, c->len)) { pbuf_free(c); return ERR_OK; }   /* an older session's TCP */
     uint32_t d0 = sq.dropped;
     serq_put(&sq, c, c->tot_len, serq_is_fast(c->payload, c->len), sq_drop);
     cnt.q_drop += sq.dropped - d0;
@@ -220,7 +220,7 @@ static err_t ppp_output_to_dc(struct netif *nif, struct pbuf *p, const ip4_addr_
     return ERR_OK;
 #else
     if (!serq_admit((uint32_t)link_room(), p->tot_len)) { cnt.q_drop++; return ERR_OK; }   /* full: drop, never wait in lwIP's thread */
-    if (p->len == p->tot_len) ipf_to_dc(&ipf_in, (uint8_t *)p->payload, p->len);
+    if (p->len == p->tot_len && !ipf_to_dc(&ipf_in, (uint8_t *)p->payload, p->len)) return ERR_OK;
     return ppp_output_orig(nif, p, dst);
 #endif
 }
@@ -270,6 +270,8 @@ static bool start_ppp(int who) {
     memset(&pppif, 0, sizeof pppif);
     hdlc_init(&flt, emit_to_lwip, NULL);
     flt.ipf.mss_max = ipf_in.mss_max = exp_mss ? 536 : 0;
+    flt.ipf.tcp_ports = ipf_in.tcp_ports = dcside_ports();
+    dcside_new_session();                    /* a call: the last program's TCP answers are not for this one */
     pcb = pppapi_pppos_create(&pppif, out_cb, status_cb, (void *)(uintptr_t)session);
     if (!pcb) { say("PPP: out of memory"); carrier = 0; return false; }
 #if VJ_SUPPORT
@@ -498,13 +500,13 @@ size_t net_info_json(char *out, size_t cap) {
     uint32_t rd, ra, fa, fl; dnsd_redirect_counts(&rd, &ra); dcfix_counts(&fa, &fl);
     return (size_t)snprintf(out, cap,
         "{\"on\":%s,\"mode\":\"%s\",\"via\":\"%s\",\"up\":%s,\"calls\":%lu,\"dials\":%lu,\"stray_at\":%lu,"
-        "\"frames\":%lu,\"ttl_fixed\":%lu,\"syn_dropped\":%lu,\"fcs_bad\":%lu,\"lwip_drop\":%lu,\"queue_full\":%lu,"
+        "\"frames\":%lu,\"ttl_fixed\":%lu,\"syn_dropped\":%lu,\"fcs_bad\":%lu,\"lwip_drop\":%lu,\"queue_full\":%lu,\"old_tcp_dropped\":%lu,"
         "\"dns\":{\"tcp\":%s,\"queries\":%lu,\"forwarded\":%lu,\"cached\":%lu,\"overridden\":%lu,\"refused\":%lu,\"overrides\":%d,\"servers\":%d,\"last\":\"%s\",\"redirect\":%s,\"redirected\":%lu},\"fixed_arp\":%lu,"
         "\"dcnow\":{\"on\":%s,\"ok\":%lu,\"failed\":%lu,\"id\":%s},\"mss\":%s,\"vj\":%s,\"vj_built\":%s,\"mss_clamped\":%lu}",
         enabled ? "true" : "false", st == ST_PPP ? "ppp" : st == ST_DCNET ? "dcnet" : "command", carrier == 1 ? "USB modem" : "serial cable", up ? "true" : "false",
         (unsigned long)cnt.sessions, (unsigned long)cnt.dials, (unsigned long)cnt.stray,
         (unsigned long)flt.frames, (unsigned long)flt.ipf.ttl_fixed, (unsigned long)flt.ipf.syn_dropped,
-        (unsigned long)flt.fcs_bad, (unsigned long)cnt.lwip_drop, (unsigned long)cnt.q_drop,
+        (unsigned long)flt.fcs_bad, (unsigned long)cnt.lwip_drop, (unsigned long)cnt.q_drop, (unsigned long)ipf_in.stray_dropped,
         dnsd_tcp() ? "true" : "false", (unsigned long)q, (unsigned long)fwd, (unsigned long)dnsd_cached(), (unsigned long)ovr, (unsigned long)nx, n_ovr, n_up, le,
         dnsd_redirect_on() ? "true" : "false", (unsigned long)rd, (unsigned long)fa,
         dcnow_enabled() ? "true" : "false", (unsigned long)ok, (unsigned long)fail, idj,

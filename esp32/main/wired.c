@@ -32,6 +32,7 @@
 #include "esp_timer.h"
 #include "nvs.h"
 #include "ipfilter_model.h"
+#include "ethtrace_model.h"
 #include "dcfix_model.h"
 #include "lwip/def.h"
 
@@ -86,6 +87,8 @@ static esp_err_t eth_in(esp_eth_handle_t h, uint8_t *buf, uint32_t len, void *pr
         if (is_dhcp_server_frame(buf, len)) { foreign_dhcp = true; cnt.foreign++; free(buf); return ESP_OK; }
         ipf.public_ip = pubip_get(); ipf.dnat = dnat_rules();
         tracelog_eth(true, true, buf, len);
+        if (ethtrace_is_discover(buf, len)) dcside_new_session();       /* before the filter notes the frame's port */
+        dcside_heard((struct netif *)esp_netif_get_netif_impl(bba_if));
         if (!ipf_ether(&ipf, buf, len, (uint32_t)(esp_timer_get_time() / 1000))) { free(buf); return ESP_OK; }
         last_dc_us = esp_timer_get_time(); leds_dc_data++;
         uint32_t h = dcf_src_ip(buf, len, BBA_IP, IPP_MASK), a = lwip_htonl(h);   /* a fixed address never asks DHCP: learn it from its frames */
@@ -105,7 +108,7 @@ static esp_err_t tx_cb(void *h, void *buf, size_t len) {
     if (h == bba_if) {
         if (role != R_BBA) { cnt.tx_drop++; return ESP_OK; }
         ipf_in.public_ip = pubip_get(); ipf_in.dnat = dnat_rules();
-        ipf_ether_to_dc(&ipf_in, buf, len);
+        if (!ipf_ether_to_dc(&ipf_in, buf, len)) return ESP_OK;         /* an older session's TCP (ipfilter_model.h) */
         tracelog_eth(true, false, buf, len);
         leds_dc_data++;
     }
@@ -163,6 +166,7 @@ static void bba_on(void) {
     dnsd_set_listen(2, true, BBA_IP);
     ipf.dnr = ipf_in.dnr = dnsd_redirect_table();                  /* every DNS question to this box (dnsd.c's switch) */
     ipf.dns_box = ipf_in.dns_box = BBA_IP;
+    ipf.tcp_ports = ipf_in.tcp_ports = dcside_ports();
     foreign_dhcp = false;
     cur = bba_if;
 }

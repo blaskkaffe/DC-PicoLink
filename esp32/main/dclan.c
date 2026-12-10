@@ -375,7 +375,7 @@ static void track(void) {
 /* the tasks' stacks: a line when one has less than 768 bytes left at its deepest so far (an overflow
    restarts the box: better to see it coming) */
 static void stack_watch(void) {
-    static const char *const names[] = { "tiT", "link_rx", "link_hello", "ppp_ctl", "dnsd", "dclan", "dc_eth", "vpn", "wired", "usb_port", "usb_lib", "usbmodem", "dcnet", "httpd", "leds", "portfwd", "pubip", "dcnow", "nl_cfg" };
+    static const char *const names[] = { "tiT", "link_rx", "link_hello", "ppp_ctl", "dnsd", "dclan", "dc_eth", "vpn", "wired", "usb_port", "usb_lib", "usbmodem", "dcnet", "httpd", "leds", "portfwd", "pubip", "dcnow", "nl_cfg", "tracelog", "update", "dclone", "https_start" };
     static uint32_t warned;
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
         if (warned & (1u << i)) continue;

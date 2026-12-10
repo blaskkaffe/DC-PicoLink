@@ -429,7 +429,8 @@ static void net_checks(void) {
     struct in_addr box; memcpy(&box.s_addr, box_ip, 4);
     for (int i = 0; i < 2; i++) {
         size_t by = 0; uint32_t tk = 0;
-        int c = http(box, "box", "GET", "/", NULL, 0, &by, &tk, 20000);
+        int c = http(box, "box", "GET", "/", NULL, 0, &by, &tk, 60000);   /* the page is ~29 KB: 20 s over a 14400 modem; cut short, the
+                                                                              rest still filled the line during the next tests */
         result("tcp.box", c == 200 ? 'P' : 'F', "page: HTTP %d, %u bytes in %lu ms = %lu KB/s", c, (unsigned)by, (unsigned long)tk,
                (unsigned long)(tk ? by / tk : 0));
     }

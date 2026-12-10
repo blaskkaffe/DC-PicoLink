@@ -19,6 +19,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_mac.h"
+#include "esp_heap_caps.h"
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_netif_net_stack.h"
@@ -63,7 +64,7 @@ static esp_err_t tx_cb(void *h, void *buf, size_t len) {
     if (esp_timer_get_time() - last_dc_us < QUIET_US) trace(false, buf, len);
     if (!link_is_up() || len > 1514) { cnt.tx_drop++; return ESP_OK; }
     ipf_in.public_ip = pubip_get(); ipf_in.dnat = dnat_rules();
-    ipf_ether_to_dc(&ipf_in, buf, len);         /* dc2k2 / dcvoip rules (ipfilter_model.h) */
+    if (!ipf_ether_to_dc(&ipf_in, buf, len)) return ESP_OK;   /* dc2k2 / dcvoip rules; an older session's TCP (ipfilter_model.h) */
     tracelog_eth(false, false, buf, len);
     /* no waiting here (lwIP's thread: a wait stalled every other path, up to 200 ms): with the
        link full the frame is dropped, as a real W5500 drops what does not fit its receive buffer
@@ -80,7 +81,21 @@ static void free_cb(void *h, void *buf) { (void)h; free(buf); }
    call without its home address (ppp_srv.c) share 192.168.98.0/24; one Dreamcast uses one at a
    time, so what goes to an address there goes to the interface it was last heard on. ---- */
 static struct netif *volatile dc_heard_nif;
-void dcside_heard(struct netif *n) { if (n) dc_heard_nif = n; }
+/* The Dreamcast's TCP ports in this session (ipfilter_model.h, tcp_ports): TCP to it goes through only
+   to them, so the answers to a program on the last interface or call (openMenu's fetches on the W5500
+   before a game's serial call) are not handed to the next one. Started again when the Dreamcast
+   comes on another interface, starts a call (ppp_srv.c) or asks DHCP for an address. */
+static uint8_t *dc_ports;
+uint8_t *dcside_ports(void) {
+    if (!dc_ports) dc_ports = heap_caps_calloc(1, IPF_PORT_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return dc_ports;                          /* NULL (no PSRAM): no guard */
+}
+void dcside_new_session(void) { ipf_ports_clear(dc_ports); }
+void dcside_heard(struct netif *n) {
+    if (!n) return;
+    if (n != dc_heard_nif) dcside_new_session();
+    dc_heard_nif = n;
+}
 /* lwIP's routing hook (hooks/dcl_lwip_hooks.h; lwIP's thread) */
 struct netif *dcside_route(const ip4_addr_t *dest) {
     if (!dest) return NULL;
@@ -142,6 +157,11 @@ void eth_from_dc(const uint8_t *p, size_t n) {
     uint8_t *c = malloc(n);
     if (!c) { cnt.rx_drop++; return; }
     memcpy(c, p, n);
+    if (!link_eth_is_computer()) {
+        /* before the filter notes the frame's port: a new session starts with this frame */
+        if (ethtrace_is_discover(c, n)) dcside_new_session();
+        dcside_heard(dc_eth_netif());          /* replies for the Dreamcast network go here now */
+    }
     ipf.public_ip = pubip_get(); ipf.dnat = dnat_rules();
     if (!ipf_ether(&ipf, c, n, (uint32_t)(esp_timer_get_time() / 1000))) { free(c); return; }
     if (!link_eth_is_computer()) {
@@ -150,7 +170,6 @@ void eth_from_dc(const uint8_t *p, size_t n) {
         trace(true, c, n);
         last_dc_us = t;   /* a computer on the cable's USB is not a Dreamcast session (DCNow!) */
         /* a Dreamcast with a fixed address never asks DHCP: learn it from its frames */
-        dcside_heard(dc_eth_netif());          /* replies for the Dreamcast network go here now */
         uint32_t h = dcf_src_ip(c, n, ETH_IP, IPP_MASK), a = lwip_htonl(h);
         if (h && a != lease_ip) {
             lease_ip = a;
@@ -250,6 +269,7 @@ void dc_eth_start(void) {
     dcside_nat_on(eth_if);                                /* NAT out through the Wi-Fi */
     ipf.dnr = ipf_in.dnr = dnsd_redirect_table();         /* every DNS question to this box (dnsd.c's switch) */
     ipf.dns_box = ipf_in.dns_box = ETH_IP;
+    ipf.tcp_ports = ipf_in.tcp_ports = dcside_ports();
     dnsd_set_listen(1, true, ETH_IP);
     xTaskCreate(watch_task, "dc_eth", 4096, NULL, 4, NULL);   /* 2 KB left 16 bytes (field log 2026-12-08: crash at start with openMenu) */
     ESP_LOGI(TAG, "Ethernet side up: 192.168.98.1/24, DHCP, NAT");

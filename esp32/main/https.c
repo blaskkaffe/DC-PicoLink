@@ -83,6 +83,7 @@ static void https_go(void) {
     }
     httpd_ssl_config_t c = HTTPD_SSL_CONFIG_DEFAULT();
     c.httpd.max_open_sockets = 2;
+    c.httpd.ctrl_port = 32770;               /* its default (32769) is the DCNow! server's (dcnow.c): the bind failed, ESP_FAIL */
     c.httpd.lru_purge_enable = true;
     c.httpd.max_uri_handlers = (uint16_t)handlers;
     c.servercert = (const uint8_t *)crt; c.servercert_len = strlen(crt) + 1;

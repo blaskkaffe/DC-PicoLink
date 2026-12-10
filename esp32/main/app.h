@@ -14,6 +14,8 @@ size_t link_room(void);                              /* free bytes in the queue 
 size_t link_backlog(void);
 struct netif;
 void dcside_mac(uint8_t mac[6], int which);              /* dc_eth.c: this box's MAC on the cable's network (1) or the W5500 module (2) */
+uint8_t *dcside_ports(void);                         /* dc_eth.c: the Dreamcast's TCP ports this session (ipfilter_model.h) */
+void dcside_new_session(void);
 void dcside_heard(struct netif *n);                  /* dc_eth.c: the Dreamcast was heard on this interface (Dreamcast network) */
 #include "esp_netif.h"
 void dcside_dhcp_pool(esp_netif_t *nif);

@@ -215,5 +215,41 @@ int main(void) {
         printf("ipfilter: MSS clamp ok (SYN, SYN-ACK, checksums, small/none/off/broken)\n");
     }
     printf("ipfilter: ok (ip %u, ttl fixed %u, syn dropped %u)\n", h.ip_packets, h.ttl_fixed, h.syn_dropped);
+    /* session guard: TCP to the Dreamcast only to ports it has sent from since the session began */
+    {
+        static uint8_t ports[IPF_PORT_BYTES];
+        ipf_t from = { 0 }, to = { 0 };
+        from.tcp_ports = to.tcp_ports = ports;
+        uint8_t ip[80], l4[20];
+        uint32_t dc = 0xC0A86202u, srv = 0x2E5F0101u;
+        #define TCP(sp, dp, fl) (memset(l4, 0, 20), l4[0] = (uint8_t)((sp) >> 8), l4[1] = (uint8_t)(sp), \
+                                 l4[2] = (uint8_t)((dp) >> 8), l4[3] = (uint8_t)(dp), l4[12] = 0x50, l4[13] = (fl))
+        /* openMenu's connection on the W5500: port 1030 */
+        TCP(1030, 80, 0x02); size_t n = pkt(ip, dc, srv, 6, l4, 20);
+        CHECK(ipf_packet(&from, ip, n, 0));
+        TCP(80, 1030, 0x12); n = pkt(ip, srv, dc, 6, l4, 20);
+        CHECK(ipf_to_dc(&to, ip, n));
+        /* a game's call starts: the session's ports start empty; openMenu's late answers are dropped */
+        ipf_ports_clear(ports);
+        TCP(80, 1030, 0x11); n = pkt(ip, srv, dc, 6, l4, 20);
+        CHECK(!ipf_to_dc(&to, ip, n) && to.stray_dropped == 1);
+        /* the game's own connection passes, also a connection to it (SYN only), and UDP is not touched */
+        TCP(1031, 9090, 0x02); n = pkt(ip, dc, srv, 6, l4, 20);
+        CHECK(ipf_packet(&from, ip, n, 0));
+        TCP(9090, 1031, 0x12); n = pkt(ip, srv, dc, 6, l4, 20);
+        CHECK(ipf_to_dc(&to, ip, n));
+        TCP(4444, 7777, 0x02); n = pkt(ip, srv, dc, 6, l4, 20);
+        CHECK(ipf_to_dc(&to, ip, n));
+        TCP(4444, 7777, 0x10); n = pkt(ip, srv, dc, 6, l4, 20);
+        CHECK(!ipf_to_dc(&to, ip, n) && to.stray_dropped == 2);
+        TCP(53, 1030, 0); n = pkt(ip, srv, dc, 17, l4, 8);
+        CHECK(ipf_to_dc(&to, ip, n));
+        /* without the table nothing is dropped */
+        ipf_t plain = { 0 };
+        TCP(80, 1030, 0x11); n = pkt(ip, srv, dc, 6, l4, 20);
+        CHECK(ipf_to_dc(&plain, ip, n));
+        #undef TCP
+        printf("session guard: %u stray TCP segments dropped\n", (unsigned)to.stray_dropped);
+    }
     return 0;
 }

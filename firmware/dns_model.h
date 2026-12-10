@@ -255,3 +255,44 @@ static inline bool dns_local_only(const dns_q_t *q) {
     }
     return false;
 }
+
+/* ---- one answer per question ----
+   KallistiOS's getaddrinfo() (its DNS: four tries 500 ms apart, every query from UDP port 1024,
+   answers taken without a look at their ID) misses an answer that comes within its first wait
+   and asks again: dccheck's DNS times were 500 ms on every way, and the box answered every
+   question twice. The second answer reached the program's NEXT query on the slow modem line
+   (the same port, the first packet waiting): an address for a name that does not exist, no
+   address for pool.ntp.org (field log 2026-12-09). The first answer is still waiting for it,
+   so the first repeat of an answered question within DNS_ONCE_MS gets none; a second repeat
+   is answered (an answer that was really lost costs one try). */
+#define DNS_ONCE_N   16
+#define DNS_ONCE_MS  1500u
+typedef struct { uint32_t addr, ms; uint16_t port, id; uint8_t used, asks; } dns_once_e;
+typedef struct { dns_once_e e[DNS_ONCE_N]; uint32_t skipped; } dns_once_t;
+
+static inline dns_once_e *dns__once_find(dns_once_t *o, uint32_t addr, uint16_t port, uint16_t id) {
+    for (int i = 0; i < DNS_ONCE_N; i++)
+        if (o->e[i].used && o->e[i].addr == addr && o->e[i].port == port && o->e[i].id == id) return &o->e[i];
+    return NULL;
+}
+/* a question came: true = do not answer it (answered moments ago; the client has that answer) */
+static inline bool dns_once_repeat(dns_once_t *o, uint32_t addr, uint16_t port, uint16_t id, uint32_t now_ms) {
+    dns_once_e *e = dns__once_find(o, addr, port, id);
+    if (!e || now_ms - e->ms >= DNS_ONCE_MS || e->asks) return false;
+    e->asks = 1;
+    o->skipped++;
+    return true;
+}
+/* an answer went to the client */
+static inline void dns_once_answered(dns_once_t *o, uint32_t addr, uint16_t port, uint16_t id, uint32_t now_ms) {
+    dns_once_e *e = dns__once_find(o, addr, port, id);
+    if (!e) {
+        e = &o->e[0];
+        for (int i = 0; i < DNS_ONCE_N; i++) {
+            if (!o->e[i].used) { e = &o->e[i]; break; }
+            if (now_ms - o->e[i].ms > now_ms - e->ms) e = &o->e[i];
+        }
+        e->used = 1; e->addr = addr; e->port = port; e->id = id; e->asks = 0;
+    } else if (e->asks) e->asks = 0;           /* a repeat that got an answer: the next one is skipped again */
+    e->ms = now_ms;
+}

@@ -19,6 +19,11 @@
  * the rules of dnat.txt): a packet from the Dreamcast to A goes to B instead, and the answers
  * from B reach the Dreamcast as if they came from A (ipf_dnat_t, set in ipf_t.dnat).
  * and BBA Link's DNS rule: every DNS question goes to this box (dnsredir_model.h, ipf_t.dnr).
+ * and the box's own guard for a Dreamcast that changes its way to the network (ipf_t.tcp_ports):
+ *   the interfaces share one address plan, so the answers to a program's TCP connections (openMenu
+ *   on the W5500, the last call) reached the next program on the next interface or call. A TCP
+ *   segment to the Dreamcast goes through only to a port it has sent from in this session, or as a
+ *   SYN (a connection to it: port forwarding); the session's ports start empty (ipf_ports_clear).
  * ipf_packet() handles packets from the Dreamcast, ipf_to_dc() packets going to it.
  */
 #pragma once
@@ -46,7 +51,12 @@ typedef struct {
     uint32_t mss_clamped;
     dnr_t *dnr;                               /* DNS questions to any server answered by this box (dnsredir_model.h); NULL = off */
     uint32_t dns_box;                         /* this box's DNS address on the interface (host order); 0 = not known yet */
+    uint8_t *tcp_ports;                       /* IPF_PORT_BYTES: the Dreamcast's TCP ports in this session; NULL = no guard */
+    uint32_t stray_dropped;                   /* TCP to the Dreamcast for a port it has not used (an older session's answers) */
 } ipf_t;
+
+#define IPF_PORT_BYTES 8192u                  /* one bit per TCP port */
+static inline void ipf_ports_clear(uint8_t *ports) { if (ports) memset(ports, 0, IPF_PORT_BYTES); }
 
 static inline uint16_t ipf__sum(const uint8_t *p, size_t n) {
     uint32_t s = 0;
@@ -217,6 +227,7 @@ static inline bool ipf_packet(ipf_t *h, uint8_t *ip, size_t n, uint32_t now_ms) 
     if (ip[9] == 6 && ((ip[6] & 0x1F) | ip[7]) == 0 && n >= ihl + 14) {
         const uint8_t *t = ip + ihl;
         uint16_t sport = (uint16_t)(t[0] << 8 | t[1]);
+        if (h->tcp_ports) h->tcp_ports[sport >> 3] |= (uint8_t)(1u << (sport & 7));
         uint8_t fl = t[13];
         if (sport >= 3200 && sport <= 3205 && (fl & 0x17) == 0x02) {          /* SYN, no ACK/RST/FIN */
             uint32_t dst = (uint32_t)ip[16] << 24 | (uint32_t)ip[17] << 16 | (uint32_t)ip[18] << 8 | ip[19];
@@ -293,37 +304,45 @@ static inline bool ipf__daytona(ipf_t *h, uint8_t *ip, size_t ihl, size_t n) {
 }
 
 /* A packet going to the Dreamcast (after NAT: the source is still the remote's address). */
-static inline void ipf_to_dc(ipf_t *h, uint8_t *ip, size_t n) {
-    if (n < 20 || (ip[0] >> 4) != 4) return;
+/* false = drop it (a TCP answer for an older session, see tcp_ports) */
+static inline bool ipf_to_dc(ipf_t *h, uint8_t *ip, size_t n) {
+    if (n < 20 || (ip[0] >> 4) != 4) return true;
     size_t ihl = (size_t)(ip[0] & 15) * 4;
-    if (ihl < 20 || ihl > n) return;
+    if (ihl < 20 || ihl > n) return true;
+    if (h->tcp_ports && ip[9] == 6 && ((ip[6] & 0x1F) | ip[7]) == 0 && n >= ihl + 14) {
+        const uint8_t *t = ip + ihl;
+        uint16_t dport = (uint16_t)(t[2] << 8 | t[3]);
+        bool syn_only = (t[13] & 0x17) == 0x02;                             /* SYN, no ACK/RST/FIN: someone connects to it */
+        if (!syn_only && !(h->tcp_ports[dport >> 3] & (1u << (dport & 7)))) { h->stray_dropped++; return false; }
+    }
     dnr_out(h->dnr, ip, n, h->dns_box);
     ipf__dnat(h, ip, ihl, n, false);
-    if (((ip[6] & 0x1F) | ip[7]) != 0) return;
+    if (((ip[6] & 0x1F) | ip[7]) != 0) return true;
     size_t tot = (size_t)(ip[2] << 8 | ip[3]);
-    if (tot > n || tot < ihl) return;
+    if (tot > n || tot < ihl) return true;
     ipf__mss(h, ip, ihl, tot);
-    if (ipf__voip(h, ip, ihl, tot, false)) return;
-    if (ipf__daytona(h, ip, ihl, tot)) return;
-    if (ip[9] != 6 || tot < ihl + 20) return;
+    if (ipf__voip(h, ip, ihl, tot, false)) return true;
+    if (ipf__daytona(h, ip, ihl, tot)) return true;
+    if (ip[9] != 6 || tot < ihl + 20) return true;
     uint8_t *t = ip + ihl;
-    if ((t[2] << 8 | t[3]) != 5011) return;                                 /* dc2k2: dport 5011 */
+    if ((t[2] << 8 | t[3]) != 5011) return true;                            /* dc2k2: dport 5011 */
     uint8_t fl = t[13];
-    if (!(fl & 0x08) || !(fl & 0x10)) return;                               /* PSH and ACK */
+    if (!(fl & 0x08) || !(fl & 0x10)) return true;                          /* PSH and ACK */
     size_t thl = (size_t)(t[12] >> 4) * 4, seg = tot - ihl, pay = ihl + thl;
-    if (thl < 20 || pay + 5 > tot) return;
-    if (!(seg > pay + 5)) return;                                           /* the helper's own length test */
-    if (ip[pay] != 1) return;
+    if (thl < 20 || pay + 5 > tot) return true;
+    if (!(seg > pay + 5)) return true;                                      /* the helper's own length test */
+    if (ip[pay] != 1) return true;
     ipf__put32(ip + pay + 1, ipf__get32(ip + 12));
     ipf__fix_sums(ip, ihl, t, seg, 16);
     h->k2_fixed++;
+    return true;
 }
 
 /* to-DC Ethernet frame */
-static inline void ipf_ether_to_dc(ipf_t *h, uint8_t *f, size_t n) {
-    if (n < 14 + 20) return;
+static inline bool ipf_ether_to_dc(ipf_t *h, uint8_t *f, size_t n) {
+    if (n < 14 + 20) return true;
     size_t o = 12;
     uint16_t type = (uint16_t)(f[o] << 8 | f[o + 1]);
     if (type == 0x8100 && n >= 18 + 20) { o += 4; type = (uint16_t)(f[o] << 8 | f[o + 1]); }
-    if (type == 0x0800) ipf_to_dc(h, f + o + 2, n - (o + 2));
+    return type == 0x0800 ? ipf_to_dc(h, f + o + 2, n - (o + 2)) : true;
 }
