@@ -487,7 +487,7 @@ esp_err_t sdfs_post(httpd_req_t *r);
 esp_err_t dclog_post(httpd_req_t *r);
 esp_err_t dclog_get(httpd_req_t *r);
 
-#define WEB_HANDLERS 29                /* these 14 + the DC API's 6 (dcapi.c) + the traffic log's 3 (tracelog.c) + save backups' 3 (cloudsave.c) */
+#define WEB_HANDLERS 31                /* these 14 + the DC API's 6 (dcapi.c) + the traffic log's 3 (tracelog.c) + save backups' 3 (cloudsave.c) + dccheck's 2 (dcprog.c) */
 static void register_all(httpd_handle_t h);
 void web_start(void) {
     httpd_handle_t h = NULL;
@@ -524,4 +524,5 @@ static void register_all(httpd_handle_t h) {
     dcapi_register(h);
     tracelog_register(h);
     cloudsave_register(h);
+    dcprog_register(h);
 }

@@ -36,6 +36,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdlib.h>
+#include <malloc.h>
+#include <arch/exec.h>
 #include "report.h"
 #include "isp.h"
 
@@ -564,6 +566,103 @@ static bool path_bba(void) {
     return path_dhcp("BBA");
 }
 
+/* ---------- a newer dccheck over the W5500 ----------
+   At start: the box (dcprog.c) says which dccheck the newest test build has; when it is not this
+   one, A fetches its raw program through the box and starts it in place of this one, so a new
+   test needs no new disc image. Hold B at start to skip the look. */
+static void progress(const char *fmt, ...) {                 /* rewrites the last screen line */
+    char t[160]; va_list a; va_start(a, fmt); vsnprintf(t, sizeof t, fmt, a); va_end(a);
+    snprintf(con[ROWS - 1], COLS + 1, "%.*s", COLS, t); conc[ROWS - 1] = C_DIM;
+    redraw();
+}
+/* GET into buf: the HTTP status (<= 0: no connection/answer), *len the body's bytes */
+static int http_get_buf(struct in_addr ip, const char *path, uint8_t *buf, size_t cap, size_t *len, int tmo_ms, bool prog) {
+    *len = 0;
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) return -1;
+    struct sockaddr_in sa; memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET; sa.sin_port = htons(80); sa.sin_addr = ip;
+    if (connect(s, (struct sockaddr *)&sa, sizeof sa) < 0) { close(s); return -2; }
+    char h[200];
+    int hn = snprintf(h, sizeof h, "GET %s HTTP/1.0\r\nHost: box\r\nUser-Agent: dccheck\r\nConnection: close\r\n\r\n", path);
+    if (send(s, h, (size_t)hn, 0) != hn) { close(s); return -3; }
+    static char hd[1024]; size_t hl = 0; bool body = false; int code = 0; long clen = -1;
+    uint64_t t0 = ms(), shown = 0;
+    static uint8_t b[2048];
+    while (ms() - t0 < (uint64_t)tmo_ms) {
+        int k = recv(s, b, sizeof b, MSG_DONTWAIT);
+        if (k == 0) break;
+        if (k < 0) { if (errno == EAGAIN || errno == EWOULDBLOCK) { thd_sleep(2); continue; } break; }
+        int o = 0;
+        if (!body) {
+            while (o < k && hl < sizeof hd - 1) {
+                hd[hl++] = (char)b[o++]; hd[hl] = 0;
+                if (hl >= 4 && !memcmp(hd + hl - 4, "\r\n\r\n", 4)) { body = true; break; }
+            }
+            if (!body) { if (hl >= sizeof hd - 1) break; continue; }
+            if (sscanf(hd, "HTTP/%*d.%*d %d", &code) != 1) code = 0;
+            const char *cl = strstr(hd, "Content-Length:");
+            if (!cl) cl = strstr(hd, "content-length:");
+            if (cl) clen = atol(cl + 15);
+        }
+        size_t m = (size_t)(k - o);
+        if (*len + m > cap) { close(s); return -4; }
+        memcpy(buf + *len, b + o, m); *len += m;
+        if (prog && ms() - shown > 300) {
+            shown = ms();
+            uint64_t dt = ms() - t0 ? ms() - t0 : 1;
+            if (clen > 0) progress("downloading: %u of %ld KB, %lu KB/s", (unsigned)(*len / 1024), clen / 1024, (unsigned long)(*len / dt));
+            else progress("downloading: %u KB", (unsigned)(*len / 1024));
+        }
+        if (clen >= 0 && (long)*len >= clen) break;
+    }
+    close(s);
+    if (clen >= 0 && (long)*len != clen) return -5;           /* cut short */
+    return code;
+}
+static void self_update(void) {
+    if (loaded_serial()) return;
+    show(C_DIM, "Newer dccheck? Asking the box over the W5500 (hold B to skip)");
+    thd_sleep(300);
+    if (buttons() & CONT_B) { show(C_DIM, "skipped"); return; }
+    if (w5500_adapter_init(NULL, true) < 0) { show(C_DIM, "no W5500 answered: staying with this dccheck"); return; }
+    uint8_t *img = NULL;
+    netif_t *n;
+    if (net_init(0) != 0 || !(n = net_default_dev) || !n->ip_addr[0]) { show(C_DIM, "no address from the box: staying with this dccheck"); goto down; }
+    struct in_addr box; memcpy(&box.s_addr, n->gateway, 4);
+    char t[200]; size_t len = 0;
+    int c = http_get_buf(box, "/api/dccheck", (uint8_t *)t, sizeof t - 1, &len, 30000, false);
+    t[len] = 0;
+    char ver[48] = "";
+    if (c != 200 || sscanf(t, "version %47s", ver) != 1) {
+        char *nl = strchr(t, '\n'); if (nl) *nl = 0;
+        show(C_DIM, "%.50s", c == 200 ? t : "the box has no dccheck download (older firmware?)");
+        goto down;
+    }
+    if (!strcmp(ver, DCC_BUILD)) { show(C_OK, "this is the newest dccheck (%s)", ver); goto down; }
+    show(C_WARN, "dccheck %s is the newest test build (this is %s)", ver, DCC_BUILD);
+    show(C_TXT, " A  download and start it     B  keep this one");
+    if (!(wait_button(CONT_A | CONT_B) & CONT_A)) goto down;
+    const size_t cap = 2u * 1024u * 1024u;
+    img = memalign(32, cap);
+    if (!img) { show(C_BAD, "no memory for the download"); goto down; }
+    show(C_DIM, "downloading...");
+    uint64_t t0 = ms();
+    c = http_get_buf(box, "/api/dccheck.bin", img, cap - 4, &len, 180000, true);
+    if (c != 200 || len < 4096) { show(C_BAD, "download failed (%d, %u bytes): staying with this dccheck", c, (unsigned)len); goto down; }
+    show(C_OK, "got %u KB in %lu ms; starting dccheck %s", (unsigned)(len / 1024), (unsigned long)(ms() - t0), ver);
+    thd_sleep(800);
+    net_shutdown();
+    w5500_adapter_shutdown();
+    memset(img + len, 0, 4);
+    arch_exec(img, (uint32_t)((len + 3) & ~3u));               /* does not come back */
+down:
+    if (img) free(img);
+    net_shutdown();
+    w5500_adapter_shutdown();
+    memset(box_ip, 0, sizeof box_ip);
+}
+
 /* ---------- the report ---------- */
 static char full[REP_LOG_MAX + 4096];
 static bool report_sent;
@@ -604,6 +703,8 @@ int main(int argc, char **argv) {
     vid_set_mode(DM_640x480, PM_RGB565);
     vid_clear(0, 0, 0);
     snprintf(title, sizeof title, "dccheck %s - DC-PicoLink test", DCC_BUILD);
+    self_update();
+    thd_sleep(1500);
     for (int run = 1; ; run++) {
     memset(con, 0, sizeof con); memset(conc, 0, sizeof conc);
     vid_clear(0, 0, 0);

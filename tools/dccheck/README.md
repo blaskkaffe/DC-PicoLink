@@ -9,6 +9,15 @@ Get `dccheck-<version>.cdi` (disc image, for an ODE / SD loader / burning) or `.
 GitHub Actions run (workflow `build`, artifact `dctest`). Start it from a disc or SD loader, not
 through `dc-tool-ser` (that holds the serial port the tests need).
 
+## Newer versions over the W5500
+
+At start dccheck asks the box over the W5500 whether the newest test build (CI's ci-binaries,
+`latest.json`'s `dccheck`) has another dccheck. If it does, **A** downloads its program through
+the box (the box fetches it from GitHub over HTTPS; the Dreamcast gets plain HTTP, ~380 KB) and
+starts it in place of the running one; **B** keeps the running one. Hold **B** while dccheck
+starts to skip the question. So the disc image on the SD card only needs replacing when this
+part itself changes. Needs box firmware with `/api/dccheck` (dcprog.c) and Internet on the box.
+
 ## A run
 
 1. Pick the path with the controller:

@@ -48,6 +48,7 @@ void tracelog_eth(bool bba, bool from_dc, const uint8_t *p, size_t n);
 void tracelog_session_end(void);
 int64_t dc_sd_seen_us(void);                           /* leds.c: when the Dreamcast last used the slot card (0 = not since the start) */
 void tracelog_register(void *httpd_handle);
+void dcprog_register(void *httpd_handle);              /* dcprog.c: newer dccheck programs for the Dreamcast, over the W5500 */
 void cloudsave_register(void *httpd_handle);           /* cloudsave.c: save backups (in testing) */
 void cloudsave_start(void);
 void cablefw_size_hint(size_t uf2_bytes);             /* cablefw.c: the .uf2's size, before its first piece */

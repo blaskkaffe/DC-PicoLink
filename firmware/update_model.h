@@ -97,6 +97,23 @@ static inline const char *upd_parse_test(const char *j, size_t n, upd_offer_t *o
     return NULL;
 }
 
+/* the Dreamcast test program (dccheck) of the newest test build: latest.json's "dccheck" is the
+   path of its raw binary (sh-elf objcopy -O binary, loaded at 0x8c010000); dccheck fetches it
+   through the box over the W5500 and starts it (dcprog.c) */
+static inline const char *upd_parse_dccheck(const char *j, size_t n, char *ver, size_t vcap, char *url, size_t ucap) {
+    const char *end = j + n;
+    char path[160];
+    if (!upd_str(j, end, "version", ver, vcap) || !ver[0]) return "no test build published";
+    if (!upd_str(j, end, "dccheck", path, sizeof path) || !path[0]) return "this test build has no dccheck download";
+    if (strstr(path, "..") || path[0] == '/') return "bad dccheck path";
+    /* its own version is in the file name (dccheck-<ver>.bin): that is what dccheck compares with itself */
+    const char *b = strrchr(path, '/'); b = b ? b + 1 : path;
+    size_t bl = strlen(b);
+    if (!strncmp(b, "dccheck-", 8) && bl > 12 && !strcmp(b + bl - 4, ".bin")) snprintf(ver, vcap, "%.*s", (int)(bl - 12), b + 8);
+    snprintf(url, ucap, "%s%s", UPD_TEST_BASE, path);
+    return NULL;
+}
+
 /* what to do: bit 1 the ESP32, bit 2 the cable (each when its version is not the offered one;
    a cable that does not answer counts as not needing it) */
 static inline int upd_needed(const upd_offer_t *o, const char *esp_ver, const char *cable_ver) {

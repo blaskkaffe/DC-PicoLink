@@ -223,8 +223,10 @@ jobs:
           # what the box's online update reads (update_model.h: "test builds")
           esp=$(cd . && ls dc-picolink-esp32/*-esp32.bin | head -1); uf2=$(ls dc-picolink/*-rp2040.uf2 | head -1)
           ver=$(basename "$uf2" | sed 's/^dc-picolink-//; s/-rp2040\.uf2$//')
-          printf '{"version":"%s","esp32":"%s","cable":"%s","branch":"%s","commit":"%s","date":"%s"}\n' \
-            "$ver" "$esp" "$uf2" "$GITHUB_REF_NAME" "$GITHUB_SHA" "$(date -u '+%Y-%m-%d %H:%M')" > latest.json
+          # dccheck's raw program: dccheck fetches it through the box over the W5500 (dcprog.c)
+          dcb=$(ls dctest/dccheck-*.bin 2>/dev/null | head -1 || true)
+          printf '{"version":"%s","esp32":"%s","cable":"%s","dccheck":"%s","branch":"%s","commit":"%s","date":"%s"}\n' \
+            "$ver" "$esp" "$uf2" "$dcb" "$GITHUB_REF_NAME" "$GITHUB_SHA" "$(date -u '+%Y-%m-%d %H:%M')" > latest.json
           cat latest.json
           ls -lR
           git init -q -b ci-binaries

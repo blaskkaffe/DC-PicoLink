@@ -38,6 +38,14 @@ int main(void) {
     CHECK(upd_needed(&o, "0e37202", "1d105c4") == 2);       /* the ESP32 is done: only the cable */
     CHECK(upd_needed(&o, "0e37202", "0e37202") == 0);
     CHECK(upd_needed(&o, "1d105c4", "") == 1);              /* no cable answering: the ESP32 alone */
+    /* dccheck over the W5500: the raw binary's path */
+    char v[48], u[240];
+    CHECK(upd_parse_dccheck(tst, sizeof tst - 1, v, sizeof v, u, sizeof u) != NULL);     /* older lists: none */
+    static const char tdc[] = "{\"version\":\"1daa6dd\",\"esp32\":\"e.bin\",\"cable\":\"c.uf2\",\"dccheck\":\"dctest/dccheck-1daa6dd.bin\"}";
+    CHECK(upd_parse_dccheck(tdc, sizeof tdc - 1, v, sizeof v, u, sizeof u) == NULL);
+    CHECK(!strcmp(v, "1daa6dd") && !strcmp(u, "https://raw.githubusercontent.com/blaskkaffe/DC-PicoLink/ci-binaries/dctest/dccheck-1daa6dd.bin"));
+    static const char bad[] = "{\"version\":\"x\",\"dccheck\":\"../x.bin\"}";
+    CHECK(upd_parse_dccheck(bad, sizeof bad - 1, v, sizeof v, u, sizeof u) != NULL);
     printf("update: all ok (%d checks)\n", checks);
     return 0;
 }

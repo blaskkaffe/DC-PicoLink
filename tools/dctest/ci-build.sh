@@ -20,4 +20,6 @@ cd "$here/../dccheck"
 make clean
 make DCC_BUILD="$ver"
 cp dccheck.elf "$out/dccheck-$ver.elf"
+# the raw program (loaded at 0x8c010000): dccheck fetches newer ones of itself through the box over the W5500
+"${KOS_OBJCOPY:-sh-elf-objcopy}" -O binary dccheck.elf "$out/dccheck-$ver.bin"
 ls -l "$out"
