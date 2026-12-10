@@ -58,7 +58,7 @@ static char d_url[160], d_user[64], d_pass[64];
 static char g_id[128], g_sec[64], g_ref[512];
 static char box_id[24];
 static char state_txt[96];               /* what the sync does / did, for the page */
-static char last_err[96];
+static char last_err[160];
 static int64_t last_sync_us;
 static volatile bool sync_now;
 static uint32_t n_up, n_down, n_conflict;
@@ -262,7 +262,7 @@ static int g_token(void) {
     int c = http(HTTP_METHOD_POST, GD_TOKEN_URL, h, 1, body, strlen(body), NULL, 0, NULL, 0, lbuf, LBUF - 1, &got);
     strcpy(gtok->refresh, g_ref);
     int r = gd_parse_token((const char *)lbuf, got, gtok);
-    if (c != 200 || r != GD_TOK_OK) { snprintf(last_err, sizeof last_err, "Google: the sign-in was refused (%d %s): sign in again", c, gtok->error); return -1; }
+    if (c != 200 || r != GD_TOK_OK) { snprintf(last_err, sizeof last_err, "Google: the sign-in was refused (%d %.40s): sign in again", c, gtok->error); return -1; }
     g_tok_until = now + (int64_t)(gtok->expires - 60) * 1000000;
     snprintf(bearer, 2100, "Bearer %s", gtok->access);
     return 0;
@@ -367,7 +367,7 @@ static int be_list(char (*names)[SS_KEY], int max) {
 static bool ok2xx(int c) { return c >= 200 && c < 300; }
 
 /* ---------- sync ---------- */
-static void set_state(const char *fmt, const char *key) { snprintf(state_txt, sizeof state_txt, fmt, key); }
+static void set_state(const char *what, const char *key) { snprintf(state_txt, sizeof state_txt, "%s %s", what, key); }
 
 /* a dirent for a file without one (a .VMS alone) */
 static void make_dirent(const char *name, uint32_t size, uint8_t *d) {
@@ -450,19 +450,19 @@ static int sync_key(const char *key) {
     cs_side_t cloud = { c == 200, cs.crc };
     switch (cs_decide(box, cloud, base_get(key))) {
     case CS_UPLOAD:
-        set_state("uploading %s", key);
+        set_state("uploading", key);
         if (!ok2xx(c = upload(key, ver, time, fbuf, size, meta))) return c;
         base_set(key, box.crc); n_up++;
         break;
     case CS_DOWNLOAD: {
-        set_state("downloading %s", key);
+        set_state("downloading", key);
         uint8_t *d; uint32_t n; uint8_t de[VF_DIRENT];
         if ((c = download(key, &cs, &d, &n, de)) != 200) return c;
         if (!local_put(key, de, d, n, cs.time)) return -3;
         base_set(key, cs.crc); n_down++;
         break; }
     case CS_CONFLICT: {
-        set_state("both changed: %s", key);
+        set_state("changed on both sides:", key);
         uint8_t *d; uint32_t n; uint8_t de[VF_DIRENT];
         if ((c = download(key, &cs, &d, &n, de)) != 200) return c;
         char ck[SS_KEY]; snprintf(ck, sizeof ck, "%.20s~C", key);
