@@ -330,8 +330,14 @@ static inline void sdl_src_attach(sdl_src_t *s, sdl_card_t *c) {
     s->wr_sent = sd.wr_seq;
     s->flush_seen = sd.wr_flush;
     sd.src_busy = 0;
+    /* a read the Dreamcast started before (the card was found again under it, e.g. after the web
+       page's writes gave up): serve it from where it stands, or it waits in vain (KallistiOS gives
+       up after ~70 ms and starts over) */
     s->gen = sd.rd_gen;
-    sd.rd_ready = (s->gen & 0xFFFF) << 16;
+    __sync_synchronize();
+    s->start = sd.rd_start; s->count = sd.rd_count; s->ready = sd.rd_consumed;
+    if (s->count != 0xFFFFFFFFu && s->ready > s->count) s->ready = s->count;
+    sd.rd_ready = ((s->gen & 0xFFFF) << 16) | (s->ready & 0xFFFF);
     sd.blocks = c->blocks & ~1023u;                  /* whole 512 KiB units (CSD of the emulation) */
     sd.readonly = 0;
     __sync_synchronize();

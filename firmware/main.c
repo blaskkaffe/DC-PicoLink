@@ -1182,7 +1182,8 @@ static bool sdlk_did(bool ok) {
     if (++sdlk_bad >= 3 && sdc_attached) {           /* the card went away under the web page */
         sdl_stream_stop(&sdcard);
         sdc_attached = false;
-        status("SD card: removed or not answering (web page)");
+        status("SD card: removed or not answering (web page; last answer %02x, %lu errors, %lu blocks read, %lu written)",
+               sdcard.last_r1, (unsigned long)sdcard.errors, (unsigned long)sdcard.reads, (unsigned long)sdcard.writes);
     }
     return false;
 }

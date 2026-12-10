@@ -215,6 +215,18 @@ int main(void) {
     sd_start_stream(60, 1);
     for (int it = 0; it < 10; it++) CHECK(sdl_src_poll(&s, &c, 2));
     CHECK((sd.rd_ready & 0xFFFF) == 1 && !memcmp(sd.slot[0] + 3, pimg[60], 512));
+    /* found again under a running read (the web page's writes gave up meanwhile): the read is served */
+    sd_start_stream(70, 1);
+    sdl_src_attach(&s, &c);
+    for (int it = 0; it < 10; it++) CHECK(sdl_src_poll(&s, &c, 2));
+    CHECK((sd.rd_ready & 0xFFFF) == 1 && !memcmp(sd.slot[0] + 3, pimg[70], 512));
+    sd_start_stream(80, 0xFFFFFFFFu);                    /* and inside a run: from the next block the Dreamcast takes */
+    for (int it = 0; it < 20; it++) sdl_src_poll(&s, &c, 2);
+    sd.rd_consumed = 2;
+    sdl_src_attach(&s, &c);
+    for (int it = 0; it < 20; it++) CHECK(sdl_src_poll(&s, &c, 2));
+    CHECK((uint16_t)((sd.rd_ready & 0xFFFF) - 2) >= 1 && !memcmp(sd.slot[2 % SD_SLOTS] + 3, pimg[82], 512));
+    sd_stop_stream();
     /* two in a row: gone */
     card.fail_reads = 2;
     sd_start_stream(61, 1);
@@ -293,6 +305,7 @@ int main(void) {
     CHECK(got == 20 && card.cmd18 == 1);
     sdl_src_detach(&s, &c);
     CHECK(!card.streaming);
+    sd_stop_stream();                                    /* the Dreamcast's CMD12 (attach serves a running read) */
     /* written blocks in a row: the Dreamcast is up to SD_WR_SLOTS ahead, the card gets one CMD25 */
     {
         memset(&card, 0, sizeof card); card.inserted = card.sdhc = card.v2 = true; card.latency = 10;
