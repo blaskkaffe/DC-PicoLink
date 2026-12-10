@@ -339,9 +339,15 @@ static inline void sdl_src_attach(sdl_src_t *s, sdl_card_t *c) {
 }
 
 /* returns false when the card stopped answering (the caller detaches it) */
-static inline bool sdl_src_poll(sdl_src_t *s, sdl_card_t *c, int max_blocks) {
-    /* a written block first: the Dreamcast waits (busy) until it is acknowledged */
+/* reads_only: the ESP32 holds the card for writing (sdlink_model.h): the Dreamcast's reads go on
+   between its blocks (KallistiOS gives a block ~70 ms, a save takes longer), its writes wait */
+#ifndef SDL_POLL_ATTR
+#define SDL_POLL_ATTR inline          /* the cable's debug build makes it small instead (it runs from RAM) */
+#endif
+static SDL_POLL_ATTR bool sdl_src_poll_ex(sdl_src_t *s, sdl_card_t *c, int max_blocks, bool reads_only) {
     uint32_t fl = sd.wr_flush;
+    if (reads_only) goto reads;
+    /* a written block first: the Dreamcast waits (busy) until it is acknowledged */
     if (s->wr_out) {
         bool stuck = false;
         if (sdl_write_busy_t(c, &stuck)) { sdl__pub(s, c); return true; }
@@ -377,6 +383,7 @@ static inline bool sdl_src_poll(sdl_src_t *s, sdl_card_t *c, int max_blocks) {
         if (sdl_write_busy_t(c, &stuck)) { sdl__pub(s, c); return true; }
         if (stuck) { sd.src_busy = 0; return false; }
     }
+reads:
     sdl__pub(s, c);
     uint32_t g = sd.rd_gen;
     if (g != s->gen) {
@@ -401,6 +408,7 @@ static inline bool sdl_src_poll(sdl_src_t *s, sdl_card_t *c, int max_blocks) {
     }
     return true;
 }
+static inline bool sdl_src_poll(sdl_src_t *s, sdl_card_t *c, int max_blocks) { return sdl_src_poll_ex(s, c, max_blocks, false); }
 
 static inline void sdl_src_detach(sdl_src_t *s, sdl_card_t *c) {
     sdl_stream_stop(c);

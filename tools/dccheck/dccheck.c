@@ -200,8 +200,13 @@ static void sd_checks(void) {
 static uint8_t isp_part[16384]; static int isp_size;
 static void isp_checks(void) {
     int start = 0, size = 0;
-    if (flashrom_info(FLASHROM_PT_BLOCK_1, &start, &size) != 0 || size <= 0 || size > (int)sizeof isp_part ||
-        flashrom_read(start, isp_part, size) != size) { isp_size = 0; result("isp", 'F', "the flash's settings could not be read"); return; }
+    int rv = flashrom_info(FLASHROM_PT_BLOCK_1, &start, &size);
+    isp_size = 0;
+    if (rv != 0 || size <= 0 || size > (int)sizeof isp_part) {
+        result("isp", 'F', "the flash's settings part was not found (info %d, size %d)", rv, size); return;
+    }
+    rv = flashrom_read(start, isp_part, size);        /* the BIOS answers 0 when it read (KallistiOS checks < 0 too) */
+    if (rv < 0) { result("isp", 'F', "the flash's settings could not be read (read %d)", rv); return; }
     isp_size = size;
     isp_all_t a; isp_read(isp_part, (size_t)size, &a);
     char t[120];

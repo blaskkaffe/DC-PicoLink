@@ -9,8 +9,10 @@
  * (SDLK_DC_WAITING), so browsing and copying from the page only slow down while it is busy.
  * Writing needs the card ('T' 1): one writer at a time, two FATs written at once would
  * corrupt it. The cable hands it over only when the Dreamcast has left it alone for
- * SDLK_DC_QUIET_US; while the ESP32 has it, the Dreamcast's requests wait (they are not
- * served, the card does not vanish) and the state says SDLK_DC_WANTS, so the ESP32 finishes
+ * SDLK_DC_QUIET_US; while the ESP32 has it, the Dreamcast's reads are still served between the
+ * ESP32's blocks (KallistiOS gives up on a block after ~70 ms: a traffic-log save in the middle
+ * of dccheck's SD test failed its reads, Dec 2026), its writes wait (busy; the card does not
+ * vanish) and the state says SDLK_DC_WANTS, so the ESP32 finishes
  * the file it is writing and gives the card back. It goes back by itself when the ESP32 is
  * silent for SDLK_IDLE_US (SDLK_WANT_IDLE_US while the Dreamcast waits).
  * The 'S' message carries the Dreamcast's write count: the ESP32 reads the FAT again after the
@@ -146,7 +148,7 @@ static inline void sdlk_cable_poll(sdlk_cable_t *z, uint32_t now) {
         return;
     }
     if (z->op == 'R') {
-        if (!z->taken && SDLK_DC_WAITING()) return;        /* the Dreamcast first: this block after its request */
+        if (SDLK_DC_WAITING()) return;                     /* the Dreamcast first: this block after its request (also while taken: its reads go on) */
         bool ok = SDLK_HAVE_CARD() && SDLK_READ(z->lba, z->left > 1, m + 7);
         m[0] = ok ? 'D' : 'E';
         if (!SDLK_SEND(m, ok ? 7 + 512 : 7)) return;   /* read again next time: no room */
@@ -157,6 +159,7 @@ static inline void sdlk_cable_poll(sdlk_cable_t *z, uint32_t now) {
     }
     /* 'W': write once, then answer (kept until the answer is queued) */
     if (z->op == 'W') {
+        if (SDLK_DC_WAITING()) return;                     /* a Dreamcast read waits: it first, this block right after */
         bool ok = z->taken && SDLK_WRITE(z->lba, z->wbuf);
         if (ok) z->writes++; else z->errors++;
         z->op = ok ? 'a' : 'E';

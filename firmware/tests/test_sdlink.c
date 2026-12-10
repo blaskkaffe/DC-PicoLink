@@ -208,6 +208,20 @@ int main(void) {
         CHECK(ze.got == 1 && card_reads == r0 + 1);
         ze.dst = NULL;
     }
+    /* taken: a Dreamcast read still comes first, the ESP32's write waits behind it (a traffic-log
+       save in the middle of dccheck's SD test failed its reads, Dec 2026) */
+    {
+        if (!zc.taken) { now_us += SDLK_DC_QUIET_US; dc_last = now_us - SDLK_DC_QUIET_US - 1; CHECK(take(true)); }
+        uint32_t w0 = card_writes; dc_waiting = true;
+        static uint8_t m[7 + 512]; m[0] = 'W'; m[1] = 0x78; m[2] = 0; m[3] = 9; m[4] = m[5] = m[6] = 0;
+        to_cable(m, sizeof m);
+        for (int i = 0; i < 2000; i++) { now_us += 50; sdlk_cable_poll(&zc, now_us); }
+        CHECK(card_writes == w0 && zc.op == 'W');                             /* nothing written while the Dreamcast waits */
+        dc_waiting = false;
+        for (int i = 0; i < 2000 && card_writes == w0; i++) { now_us += 50; sdlk_cable_poll(&zc, now_us); }
+        CHECK(card_writes == w0 + 1);
+        for (int i = 0; i < 200; i++) { now_us += 50; sdlk_cable_poll(&zc, now_us); }
+    }
     /* the Dreamcast's write count reaches the ESP32 (it reads the FAT again after one) */
     dc_writes = 0x1234;
     { uint8_t m[2] = { '?', ++ask }; to_cable(m, 2); pump(got_state); CHECK(ze.dcw == 0x1234 && (ze.state & SDLK_SHARE)); }

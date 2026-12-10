@@ -97,6 +97,9 @@ _Static_assert(PIN_SDC_CS < DC_PIN_BASE || PIN_SDC_CS > PIN_RTS, "the SD card's 
 #define SDL_SLOW()    spi_set_baudrate(SDC_SPI, 400000)
 #define SDL_FAST()    spi_set_baudrate(SDC_SPI, DC_SDC_HZ)
 #define SDL_NOW_US()  time_us_32()
+#if DC_DIAG
+#define SDL_POLL_ATTR __attribute__((noinline, optimize("Os")))   /* the debug build runs from RAM and is near full */
+#endif
 #include "sdcard_model.h"
 
 /* ---- configuration ---------------------------------------------------- */
@@ -1155,17 +1158,19 @@ static int sdlk_bad;                                 /* failed block requests in
 static void sdlk_take(void) {
     sdl_stream_stop(&sdcard);
     esp_owns = true;
-    status("SD card: the web page writes to the card; the Dreamcast's requests wait until it is done");
+    status("SD card: the web page writes to the card; the Dreamcast's reads go on, its writes wait until it is done");
 }
 static void sdlk_give_back(void) {
     esp_owns = false;
     if (sdc_attached && !sd.present) sdl_src_attach(&sdsrc, &sdcard);
     status("SD card: the web page is done writing; the Dreamcast goes on");
 }
+/* one copy of the slot card's server (the debug build runs from RAM and is near full) */
+static bool __attribute__((noinline)) src_poll(bool reads_only) { return sdl_src_poll_ex(&sdsrc, &sdcard, reads_only ? 1 : 2, reads_only); }
 /* the Dreamcast waits for something from the slot card right now: its blocks come first */
 static bool sd_dc_waiting(void) {
-    if (!sdc_attached || esp_owns) return false;
-    if (sd.wr_seq != sdsrc.wr_sent || sdsrc.wr_out) return true;              /* a written block to put on the card */
+    if (!sdc_attached) return false;
+    if (!esp_owns && (sd.wr_seq != sdsrc.wr_sent || sdsrc.wr_out)) return true;   /* a written block to put on the card (not while the ESP32 writes) */
     if (sd.rd_gen != sdsrc.gen) return true;                                  /* a new read */
     if (!sdsrc.count) return false;
     uint32_t lim = sd.rd_consumed + SD_SLOTS;
@@ -1213,7 +1218,10 @@ static void sdcard_task(void) {
         static uint32_t g0, w0;
         if (sd.rd_gen != g0 || sd.wr_seq != w0) { g0 = sd.rd_gen; w0 = sd.wr_seq; dc_sd_last = now; }
     }
-    if (esp_owns) return;                            /* the web page has it (sdlk_cable_poll) */
+    if (esp_owns) {                                  /* the web page writes (sdlk_cable_poll): the Dreamcast's reads go on between its blocks */
+        if (sdc_attached) src_poll(true);
+        return;
+    }
     if (!sdc_attached) {
         static bool tried;                           /* always once at start; then not while serial runs (a search costs a few ms) */
         if (tried && ((int32_t)(now - next_try) < 0 || seen_mode == MODE_SERIAL)) return;
@@ -1233,7 +1241,7 @@ static void sdcard_task(void) {
                (unsigned long)(sdcard.blocks / 2048u), sdcard.sdhc ? "SDHC/SDXC" : "SD (byte addressed)");
         return;
     }
-    if (!sdl_src_poll(&sdsrc, &sdcard, 2)) {
+    if (!src_poll(false)) {
         sdl_src_detach(&sdsrc, &sdcard);
         sdc_attached = false;
         next_try = now + 1000000u;
