@@ -31,6 +31,7 @@
 #include "pico/stdlib.h"
 #include "pico/bootrom.h"
 #include "pico/unique_id.h"
+#include "hardware/structs/psm.h"
 #include "hardware/pio.h"
 #include "hardware/dma.h"
 #include "hardware/clocks.h"
@@ -1402,6 +1403,10 @@ static void __not_in_flash_func(fw_copy_and_restart)(void) {
     (void)save_and_disable_interrupts();
     fwup_copy(&fw_flash, &fwc, fw_buf);  /* checked inside; tried three times */
     watchdog_hw->scratch[4] = 0;         /* a normal start from flash, not the USB bootloader */
+    /* what the watchdog resets: everything but the oscillators, as watchdog_reboot() sets it. Left
+       at its power-on value (nothing) the trigger reset no part of the chip: the old program's
+       core0 stayed in the loop below and the cable came back only after a power cycle. */
+    psm_hw->wdsel = PSM_WDSEL_BITS & ~(PSM_WDSEL_ROSC_BITS | PSM_WDSEL_XOSC_BITS);
     watchdog_hw->ctrl = WATCHDOG_CTRL_TRIGGER_BITS;
     for (;;) __asm volatile("nop");
 }
