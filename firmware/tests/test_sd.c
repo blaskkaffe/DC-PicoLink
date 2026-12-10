@@ -322,6 +322,21 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 200; i++) core0();
         r = sd_read_blocks(300, 4, buf);
         assert(r == 0 && !memcmp(buf, img[300], 4 * 512));
+        /* busy after writes is measured (KallistiOS fails a command after 500 ms of busy) */
+        printf("busy after writes: longest %u us, %u over 400 ms\n", sd.busy_max_us, sd.busy_long);
+        assert(sd.busy_max_us > 0 && sd.busy_max_us < SD_BUSY_LONG_US && !sd.busy_long);
+        pi_latency = 0;
+        for (int i = 0; i < 200; i++) core0();
+        pi_latency = 30000; pi_clock = 0;
+        for (int i = 0; i < 512; i++) ref[i] = (uint8_t)i;
+        r = sd_write_blocks(400, 1, ref);
+        assert(r == 0);
+        r = sd_read_blocks(400, 1, buf);            /* waits out the busy phase first */
+        if (r || memcmp(buf, ref, 512)) printf("read after slow write: r %d, data %s, img %s\n", r, memcmp(buf, ref, 512) ? "differs" : "same", memcmp(img[400], ref, 512) ? "old" : "new");
+        assert(r == 0 && !memcmp(buf, ref, 512));
+        printf("a write the card took 30 ms for -> %d; busy longest %u us\n", r, sd.busy_max_us);
+        assert(r == 0 && sd.busy_max_us >= 29000 && !sd.busy_long);
+        pi_latency = 0;
     }
     printf("OK: %d rounds of KOS reads/writes (1..40 blocks, Pi latency 0..400 byte-times), %ld SPI bytes\n",
            rounds, bytes_clocked);

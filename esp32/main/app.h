@@ -44,6 +44,7 @@ void tracelog_start(void);
 void tracelog_serial(bool modem, bool from_dc, const uint8_t *p, size_t n);
 void tracelog_eth(bool bba, bool from_dc, const uint8_t *p, size_t n);
 void tracelog_session_end(void);
+int64_t dc_sd_seen_us(void);                           /* leds.c: when the Dreamcast last used the slot card (0 = not since the start) */
 void tracelog_register(void *httpd_handle);
 /* cablefw.c: the cable's firmware over the link (any link, no USB or BOOTSEL); the cable must say fwup */
 bool cablefw_link_ok(void);

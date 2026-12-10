@@ -9,9 +9,12 @@
  *   wired.c     frames on the wired port when it is the BBA socket
  * The ring is in PSRAM when there is some (1 MiB), else 48 KiB of internal memory.
  *
- * To the SD card: a file per start of the log, folder DCPLINK, appended to when a call or
- * session ends and whenever half the ring is new, at most every 10 s, and when asked on the page.
- * The card is taken as the page takes it for an upload (sdfs.c): the Dreamcast first.
+ * To the SD card: a file per start of the log, folder DCPLINK. On its own only when the Dreamcast
+ * has not used the card for 10 minutes (or is switched off, when the box still has power): a
+ * program running on it may have the card's file system open and cannot see the box add a file
+ * (dccheck's readback broke when the log was saved in the middle of its SD tests, 2026-12-09).
+ * Games do not use the card, so a game session gets saved; "Save to the SD card now" on the page
+ * writes at once. The card is taken as the page takes it for an upload (sdfs.c): the Dreamcast first.
  */
 #include <string.h>
 #include <stdio.h>
@@ -29,7 +32,8 @@
 
 #define RING_PSRAM   (1024u * 1024u)
 #define RING_INTERNAL (48u * 1024u)
-#define SD_EVERY_US  (10LL * 1000000)
+#define SD_EVERY_US  (60LL * 1000000)
+#define SD_QUIET_US  (600LL * 1000000)   /* the Dreamcast left the card alone this long: no program of it has it open */
 #define SD_RETRY_US  (30LL * 1000000)
 #define SD_FOLDER    "DCPLINK"
 
@@ -121,6 +125,17 @@ void tracelog_session_end(void) {
     session_end = true;
 }
 
+/* the Dreamcast switched off (the cable's link.mode offline) for at least ms */
+static bool dc_off_for(uint32_t ms) {
+    static int64_t since;
+    char ci[512]; link_cable_info(ci, sizeof ci);
+    bool off = link_is_up() && strstr(ci, "link.mode offline");
+    int64_t now = esp_timer_get_time();
+    if (!off) { since = 0; return false; }
+    if (!since) since = now;
+    return now - since >= (int64_t)ms * 1000;
+}
+
 /* one record copied out (data at most TL_SNAP bytes) */
 static bool next_rec(tl_cur_t *c, tl_rec_t *r, uint8_t *data, uint64_t now) {
     taskENTER_CRITICAL(&mx);
@@ -210,9 +225,11 @@ static void task(void *a) {
         taskEXIT_CRITICAL(&mx);
         if (!any) { session_end = save_now = false; continue; }
         const char *why = NULL;
+        bool off = dc_off_for(5000);
         if (save_now) why = "asked on the page";
-        else if (session_end) why = "a call or session ended";
-        else if (newer > ring_cap / 2 && now - sd_last_us > SD_EVERY_US) why = "the log is half full";
+        else if (off && (session_end || newer > 0)) why = "the Dreamcast is switched off";
+        else if ((session_end || newer > ring_cap / 2) && now - dc_sd_seen_us() > SD_QUIET_US && now - sd_last_us > SD_EVERY_US)
+            why = session_end ? "a call or session ended" : "the log is half full";
         if (!why) continue;
         session_end = save_now = false;
         sd_save(why);

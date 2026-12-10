@@ -53,7 +53,14 @@ static volatile uint32_t sd_count;                /* the cable's SD activity (LI
 static volatile int64_t update_mark_us = -10000000;
 
 void leds_update_mark(void) { update_mark_us = esp_timer_get_time(); }
-void leds_from_cable(const uint8_t *p, size_t n) { uint32_t c; if (led_unpack_sd(p, n, &c)) sd_count = c; }
+static volatile int64_t sd_seen_us;          /* the Dreamcast last used the slot card (traffic log: when the box may write it) */
+void leds_from_cable(const uint8_t *p, size_t n) {
+    uint32_t c;
+    if (!led_unpack_sd(p, n, &c)) return;
+    if (c != sd_count) sd_seen_us = esp_timer_get_time();
+    sd_count = c;
+}
+int64_t dc_sd_seen_us(void) { return sd_seen_us; }
 
 /* Fault 2 (no link to the cable) only on a box that has had a cable: the ESP32 alone (USB modem,
    BBA socket) has none and must not blink red for it. Remembered in NVS from the first link. */

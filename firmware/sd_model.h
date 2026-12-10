@@ -72,8 +72,12 @@ typedef struct {
     volatile uint32_t gave_up;          /* the Dreamcast stopped waiting (new command or CS high) after over SD_WAIT_LONG_US */
     volatile uint32_t gave_up_max_us;
     volatile uint32_t reinits;          /* CMD0 after the card was set up: KallistiOS starts over after a failed read or write */
+    volatile uint32_t reinit_rd, reinit_wr; /* of those: the last data command before was a read / a write */
+    volatile uint32_t busy_max_us;      /* the longest busy after a write (KallistiOS waits 500 ms for ready, then fails the command) */
+    volatile uint32_t busy_long;        /* busy phases over SD_BUSY_LONG_US */
 } sd_shared_t;
 #define SD_WAIT_LONG_US 40000u
+#define SD_BUSY_LONG_US 400000u
 
 extern sd_shared_t sd;
 static inline uint8_t *sd_wr_data(uint32_t s) { return sd.wr_ring[(s - 1u) % SD_WR_SLOTS]; }
@@ -108,8 +112,10 @@ enum { SDS_CMD, SDS_WR_TOKEN, SDS_WR_DATA };
 
 typedef struct {
     uint8_t  state, n, idle, app, multi, busy, rd_active, rd_dma;
+    uint8_t  last_op;               /* 'r' / 'w': the last data command since CMD0 (which kind failed, when KallistiOS starts over) */
     uint8_t  hold;                  /* busy until every written block is on the card and the card settled (not just room in the ring) */
     uint32_t wait_t;                /* SD_NOW_US()|1 since the Dreamcast waits for the next read block; 0 = not waiting */
+    uint32_t busy_t;                /* SD_NOW_US()|1 since the busy phase began; 0 = none measured */
     uint8_t  cmd[6];
     uint32_t wr_lba, rd_sent, rd_count;
     uint16_t wr_idx;
@@ -199,7 +205,12 @@ static inline void sd_exec(void) {
 
     switch (cmd) {
     case 0:                                         /* GO_IDLE_STATE */
-        if (!sdc.idle) sd.reinits++;
+        if (!sdc.idle) {
+            sd.reinits++;
+            if (sdc.last_op == 'r') sd.reinit_rd++;
+            else if (sdc.last_op == 'w') sd.reinit_wr++;
+        }
+        sdc.last_op = 0;
         sd_frame_end();
         SD_FLUSH();
         sdc.idle = 1;
@@ -246,12 +257,14 @@ static inline void sd_exec(void) {
         if (sdc.idle || !sd.present) { SD_PUSH(r1 | ILLEGAL); return; }
         if (arg >= sd.blocks) { SD_PUSH(0x40); return; }    /* parameter error */
         SD_PUSH(0x00);
+        sdc.last_op = 'r';
         sd_start_stream(arg, cmd == 17 ? 1u : 0xFFFFFFFFu);
         return;
     case 24: case 25:                               /* WRITE_BLOCK / MULTIPLE */
         if (sdc.idle || !sd.present) { SD_PUSH(r1 | ILLEGAL); return; }
         if (arg >= sd.blocks) { SD_PUSH(0x40); return; }
         SD_PUSH(0x00);
+        sdc.last_op = 'w';
         sdc.wr_lba = arg;
         sdc.multi = cmd == 25;
         sdc.state = SDS_WR_TOKEN;
@@ -297,6 +310,7 @@ static inline void sd_rx(uint8_t b) {
             sdc.wr_resp[513] = ok ? 0x05 : 0x0D;
             sdc.wr_idx = 0;
             sdc.busy = 1;
+            sdc.busy_t = SD_NOW_US() | 1u;
             SD_FILL(0x00);                          /* used once the stream is done */
             SD_DMA(sdc.wr_resp, 514);
             sdc.state = SDS_WR_DATA;
@@ -306,6 +320,7 @@ static inline void sd_rx(uint8_t b) {
                                                        right after a run failed while blocks still waited) */
             sdc.state = SDS_CMD;
             sdc.busy = 1; sdc.hold = 1;
+            sdc.busy_t = SD_NOW_US() | 1u;
             sd.wr_flush++;
             SD_FILL(0x00);
             return;
@@ -324,9 +339,18 @@ static inline void sd_rx(uint8_t b) {
 
 /* Call often: streams fetched blocks, ends busy once the Pi confirmed a write. */
 static inline void sd_poll(void) {
-    if (sdc.busy && (sdc.hold ? sd.wr_ack == sd.wr_seq && !sd.src_busy : sd_wr_room())) {
+    if (sdc.busy && sdc.state != SDS_WR_DATA &&     /* not while the block still comes in: CMD24 sets hold only at its end
+                                                       (busy ended at once before, so a read right after a write could wait
+                                                       for the write and the read together) */
+        (sdc.hold ? sd.wr_ack == sd.wr_seq && !sd.src_busy : sd_wr_room())) {
         sdc.busy = 0; sdc.hold = 0;
         SD_FILL(0xFF);
+        if (sdc.busy_t) {
+            uint32_t d = SD_NOW_US() - (sdc.busy_t & ~1u);
+            sdc.busy_t = 0;
+            if (d > sd.busy_max_us) sd.busy_max_us = d;
+            if (d > SD_BUSY_LONG_US) sd.busy_long++;
+        }
     }
     if (!sdc.rd_active || SD_DMA_BUSY()) return;
     if (sdc.rd_dma) {                               /* previous block fully queued */
