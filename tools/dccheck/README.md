@@ -35,7 +35,7 @@ after a reset, test it first after a reset to compare. The page keeps the last r
 | `sd.fat` / `sd.write` / `sd.readback` / `sd.delete` | FAT mounted read-write; 256 KB file written, read back and compared, removed |
 | `sd.shared` | by hand (press **X** when asked): 60 s of the Dreamcast reading the card (4 s on, 6 s quiet) while you list, download and upload on the page; errors and the slowest read. Writes from the page go in during the quiet parts. KallistiOS caches the folder, so "root changed" may stay 0 even when the page added a file: that is the Dreamcast's view, not an error |
 | `ser.at` | serial path: `AT` → `OK` from the box's modem stub at 115200, 57600, 230400 and 115200 again: the cable following the Dreamcast's rate, and how long it took |
-| `ser.dial` / `ppp.connect` | `ATDT555` → `CONNECT`, then a PPP call |
+| `ser.dial` / `ppp.connect` | `ATDT1111111` → `CONNECT`, then a PPP call |
 | `modem.dial` | the Dreamcast's modem dialling the box's USB modem (fails without a USB modem on the box and a line between them) |
 | `w5500.found` / `bba.found` / `dhcp` | the adapter answers; an address from the box |
 | `net.addr` | the address, gateway and DNS the Dreamcast got (192.168.98.x = the Dreamcast network, which the box maps to a home address when it has one) |

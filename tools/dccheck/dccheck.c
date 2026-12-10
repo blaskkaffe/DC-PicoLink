@@ -505,12 +505,17 @@ static bool path_serial(void) {
     for (unsigned i = 0; i < sizeof rates / sizeof rates[0]; i++) any |= at_rate(rates[i]);
     if (!any) { result("ser.dial", 'S', "the box never answered AT: is PPP over the cable on (page), the cable linked?"); return false; }
     char got[96];
-    int d = at("ATDT555", "CONNECT", 10000, got, sizeof got);
+    int d = at("ATDT1111111", "CONNECT", 10000, got, sizeof got);
     result("ser.dial", d == 1 ? 'P' : 'F', "%.60s", got[0] ? got : "no answer");
     if (d != 1) return false;
-    ppp_init();
+    /* each step on the screen: the last field run stopped somewhere after CONNECT with the
+       Dreamcast sending nothing at all */
+    show(C_DIM, "ppp: starting (libppp)");
+    int pi = ppp_init();
+    if (pi < 0) show(C_WARN, "ppp: ppp_init says %d (already started?)", pi);
     if (ppp_scif_init(115200) < 0) { result("ppp", 'F', "ppp_scif_init failed"); return false; }
     ppp_set_login("dream", "cast");
+    show(C_DIM, "ppp: calling (the box should see an LCP request within a second; up to ~30 s)");
     uint64_t t0 = ms();
     int c = ppp_connect();
     result("ppp.connect", c == 0 ? 'P' : 'F', "%s after %lu ms", c == 0 ? "up" : "failed", (unsigned long)(ms() - t0));
