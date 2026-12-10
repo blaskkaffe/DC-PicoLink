@@ -431,10 +431,18 @@ of yours. It is off until you tick **On**, and nothing in it runs while the Drea
   * **WebDAV** (Nextcloud, ownCloud, Koofr, a NAS): the WebDAV address of your files (Nextcloud:
     `https://<server>/remote.php/dav/files/<user>/`), user name and password (an app password
     where the service has them).
-  * **Google Drive**: make your own OAuth client in the Google Cloud console (APIs & Services:
-    switch on the Google Drive API; Credentials: OAuth client ID of the type *TVs and Limited
-    Input devices*), type its ID and secret in, **Save**, then **Sign in**: open the address shown
-    on another device and type in the code. The box can see only the files it made.
+  * **Google Drive**: Google wants a sign-in client of your own, made once (free, about 5
+    minutes). The card's **Google sign-in client** section has the steps with links to the right
+    pages of the Google Cloud console: create a project, turn on the Google Drive API, set up the
+    Google Auth Platform (External, yourself as test user), create a client of the type *TVs and
+    Limited Input devices*, and copy its ID and secret into the card. Then **Sign in with Google**:
+    the card shows a code and a button that opens google.com/device; type the code in there and
+    allow it. The box can see only the files it made.
+    * A client left "in testing" keeps a sign-in for 7 days only; the card then says to sign in
+      again. To keep it, publish the client (Google Auth Platform, Audience: Publish app). Google
+      asks for a home page and a privacy policy for that: the project's README and
+      [PRIVACY.md](PRIVACY.md) can be used. `drive.file` is a non-sensitive permission, so no
+      review by Google is needed.
 
 ## When something doesn't work
 

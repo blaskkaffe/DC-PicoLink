@@ -28,7 +28,6 @@
 #define CHECK_EVERY_US (6LL * 3600 * 1000000)
 #define FIRST_CHECK_US (60LL * 1000000)
 #define JSON_MAX      (96 * 1024)
-#define UF2_MAX       (600 * 1024)
 
 static upd_offer_t offer;
 static bool have;
@@ -130,6 +129,11 @@ static void ota_sink(const uint8_t *p, size_t n) {
     if ((ota.off >> 18) != (off >> 18)) set_busy("ESP32: %u KB downloaded...", (unsigned)(ota.off >> 10));
 }
 
+static bool cab_ok;
+static void cable_sink(const uint8_t *p, size_t n) {
+    if (cab_ok) cab_ok = cablefw_feed(p, n, dl.n == 0);
+}
+
 static bool update_esp(void) {
     memset(&ota, 0, sizeof ota);
     ota.to = esp_ota_get_next_update_partition(NULL);
@@ -157,21 +161,21 @@ static void update_cable(const char *ver, const char *url) {
         say_line("update: %s", err); busy[0] = 0; return;
     }
     if (!strcmp(cv, ver)) { busy[0] = 0; return; }
-    uint8_t *b = ext_alloc(UF2_MAX);
-    if (!b) { snprintf(err, sizeof err, "cable: no memory for the file"); busy[0] = 0; return; }
+    /* the download goes straight into cablefw's image (no copy of the whole .uf2 first: with the
+       traffic log's 1 MB and the rest, 600 KB more was too much: "no memory for the image") */
     say_line("update: downloading the cable firmware %s", ver);
     set_busy("cable: downloading %s...", ver);
-    dl = (dl_t){ .b = b, .cap = UF2_MAX };
+    cab_ok = true;
+    dl = (dl_t){ .sink = cable_sink };
     int code = get(url, 60000);
-    if (code != 200 || dl.over || !dl.n) {
-        snprintf(err, sizeof err, "cable: the download failed (%d)", code); say_line("update: %s", err);
-        free(b); busy[0] = 0; return;
+    if (code != 200 || !dl.n || !cab_ok) {
+        const char *m = cablefw_end(false);
+        if (cab_ok) snprintf(err, sizeof err, "cable: the download failed (%d)", code); else snprintf(err, sizeof err, "%.250s", m);
+        say_line("update: %s", err);
+        busy[0] = 0; return;
     }
     set_busy("cable: writing %u KB over the link (keep the power on)...", (unsigned)(dl.n >> 10));
-    bool ok = true;
-    for (size_t i = 0; i < dl.n && ok; i += 2048) ok = cablefw_feed(b + i, dl.n - i < 2048 ? dl.n - i : 2048, i == 0);
     const char *m = cablefw_end(true);
-    free(b);
     cable_ver(cv, sizeof cv);
     if (strcmp(cv, ver)) snprintf(err, sizeof err, "%.250s", m);
     else err[0] = 0;

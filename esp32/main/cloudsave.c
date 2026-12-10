@@ -299,7 +299,12 @@ static int g_token(void) {
     int c = http(HTTP_METHOD_POST, GD_TOKEN_URL, h, 1, body, strlen(body), NULL, 0, NULL, 0, lbuf, LBUF - 1, &got);
     strcpy(gtok->refresh, g_ref);
     int r = gd_parse_token((const char *)lbuf, got, gtok);
-    if (c != 200 || r != GD_TOK_OK) { snprintf(last_err, sizeof last_err, "Google: the sign-in was refused (%d %.40s): sign in again", c, gtok->error); return -1; }
+    if (c != 200 || r != GD_TOK_OK) {
+        if (!strcmp(gtok->error, "invalid_grant"))      /* a client still "in testing" keeps a sign-in 7 days */
+            snprintf(last_err, sizeof last_err, "Google: the sign-in ran out: sign in again (a client in testing keeps it 7 days; publish it to keep it)");
+        else snprintf(last_err, sizeof last_err, "Google: the sign-in was refused (%d %.40s): sign in again", c, gtok->error);
+        return -1;
+    }
     g_tok_until = now + (int64_t)(gtok->expires - 60) * 1000000;
     snprintf(bearer, 2100, "Bearer %s", gtok->access);
     return 0;

@@ -58,14 +58,21 @@ void cablefw_from_cable(const uint8_t *p, size_t n) {
 }
 
 /* the upload in pieces; first == true for the first piece */
+static size_t size_hint;
+void cablefw_size_hint(size_t uf2_bytes) { size_hint = uf2_bytes; }
+
 bool cablefw_feed(const uint8_t *p, size_t n, bool first) {
     if (first) {
         free(im.img);
         memset(&im, 0, sizeof im);
         bn = 0; on = true;
+        /* a .uf2 carries 256 bytes of program per 512-byte block: with its size known, only that much */
         im.cap = FWUP_MAX;
+        if (size_hint) { size_t c = ((size_hint / 2 + 8192) + 4095) & ~(size_t)4095; if (c < im.cap) im.cap = (uint32_t)c; }
+        size_hint = 0;
         im.img = heap_caps_malloc(im.cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!im.img) im.img = malloc(im.cap = 256 * 1024);
+        if (!im.img && im.cap > 256 * 1024) im.img = malloc(im.cap = 256 * 1024);
+        if (!im.img) im.img = malloc(im.cap);
         if (!im.img) { im.bad = true; snprintf(im.err, sizeof im.err, "no memory for the image"); return false; }
         cable_version(version_before, sizeof version_before);
     }

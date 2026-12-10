@@ -108,8 +108,12 @@ static const char PAGE[] =
 "<div class=act><input type=file id=svf multiple accept='.dci,.vms,.vmi' class=grow><button type=button id=svu class=sec>Add saves</button></div><p class=hint>A .DCI file, or a .VMS with its .VMI.</p>"
 "<h3>Cloud</h3><label class=fld><span>Service</span><select id=svk><option value=0>none<option value=1>WebDAV (Nextcloud, a NAS, ...)<option value=2>Google Drive</select></label>"
 "<div id=svd style=display:none><label class=fld><span>WebDAV address</span><input id=sdu1 placeholder='https://cloud.example.com/remote.php/dav/files/me/'></label><label class=fld><span>User name</span><input id=sdu2 autocomplete=off></label><label class=fld><span>Password</span><input id=sdu3 type=password placeholder='(kept)' autocomplete=new-password></label></div>"
-"<div id=svg style=display:none><p class=hint>Your own Google Cloud OAuth client (type: TVs and Limited Input devices) with the Google Drive API on. The box sees only the files it makes.</p><label class=fld><span>Client ID</span><input id=sgi></label><label class=fld><span>Client secret</span><input id=sgs type=password placeholder='(kept)' autocomplete=new-password></label>"
-"<div class=act><button type=button id=sgo class=sec>Sign in</button><button type=button id=sgx class=sec>Sign out</button></div><pre id=sgc class=box></pre></div>"
+"<div id=svg style=display:none><details id=sgd><summary>Google sign-in client (made once)</summary><p class=hint style=margin-top:8px>Google asks every app for a sign-in client of its own. Make one once in the Google Cloud console, free, about 5 minutes:</p>"
+"<ol class=hint style='margin:4px 0 8px;padding-left:20px'><li><a href=https://console.cloud.google.com/projectcreate target=_blank rel=noopener>Create a project</a> (any name).</li><li><a href=https://console.cloud.google.com/apis/library/drive.googleapis.com target=_blank rel=noopener>Turn on the Google Drive API</a>.</li><li><a href=https://console.cloud.google.com/auth/overview target=_blank rel=noopener>Google Auth Platform</a>: Get started, External, your e-mail; under Audience, add yourself as a test user.</li><li><a href=https://console.cloud.google.com/auth/clients target=_blank rel=noopener>Clients</a>: Create client, type TVs and Limited Input devices. Copy its ID and secret here.</li></ol>"
+"<label class=fld><span>Client ID</span><input id=sgi autocomplete=off></label><label class=fld><span>Client secret</span><input id=sgs type=password placeholder='(kept)' autocomplete=new-password></label></details>"
+"<div class=act><button type=button id=sgo>Sign in with Google</button><button type=button id=sgx class=sec>Sign out</button></div>"
+"<div id=sgw class=box style=display:none><div class=m>On your phone or computer, open the Google page and type in this code:</div><div id=sgcode style='font:600 28px ui-monospace,monospace;letter-spacing:.08em;margin:8px 0'></div>"
+"<div class=act style=margin-top:0><a id=sgu class=btn target=_blank rel=noopener href=https://www.google.com/device>Open google.com/device</a><button type=button id=sgcp class=sec>Copy code</button></div><p class=hint style='margin:8px 0 0'>Then allow DC-PicoLink to see the files it makes. This page notices by itself.</p></div><pre id=sgc class=box></pre></div>"
 "<div class=act><button type=button id=svv>Save</button><button type=button id=svn class=sec>Sync now</button></div><pre id=svm class='box m'></pre></div></div>"
 "</main>"
 "<dialog id=dwf><div class=dh><h2>Wi-Fi</h2><button type=button class=sec data-x=dwf>Close</button></div><pre id=wf class='box m'></pre><form id=wfm><div class=act><input id=ws placeholder='Home network name' class=grow>"
@@ -175,7 +179,8 @@ static const char PAGE[] =
 "const s=j.stats;let t=s?s.games+' games, '+s.saves+' saves: '+Math.round(s.raw/1024)+' KB kept in '+Math.round(s.live/1024)+' of '+Math.round(s.cap/1024)+' KB':'the store is not open yet';"
 "t+='\\n'+(j.svc?'cloud: '+(j.state||'not synced yet')+(j.ago>=0?', last sync '+j.ago+' s ago':'')+'; up '+j.up+', down '+j.down+(j.conflicts?', changed on both sides '+j.conflicts:''):'cloud: none');"
 "if(j.busy)t+='\\nwaiting: the Dreamcast is online';if(j.err)t+='\\n'+j.err;$('svs').textContent=t;"
-"$('sgc').textContent=j.gcode?'Open '+j.gurl+' and type in '+j.gcode:(j.gsigned?'signed in':'');"
+"$('sgw').style.display=j.gcode?'':'none';if(j.gcode){$('sgcode').textContent=j.gcode;$('sgu').href=j.gurl||'https://www.google.com/device'}"
+"$('sgc').textContent=j.gsigned&&!j.gcode?'Signed in to Google Drive.':'';if(!svE&&!$('sgd').dataset.t){$('sgd').open=!j.gid;$('sgd').dataset.t=1}"
 "const L=$('svl');L.textContent='';(j.list||[]).forEach(v=>{const r=document.createElement('div');r.className='fr';"
 "const n=document.createElement('span');n.style.flex='1';n.textContent=v.key+(v.desc?' - '+v.desc:'');"
 "const m=document.createElement('span');m.className='m';m.textContent='v'+v.ver+(v.n>1?' ('+v.n+' kept)':'')+(v.synced?', in the cloud':'');"
@@ -186,10 +191,11 @@ static const char PAGE[] =
 "$('svo').onchange=()=>svP('op=cfg','on='+($('svo').checked?1:0));"
 "$('svk').onchange=()=>{svE=true;svD()};['sdu1','sdu2','sdu3','sgi','sgs'].forEach(i=>$(i).oninput=()=>{svE=true});"
 "$('svv').onclick=()=>{const e=encodeURIComponent;svE=false;svP('op=cfg','svc='+$('svk').value+'&url='+e($('sdu1').value)+'&user='+e($('sdu2').value)+'&pass='+e($('sdu3').value)+'&gid='+e($('sgi').value)+'&gsec='+e($('sgs').value));$('sdu3').value='';$('sgs').value=''};"
-"$('svn').onclick=()=>svP('op=sync');$('sgo').onclick=()=>svP('op=gsignin');$('sgx').onclick=()=>svP('op=gsignout');"
+"$('svn').onclick=()=>svP('op=sync');$('sgo').onclick=()=>{const e=encodeURIComponent;svE=false;$('svk').value='2';svP('op=cfg','svc=2&gid='+e($('sgi').value)+'&gsec='+e($('sgs').value)).then(()=>{$('sgs').value='';return svP('op=gsignin')})};$('sgx').onclick=()=>svP('op=gsignout');"
 "$('svu').onclick=async()=>{const fs=[...$('svf').files],vm={};for(const f of fs)if(/\\.vmi$/i.test(f.name)){const b=new Uint8Array(await f.arrayBuffer());vm[f.name.slice(0,-4).toUpperCase()]=[...b].map(x=>x.toString(16).padStart(2,'0')).join('')}"
 "for(const f of fs){if(/\\.vmi$/i.test(f.name))continue;let q='op=put&name='+encodeURIComponent(f.name);const h=vm[f.name.replace(/\\.[^.]*$/,'').toUpperCase()];if(h)q+='&vmi='+h;await svP(q,f)}};"
-"svF();setInterval(()=>{if(svS&&svS.on)svF()},5000);"
+"$('sgcp').onclick=()=>{const c=$('sgcode').textContent;const done=()=>{$('sgcp').textContent='Copied'};if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(c).then(done);else{const t=document.createElement('textarea');t.value=c;document.body.appendChild(t);t.select();try{document.execCommand('copy');done()}catch(x){}t.remove()}};"
+"let svT=0;svF();setInterval(()=>{svT++;if(svS&&svS.on&&(svS.gcode||svT%3==0))svF()},2000);"
 "tick();sdst();dcrl();</script></body></html>";
 
 static esp_err_t page(httpd_req_t *r) {
@@ -384,6 +390,7 @@ static esp_err_t post_cable_update(httpd_req_t *r, uint8_t *b, int k) {
     if (update_busy()) return httpd_resp_sendstr(r, "cable update: an online update is running; try again when it is done");
     bool via_link = cablefw_link_ok();
     bool (*feed)(const uint8_t *, size_t, bool) = via_link ? cablefw_feed : cableflash_feed;
+    if (via_link) cablefw_size_hint(total);
     bool ok = feed(b, (size_t)k, true);
     while (ok && got < total) {
         int n = httpd_req_recv(r, (char *)b, total - got < 2048 ? total - got : 2048);
