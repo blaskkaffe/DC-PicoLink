@@ -30,6 +30,15 @@
   cable's USB (all Dreamcast traffic over the link, a log port in every mode); per-game
   connection choice from the game information openMenu sends over serial.
 
+## 1c. Save backups (in testing, secondary to the rest)
+
+* Written and host-tested, **not on hardware yet** (card *Save backups (testing)* on the page, off
+  by default): VMU saves in the ESP32's free 896 KB of flash, compressed and deduplicated
+  (`savestore_model.h`), copied to WebDAV or Google Drive (`cloudsync_model.h`, `cloudsave.c`).
+  Saves get in from the page (.DCI, .VMS + .VMI) for now.
+* Next: real numbers with real saves (compression, how many fit); openMenu's serial VMU backups
+  into the store (openMenu on hold); restore before a game starts; Dropbox; encryption by passphrase.
+
 ## 2. SD card on a physical slot
 
 * Written (sdcard_model.h, not on hardware yet): a card on SPI1 (GP26/27/28, CS GP9, or GP14 on

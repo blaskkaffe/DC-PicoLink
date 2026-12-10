@@ -414,6 +414,26 @@ Both boards' lights show the same thing at the same time.
 | 2 | the two boards don't hear each other | check the link wires; flash both from the same release |
 | 3 | the link between them is damaged | shorter wires, better solder joints |
 
+## Save backups (in testing)
+
+The card **Save backups (testing)** at the bottom of the page keeps VMU saves in the ESP32's
+flash (compressed: a new version of a save costs only the blocks that changed; the newest 5
+versions of each are kept, the oldest saves go when it is full) and copies them to a cloud folder
+of yours. It is off until you tick **On**, and nothing in it runs while the Dreamcast is online.
+
+* **Add saves**: a `.DCI` file, or a `.VMS` with its `.VMI`. Each save can be downloaded as `.DCI`.
+* **Cloud**, folder `DC-PicoLink saves` with one folder per save: the newest as `.VMS` + `.VMI`
+  (other tools read those), every version as `vNNNN.DCI`, and `state.txt`. The box checks every
+  15 minutes and on **Sync now**. A save changed both here and in the cloud is kept twice: the
+  cloud's copy gets `~C` after its name.
+  * **WebDAV** (Nextcloud, ownCloud, Koofr, a NAS): the WebDAV address of your files (Nextcloud:
+    `https://<server>/remote.php/dav/files/<user>/`), user name and password (an app password
+    where the service has them).
+  * **Google Drive**: make your own OAuth client in the Google Cloud console (APIs & Services:
+    switch on the Google Drive API; Credentials: OAuth client ID of the type *TVs and Limited
+    Input devices*), type its ID and secret in, **Save**, then **Sign in**: open the address shown
+    on another device and type in the code. The box can see only the files it made.
+
 ## When something doesn't work
 
 1. Open the page and look at **Status lines** and the log.

@@ -32,6 +32,8 @@ Cross-repo plan, vocabulary, decisions and licenses of the DC- family: `docs/uni
 - DNS: KallistiOS asks every 500 ms from port 1024 and takes any answer; the box answers each question once (dns_model.h dns_once) or the extra answer lands in the next query.
 - Port numbers of the box's own servers: http 80/32768, DCNow! 1998/32769, https 443/32770 (ctrl ports must differ or httpd_start fails with ESP_FAIL).
 
+- Save backups (cloudsave.c, in testing): never before the main code; no flash write or sync while `dc_session_busy()`; the store's flash is 0x320000-0x3FFFFF (partition vmusave, registered at run time when the table is older); OAuth client IDs/secrets are the user's, never committed.
+
 ## Conventions
 - Status lines are plain English, read by users in `journalctl`; keep them short and specific.
 - Models (`*_model.h`) stay host-compilable and get a test in firmware/tests for every fix.
