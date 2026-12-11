@@ -33,6 +33,8 @@
 #include "ethtrace_model.h"
 #include "lwip/lwip_napt.h"
 #include "lwip/tcpip.h"
+#include "lwip/ip4.h"
+#include "lwip/priv/tcp_priv.h"
 
 static const char *TAG = "dc_eth";
 #define ETH_IP   IPP_BOX               /* 192.168.98.1 (ipplan_model.h) */
@@ -90,7 +92,27 @@ uint8_t *dcside_ports(void) {
     if (!dc_ports) dc_ports = heap_caps_calloc(1, IPF_PORT_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     return dc_ports;                          /* NULL (no PSRAM): no guard */
 }
-void dcside_new_session(void) { ipf_ports_clear(dc_ports); }
+/* A new program on the Dreamcast reuses the old one's ports (KallistiOS starts at 1024 again):
+   a connection of the box's own servers to the last program that is still in TIME_WAIT answers
+   the new program's SYN with a bare ACK, the program resets it, and lwIP keeps the TIME_WAIT
+   (RFC 1337): dccheck's update check stalled ~20 s after its own restart (2026-12-11). So a new
+   session drops the box's TIME_WAIT connections towards the Dreamcast side. lwIP's thread. */
+static void forget_dc_timewait(void *a) {
+    (void)a;
+    struct tcp_pcb *p = tcp_tw_pcbs, *nx;
+    unsigned k = 0;
+    for (; p; p = nx) {
+        nx = p->next;
+        if (!IP_IS_V4(&p->remote_ip)) continue;
+        struct netif *n = ip4_route(ip_2_ip4(&p->remote_ip));
+        if (n && (n == dc_heard_nif || n == dc_eth_netif() || n == wired_dc_netif())) { tcp_abort(p); k++; }
+    }
+    if (k) ESP_LOGI("dc_eth", "new Dreamcast session: %u old box connections in TIME_WAIT dropped", k);
+}
+void dcside_new_session(void) {
+    ipf_ports_clear(dc_ports);
+    tcpip_try_callback(forget_dc_timewait, NULL);      /* queued ahead of the new program's frames */
+}
 void dcside_heard(struct netif *n) {
     if (!n) return;
     if (n != dc_heard_nif) dcside_new_session();
