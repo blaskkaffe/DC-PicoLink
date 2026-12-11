@@ -103,6 +103,7 @@ static uint32_t wait_button(uint32_t mask) {
     for (;;) { uint32_t b = buttons() & mask; if (b) return b; thd_sleep(20); }
 }
 
+static void progress(const char *fmt, ...);          /* rewrites the last screen line (below) */
 /* ---------- SD card on the serial port (the cable's slot) ---------- */
 static bool sd_there, sd_saved;
 static void sd_checks(void) {
@@ -175,8 +176,18 @@ static void sd_checks(void) {
     /* by hand: the card shared with the box's web page while the Dreamcast keeps reading it */
     show(C_WARN, "Shared card check? Press X within 5 s, then on");
     show(C_WARN, "the page: list, download and upload a file.");
-    uint64_t until = ms() + 5000; bool go = false;
-    while (ms() < until && !go) { go = (buttons() & CONT_X) != 0; thd_sleep(20); }
+    show(C_DIM, " ");
+    /* every dccheck hang so far stopped here (2026-12-11): the countdown shows whether the wait
+       itself stops (a sleep that never returns) and the interrupt mask whether it could */
+    { irq_mask_t m = irq_disable(); irq_restore(m);
+      rep_log(&rep, "sd: before the wait: interrupt mask %lu, %lu ms", (unsigned long)((m >> 4) & 15), (unsigned long)ms()); }
+    uint64_t until = ms() + 5000; bool go = false; int left = -1;
+    while (ms() < until && !go) {
+        int l = (int)((until - ms() + 999) / 1000);
+        if (l != left) { left = l; progress("  waiting for X: %d s", l); }
+        go = (buttons() & CONT_X) != 0; thd_sleep(20);
+    }
+    progress("  waiting for X: done");
     if (!go) result("sd.shared", 'S', "not run (X not pressed)");
     else {
         show(C_TXT, "60 s: 4 s reading, 6 s quiet (page writes go in the quiet parts)");
@@ -746,6 +757,81 @@ static void show_qr(void) {
     bfont_draw_str_ex(vram_s + y * 640 + x, 640, 0x7BEF, 0xFFFF, 16, true, "Start: menu");
 }
 
+/* ---------- switching: serial <-> SD <-> W5500 and serial speeds, as games and loaders do ----------
+   Each step goes on the screen before it starts (a hang shows the step), and every change from one
+   mode to the next is counted: works / fails and the slowest time. The cable decides the mode from
+   what the Dreamcast does on the port (spi_slave.c) and follows its serial speed (baud_model.h). */
+enum { SW_SER115, SW_SER57, SW_SER230, SW_SD, SW_W55, SW_N };
+static const char *sw_name[SW_N] = { "serial 115200", "serial 57600", "serial 230400", "SD", "W5500" };
+static struct { int ok, bad; uint32_t worst; } sw_t[SW_N][SW_N];
+static bool sw_serial(int baud, uint32_t *took) {
+    char got[96];
+    ser_open(baud);
+    uint64_t t0 = ms();
+    while (ms() - t0 < 8000) if (at("AT", "OK", 400, got, sizeof got) == 1) { *took = (uint32_t)(ms() - t0); return true; }
+    *took = (uint32_t)(ms() - t0);
+    return false;
+}
+static bool sw_sd(uint32_t *took) {
+    static uint8_t b0[512] __attribute__((aligned(32)));
+    uint64_t t0 = ms();
+    bool ok = sd_init() == 0 && sd_read_blocks(0, 1, b0) == 0 && b0[510] == 0x55 && b0[511] == 0xAA;
+    sd_shutdown();
+    *took = (uint32_t)(ms() - t0);
+    return ok;
+}
+static bool sw_w5500(uint32_t *took) {
+    uint64_t t0 = ms();
+    bool ok = w5500_adapter_init(NULL, true) >= 0;
+    w5500_off();
+    *took = (uint32_t)(ms() - t0);
+    return ok;
+}
+static void switch_test(void) {
+    if (loaded_serial()) { result("switch", 'S', "started through dcload-serial: the serial port is taken"); return; }
+    /* one round: every change at least once, serial speeds between SD uses */
+    static const int round[] = { SW_SER115, SW_SD, SW_SER115, SW_W55, SW_SER115, SW_W55, SW_SD, SW_SER57, SW_SD,
+                                 SW_SER230, SW_SD, SW_SER115, SW_W55, SW_SD, SW_SER57, SW_SER230, SW_SER115 };
+    const int rounds = 5, nst = (int)(sizeof round / sizeof round[0]);
+    memset(sw_t, 0, sizeof sw_t);
+    show(C_DIM, "switching: %d rounds of %d steps (a hang shows the step)", rounds, nst);
+    show(C_DIM, " ");
+    int prev = -1, fails = 0;
+    for (int r = 1; r <= rounds; r++) {
+        for (int i = 0; i < nst; i++) {
+            int m = round[i];
+            progress("round %d step %d: %s%s%s...", r, i + 1, prev >= 0 ? sw_name[prev] : "", prev >= 0 ? " -> " : "", sw_name[m]);
+            rep_log(&rep, "switch r%d s%d: %s -> %s", r, i + 1, prev >= 0 ? sw_name[prev] : "-", sw_name[m]);
+            uint32_t took = 0; bool ok;
+            switch (m) {
+            case SW_SER115: ok = sw_serial(115200, &took); break;
+            case SW_SER57:  ok = sw_serial(57600, &took); break;
+            case SW_SER230: ok = sw_serial(230400, &took); break;
+            case SW_SD:     ok = sw_sd(&took); break;
+            default:        ok = sw_w5500(&took); break;
+            }
+            if (prev >= 0) {
+                if (ok) sw_t[prev][m].ok++; else sw_t[prev][m].bad++;
+                if (took > sw_t[prev][m].worst) sw_t[prev][m].worst = took;
+            }
+            if (!ok) {
+                fails++;
+                show(C_BAD, "round %d step %d: %s -> %s failed (%lu ms)", r, i + 1, prev >= 0 ? sw_name[prev] : "-", sw_name[m], (unsigned long)took);
+                show(C_DIM, " ");
+            }
+            prev = m;
+        }
+    }
+    progress("switching: done, %d failed steps", fails);
+    for (int a = 0; a < SW_N; a++)
+        for (int b = 0; b < SW_N; b++) {
+            if (!sw_t[a][b].ok && !sw_t[a][b].bad) continue;
+            char nm[48]; snprintf(nm, sizeof nm, "switch %s>%s", sw_name[a], sw_name[b]);
+            result(nm, sw_t[a][b].bad ? 'F' : 'P', "%d of %d worked, slowest %lu ms", sw_t[a][b].ok,
+                   sw_t[a][b].ok + sw_t[a][b].bad, (unsigned long)sw_t[a][b].worst);
+        }
+}
+
 int main(int argc, char **argv) {
     (void)argc; (void)argv;
     dbgio_dev_select("null");            /* KOS's own messages must not go out of the serial port (PPP) */
@@ -759,42 +845,49 @@ int main(int argc, char **argv) {
     vid_clear(0, 0, 0);
     report_sent = sd_saved = false;
     rep_init(&rep, DCC_BUILD, "menu");
-    show(C_TXT, "Pick what to test (SD card checks run first):");
+    show(C_TXT, "Pick a test (each runs on its own):");
     show(C_TXT, " A  serial cable: AT, rates, PPP call");
     show(C_TXT, " B  W5500 over the cable");
+    show(C_TXT, " Up    SD card in the cable's slot (+ ISP settings)");
+    show(C_TXT, " Down  switching: serial, SD, W5500 and speeds");
     show(C_TXT, " X  Dreamcast modem -> USB modem on the box");
     show(C_TXT, " Y  broadband adapter -> the box's wired port");
     show(C_DIM, " Start  back to the Dreamcast menu.");
     show(C_DIM, " After a test, Start comes back here for the next one.");
-    if (run > 1) show(C_DIM, " (run %d: if a path misbehaves now, reset the Dreamcast and try it first)", run);
+    if (run > 1) show(C_DIM, " (run %d: if a test misbehaves now, reset the Dreamcast and try it first)", run);
     if (loaded_serial()) show(C_WARN, "loaded through dcload-serial: serial, W5500 and SD need a disc/SD start");
-    uint32_t b = wait_button(CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START);
+    uint32_t b = wait_button(CONT_A | CONT_B | CONT_X | CONT_Y | CONT_DPAD_UP | CONT_DPAD_DOWN | CONT_START);
     if (b & CONT_START) arch_menu();                  /* the Dreamcast's own menu (returning from main left some loaders on a black screen) */
-    path_name = b & CONT_A ? "serial" : b & CONT_B ? "w5500" : b & CONT_X ? "modem" : "bba";
+    path_name = b & CONT_A ? "serial" : b & CONT_B ? "w5500" : b & CONT_X ? "modem" : b & CONT_Y ? "bba"
+              : b & CONT_DPAD_UP ? "sd" : "switch";
     rep_init(&rep, DCC_BUILD, path_name);
     show(C_TXT, "testing: %s", path_name);
 
-    /* the SD card first: since the flash reads came first (52a4133), the first SD read failed every
-       time; sd.after_isp reads block 0 again after them to see whether they are the cause */
-    if (!loaded_serial()) sd_checks(); else result("sd.init", 'S', "dcload-serial holds the serial port");
-    isp_checks();
-    if (sd_there) {
-        static uint8_t b0[512] __attribute__((aligned(32)));
-        /* sd_checks ended with sd_shutdown: start the card again first (without it this always
-           failed, 2026-12-11, whatever the flash reads did) */
-        if (sd_init() != 0) result("sd.after_isp", 'F', "the card did not start again after the flash reads");
-        else if (sd_read_blocks(0, 1, b0) != 0) result("sd.after_isp", 'F', "block 0 could not be read after the flash reads");
-        else result("sd.after_isp", 'P', "block 0 still reads after the flash reads");
-        sd_shutdown();
+    if (b & (CONT_DPAD_UP | CONT_DPAD_DOWN)) {
+        /* no network: the report goes on the card (and the QR code) */
+        if (b & CONT_DPAD_UP) {
+            if (!loaded_serial()) sd_checks(); else result("sd.init", 'S', "dcload-serial holds the serial port");
+            isp_checks();
+            if (sd_there) {
+                static uint8_t b0[512] __attribute__((aligned(32)));
+                /* sd_checks ended with sd_shutdown: start the card again first */
+                if (sd_init() != 0) result("sd.after_isp", 'F', "the card did not start again after the flash reads");
+                else if (sd_read_blocks(0, 1, b0) != 0) result("sd.after_isp", 'F', "block 0 could not be read after the flash reads");
+                else result("sd.after_isp", 'P', "block 0 still reads after the flash reads");
+                sd_shutdown();
+            }
+        } else {
+            sd_there = true;                      /* the switching test uses the card itself */
+            switch_test();
+        }
+        size_t n = rep_full(&rep, full, sizeof full); sd_save_report(full, n);
+        if (sd_saved) show(C_OK, "report saved: /sd/DCCHECK.TXT");
+    } else {
+        bool up = b & CONT_A ? path_serial() : b & CONT_B ? path_w5500() : b & CONT_X ? path_modem() : path_bba();
+        if (up) { net_checks(); send_report(path_name); }
+        else result("net", 'S', "the network path did not come up: no network checks, no report on the page");
+        if (b & (CONT_A | CONT_X)) ppp_hangup(b & CONT_A);
     }
-    bool up = b & CONT_A ? path_serial() : b & CONT_B ? path_w5500() : b & CONT_X ? path_modem() : path_bba();
-    if (up) { net_checks(); send_report(path_name); }
-    else result("net", 'S', "the network path did not come up: no network checks, no report on the page");
-
-    /* hang up, then the report on the SD card where the serial port is free again */
-    if (b & (CONT_A | CONT_X)) ppp_hangup(b & CONT_A);
-    if (!(b & CONT_B)) { size_t n = rep_full(&rep, full, sizeof full); sd_save_report(full, n); }
-    if (sd_saved) show(C_OK, "report saved: /sd/DCCHECK.TXT");
 
     bool qr_view = true;
     show_qr();
