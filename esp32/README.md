@@ -188,7 +188,6 @@ waiting need the VPN on such a connection.
 | `main/wired.c` | the W5500 module: uplink or BBA port |
 | `main/usbport.c` | the USB socket as host: a DC-PicoLink cable (link over USB) or, for anything else, the modem driver |
 | `main/usbmodem.c` | CDC-ACM modem, dial tone and answering |
-| `main/dcapi.c` | the DC API: `POST /dcapi` (dc1 text: net.*, wifi.*), `POST /dcnow`, `/dcnet`, `GET /tag`, `/openmenu/poll` (`dcapi_model.h`) |
 | `main/dcnet.c`, `main/netlink.c` | DCNet; Netlink, game servers, XBAND |
 | `main/vpn.c`, `main/ovpn.c` | VPN task, profiles, the tunnel interface; the OpenVPN client |
 | `main/portfwd.c` | UPnP, NAT port maps (only without a home address), shared-IPv4 check |

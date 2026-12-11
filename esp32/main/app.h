@@ -118,8 +118,6 @@ bool dcnet_selected(void);                              /* the network switch: t
 bool dcnet_star69(void);                                /* with DCNow! selected, *69 before the number still goes to DCNet */
 void dcnet_select(bool dcnet, const char *who);         /* who: "page", "DC API", "openMenu" (for the status line) */
 void dcnet_set_star69(bool on);
-const char *netsel_call(void);                          /* dcapi.c: network of the call in progress: "dcnow", "dcnet" or NULL */
-void dcapi_register(void *httpd_handle);                  /* dcapi.c: POST/GET /dcapi, POST /dcnow /dcnet, GET /tag /openmenu/poll */
 bool dc_session_busy(void);                             /* a call or a Dreamcast network session is going on */
 bool dcnet_call(const char *number, dcnet_out_t out, dcnet_done_t done);
 void dcnet_from_dc(const uint8_t *p, size_t n);
@@ -190,7 +188,6 @@ void vpn_set_enabled(bool on);
 void vpn_auto_on(const char *why);
 int vpn_profiles_n(void);
 uint32_t vpn_dc_addr(void);                             /* the Dreamcast's address in the VPN (host order), 0 = no tunnel */
-bool vpn_profiles_write(const void *d, size_t n, bool first, bool last);
 uint32_t ppp_dc_ip(void);                               /* network order, 0 = no PPP call */
 uint32_t dc_eth_dc_ip(void);
 bool dc_eth_is_active(void);                           /* the Dreamcast is using the cable's network right now */
