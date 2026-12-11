@@ -3,8 +3,7 @@
  *   POST https://dcnow-2016.appspot.com/api/update/<sha256 of the MAC>/
  *   body  dns_query=<sha256 of the newest domain the Dreamcast looked up>   (empty if none)
  * Rules for which domain: ../../firmware/dcnow_model.h. The ID is the SHA-256 of the box's
- * Wi-Fi MAC written as "AA:BB:CC:DD:EE:FF", like DreamPi hashes its Pi's MAC; it can be swapped
- * for a cloned DreamPi's ID (see dcnow_clone).
+ * Wi-Fi MAC written as "AA:BB:CC:DD:EE:FF", like DreamPi hashes its Pi's MAC.
  * Can be switched off (kept in flash).
  */
 #include <string.h>
@@ -71,158 +70,20 @@ void dcnow_set_enabled(bool on) {
 
 void dcnow_info(uint32_t *ok, uint32_t *fail) { *ok = ok_n; *fail = fail_n; }
 
-/* The ID can be another device's (a DreamPi's): then dreamcast.online counts both as one.
-   It gets there only by cloning a DreamPi on the same network (DCNow! cannot remove entries, so
-   there is no way to type one in and make up devices).
-   sel: 0 = this box's own ID, 1 = the other device's always, 2 = the other device's only while
-   it is not on the network (two devices must not report as one at the same time). The box
-   looks for it every 30 s (its settings service on port 1998, at the address it was cloned
-   from or as dreampi.local); it is "away" after 3 misses, "back" at the first answer. The
-   ID changes only while no session is running. */
-static char shared_id[65];
-static bool use_other;                       /* the ID in use is the other device's */
-static uint8_t sel;
-static bool owner_here;
-static int misses;
-static uint32_t src_ip;                      /* where it was cloned from (network order), 0 = unknown */
-static char clone_msg[100];
-static volatile bool cloning;
-static int64_t next_probe_us;
-
-static void save_other(void) {
-    nvs_handle_t h;
-    if (nvs_open("dcl", NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_str(h, "dcnow_id", shared_id); nvs_set_u8(h, "dcnow_sel", sel); nvs_set_u32(h, "dcnow_src", src_ip);
-        nvs_commit(h); nvs_close(h);
-    }
-}
-static void say_id(void) {
-    char m[130]; int k = use_other ? snprintf(m, sizeof m, "DCNow!: reporting as %.12s... (the other device's ID)", shared_id)
-                                   : snprintf(m, sizeof m, "DCNow!: reporting with this box's own ID");
-    log_add("esp32", m, (size_t)k);
-}
-/* the ID in use follows sel and the other device's presence; not while a session runs (unless forced) */
-static void refresh_eff(bool force) {
-    bool want = shared_id[0] && (sel == 1 || (sel == 2 && !owner_here));
-    if (want == use_other || (online && !force)) return;
-    use_other = want;
-    say_id();
-}
-static void set_other(const char *id, uint8_t mode) {
-    if (!strcmp(id, shared_id) && mode == sel) return;
-    memcpy(shared_id, id, 65);
-    sel = shared_id[0] ? mode : 0;
-    misses = 0;
-    save_other();
-    refresh_eff(true);
-}
-
-const char *dcnow_shared_id(void) { return shared_id; }
-void dcnow_set_mode(int m) { if (shared_id[0] && m >= 0 && m <= 2) set_other(shared_id, (uint8_t)m); }
-
-/* this box's own ID at DCNow!: SHA-256 of the Wi-Fi MAC as text */
-static void own_id(char *id) {
+/* The ID is always this box's own: copying a DreamPi's ID (clone, "other device" modes) was taken
+   out until the box works reliably (owner, 2026-12-11). An ID saved by an older version is not used. */
+static void own_id(char *id) {                /* SHA-256 of the Wi-Fi MAC as text */
     uint8_t mac[6];
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     char macs[24];
     snprintf(macs, sizeof macs, "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     sha_hex(macs, id);
 }
-static void my_id(char *id) {
-    if (use_other && shared_id[0]) memcpy(id, shared_id, 65); else own_id(id);
-}
+static void my_id(char *id) { own_id(id); }
 
 size_t dcnow_id_json(char *o, size_t cap) {
     char own[65]; own_id(own);
-    return (size_t)snprintf(o, cap, "{\"own\":\"%.12s\",\"other\":\"%.12s\",\"mode\":%u,\"use\":%s,\"here\":%s,\"busy\":%s,\"msg\":\"%s\"}",
-        own, shared_id, (unsigned)sel, use_other ? "true" : "false", owner_here ? "true" : "false",
-        cloning ? "true" : "false", clone_msg);
-}
-
-static uint32_t my_ip(void) {
-    esp_netif_ip_info_t me = { 0 };
-    esp_netif_t *sta = esp_netif_get_default_netif();          /* the uplink: Wi-Fi or the wired port */
-    if (!sta || esp_netif_get_ip_info(sta, &me) != ESP_OK) return 0;
-    return me.ip.addr;
-}
-
-/* ask a settings service (port 1998, the one dreamcast.online uses) for its ID; NULL = got it,
-   else why not */
-static const char *probe(uint32_t addr, int timeout_ms, char *id) {
-    char url[48], buf[320];
-    esp_ip4_addr_t a = { .addr = addr };
-    snprintf(url, sizeof url, "http://" IPSTR ":1998/", IP2STR(&a));
-    esp_http_client_config_t c = { .url = url, .timeout_ms = timeout_ms };
-    esp_http_client_handle_t h = esp_http_client_init(&c);
-    int n = -1;
-    if (h && esp_http_client_open(h, 0) == ESP_OK && esp_http_client_fetch_headers(h) >= 0) n = esp_http_client_read(h, buf, sizeof buf - 1);
-    if (h) { esp_http_client_close(h); esp_http_client_cleanup(h); }
-    if (n <= 0) return "the DreamPi's settings service did not answer";
-    buf[n] = 0;
-    return dcnow_parse_cfg(buf, id) ? NULL : "the answer had no DCNow! ID in it";
-}
-
-/* every 30 s, called from the DCNow! task: is the device whose ID we use on the network? */
-void dcnow_presence_poll(void) {
-    if (sel != 2 || !shared_id[0] || cloning) return;
-    int64_t now = esp_timer_get_time();
-    if (now < next_probe_us) return;
-    next_probe_us = now + 30 * 1000000LL;
-    uint32_t me = my_ip();
-    if (!me) return;
-    char id[65];
-    bool found = src_ip && src_ip != me && !probe(src_ip, 1500, id) && !strcmp(id, shared_id);
-    if (!found) {
-        esp_ip4_addr_t a = { 0 };
-        if (mdns_query_a("dreampi", 1500, &a) == ESP_OK && a.addr && a.addr != me && !probe(a.addr, 1500, id) && !strcmp(id, shared_id)) {
-            found = true;
-            if (a.addr != src_ip) { src_ip = a.addr; save_other(); }
-        }
-    }
-    if (found) { misses = 0; owner_here = true; }
-    else if (++misses >= 3) owner_here = false;
-    refresh_eff(false);
-}
-
-/* Clone a DreamPi: copy its ID. Without an address, "dreampi.local" is looked up; this box
-   answers to that name too, so an answer from itself does not count. */
-static char clone_ip[16];
-static void clone_task(void *arg) {
-    (void)arg;
-    esp_ip4_addr_t a = { 0 };
-    const char *why_not = NULL;
-    if (clone_ip[0]) {
-        a.addr = esp_ip4addr_aton(clone_ip);
-        if (!a.addr) why_not = "that is not an IPv4 address";
-    } else if (mdns_query_a("dreampi", 3000, &a) != ESP_OK || !a.addr) {
-        why_not = "no DreamPi answered on this network (type its address to try that)";
-    }
-    uint32_t me = my_ip();
-    if (!why_not && !me) why_not = "this box is not on a home network";
-    if (!why_not && a.addr == me) why_not = "only this box answered, not a DreamPi (type the DreamPi's address)";
-    char id[65] = "";
-    if (!why_not) why_not = probe(a.addr, 4000, id);
-    if (!why_not) {
-        char own[65]; own_id(own);
-        if (!strcmp(own, id)) why_not = "that ID is this box's own";
-    }
-    if (!why_not) {
-        src_ip = a.addr;
-        owner_here = true; misses = 0;                       /* it just answered */
-        set_other(id, 2);
-        save_other();
-        snprintf(clone_msg, sizeof clone_msg, "cloned the DreamPi at " IPSTR " (%.12s...)", IP2STR(&a), id);
-    } else snprintf(clone_msg, sizeof clone_msg, "clone failed: %s", why_not);
-    log_add("esp32", clone_msg, strlen(clone_msg));
-    cloning = false;
-    vTaskDelete(NULL);
-}
-void dcnow_clone(const char *ip) {
-    if (cloning) return;
-    cloning = true;
-    snprintf(clone_ip, sizeof clone_ip, "%s", ip ? ip : "");
-    snprintf(clone_msg, sizeof clone_msg, "looking for a DreamPi...");
-    if (xTaskCreate(clone_task, "dclone", 5120, NULL, 3, NULL) != pdPASS) { cloning = false; snprintf(clone_msg, sizeof clone_msg, "clone failed: out of memory"); }
+    return (size_t)snprintf(o, cap, "{\"own\":\"%.12s\"}", own);
 }
 
 /* ---- DreamPi's configuration service (config_server.py): http://dreampi.local:1998 ----
@@ -315,9 +176,9 @@ static void dcnow_task(void *arg) {
             if (!ok && !last_failed) { char m[140]; int k = snprintf(m, sizeof m, "DCNow!: report failed (%s); will keep trying", why); log_add("esp32", m, (size_t)(k < (int)sizeof m ? k : (int)sizeof m - 1)); }
             if (ok && last_failed) { const char *m = "DCNow!: reports work again"; log_add("esp32", m, strlen(m)); }
             last_failed = !ok;
-            for (int i = 0; i < DCNOW_EVERY_MS / 250 && online; i++) { dnsd_fetch_poll(); dnat_fetch_poll(); dcnow_presence_poll(); vTaskDelay(pdMS_TO_TICKS(250)); }
+            for (int i = 0; i < DCNOW_EVERY_MS / 250 && online; i++) { dnsd_fetch_poll(); dnat_fetch_poll(); vTaskDelay(pdMS_TO_TICKS(250)); }
         } else {
-            dnsd_fetch_poll(); dnat_fetch_poll(); dcnow_presence_poll();
+            dnsd_fetch_poll(); dnat_fetch_poll();
             vTaskDelay(pdMS_TO_TICKS(250));
         }
     }
@@ -329,12 +190,6 @@ void dcnow_start(void) {
     nvs_handle_t h; uint8_t v = 1;
     if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "dcnow", &v); nvs_close(h); }
     enabled = v != 0;
-    { nvs_handle_t n; size_t l = sizeof shared_id; uint8_t sel8 = 1;     /* an ID saved by an older version is in use */
-      if (nvs_open("dcl", NVS_READONLY, &n) == ESP_OK) {
-          if (nvs_get_str(n, "dcnow_id", shared_id, &l) != ESP_OK) shared_id[0] = 0;
-          nvs_get_u8(n, "dcnow_sel", &sel8); nvs_get_u32(n, "dcnow_src", &src_ip); nvs_close(n); }
-      sel = shared_id[0] ? (sel8 > 2 ? 1 : sel8) : 0;
-      use_other = shared_id[0] && sel == 1; }       /* sel 2 starts on the own ID until the other device has been looked for */
     xTaskCreate(dcnow_task, "dcnow", 6144, NULL, 4, NULL);
     cfg_start();
     ESP_LOGI(TAG, "DCNow! reports %s", enabled ? "on" : "off");

@@ -176,11 +176,7 @@ void dcnow_set_online(int source, bool on);                /* 0 = PPP call, 1 = 
 void dcnow_set_enabled(bool on);
 bool dcnow_enabled(void);
 void dcnow_info(uint32_t *ok, uint32_t *fail);
-const char *dcnow_shared_id(void);                         /* the other device's ID (typed or cloned), "" if none */
-void dcnow_set_mode(int m);                                /* 0 = this box's own ID, 1 = the other device's, 2 = the other device's only while it is not on the network */
-void dcnow_presence_poll(void);                            /* every 30 s from the DCNow! task: is that device on the network? */
-void dcnow_clone(const char *ip);                          /* copy the ID of a DreamPi on this network (ip "" = find dreampi.local); runs in its own task */
-size_t dcnow_id_json(char *o, size_t cap);                 /* {"own","other","mode","use","here","busy","msg"} */
+size_t dcnow_id_json(char *o, size_t cap);                 /* {"own"}: the first 12 characters of this box's DCNow! ID */
 
 /* ---- VPN to Dreamcast Live (vpn.c, E-7) ---- */
 void vpn_start(void);

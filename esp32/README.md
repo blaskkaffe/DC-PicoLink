@@ -118,17 +118,7 @@ So the ID cannot be made up freely:
   Wi-Fi station = base, setup network = base+1, the W5500 wired port and the cable's Ethernet
   side = base+3. DCNow! and the VPN use the Wi-Fi station one, whichever way the traffic goes (Wi-Fi or the
   wired uplink).
-* **Clone DreamPi** (page: *Clone a DreamPi on this network*): reads the ID from a DreamPi's
-  settings service (port 1998) on the same network, found as `dreampi.local` or by its address.
-  Both devices then count as one player at DCNow!, with the stats together. The page's *DCNow! ID*
-  menu has three choices: this box; the other device always; or (the default after a clone) the
-  other device **only while it is away**. In that mode the box looks for the cloned device every
-  30 s (its port 1998, at the address it was cloned from, or as `dreampi.local`): while it is on
-  the network this box reports with its own ID, so two devices never report as one at the same
-  time; 3 misses in a row (about 90 s) and it takes the cloned ID, and the cloned device's
-  return switches it back. The ID changes only while no session is running. One limit: the
-  look-up by name finds only one `dreampi.local`, so with several DreamPis on the network the
-  remembered address is what counts.
+* Copying a DreamPi's ID (clone, "other device") was removed until the box works reliably (2026-12-11).
 * There is no field to type a MAC or an ID: cloning a DreamPi that answers on the network is
   the only way to take another device's ID, so no made-up devices can reach DCNow!.
 
