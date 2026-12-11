@@ -24,12 +24,25 @@
 #include "update_model.h"
 
 #define DCP_JSON_MAX 2048
-#define DCP_BIN_MAX  (640u * 1024u)             /* dccheck is ~380 KB; PSRAM has ~800 KB free */
+#define DCP_BIN_MAX  (640u * 1024u)             /* the most a dccheck may be (it is ~380 KB) */
+#define DCP_BIN_GUESS (512u * 1024u)            /* when GitHub gives no length */
 
 static SemaphoreHandle_t lk;
-static struct { uint8_t *b; size_t n, cap; bool over; } dl;
+/* b NULL with alloc set: the buffer is taken at the first byte, as big as GitHub's Content-Length
+   says (the traffic log, the VPN and the save backups share PSRAM: 640 KB in one piece was often
+   not there, 2026-12-11) */
+static struct { uint8_t *b; size_t n, cap; bool over, alloc, nomem, sized; } dl;
 static esp_err_t dl_ev(esp_http_client_event_t *e) {
     if (e->event_id != HTTP_EVENT_ON_DATA || esp_http_client_get_status_code(e->client) != 200) return ESP_OK;   /* redirects' bodies */
+    if (!dl.b && dl.alloc && !dl.nomem && !dl.over) {
+        int64_t cl = esp_http_client_get_content_length(e->client);
+        size_t want = cl > 0 ? (size_t)cl : DCP_BIN_GUESS;
+        if (want > DCP_BIN_MAX) { dl.over = true; return ESP_OK; }
+        dl.b = heap_caps_malloc(want, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!dl.b) { dl.nomem = true; dl.cap = want; return ESP_OK; }
+        dl.cap = want; dl.sized = cl > 0;
+    }
+    if (!dl.b) return ESP_OK;
     if (dl.n + (size_t)e->data_len > dl.cap) { dl.over = true; return ESP_OK; }
     memcpy(dl.b + dl.n, e->data, (size_t)e->data_len); dl.n += (size_t)e->data_len;
     return ESP_OK;
@@ -44,7 +57,7 @@ static void job_task(void *a) {
     vTaskDelete(NULL);
 }
 static int fetch(const char *url, uint8_t *b, size_t cap, size_t *n, int tmo) {
-    dl.b = b; dl.n = 0; dl.cap = cap; dl.over = false;
+    dl.b = b; dl.n = 0; dl.cap = cap; dl.over = false; dl.alloc = !b; dl.nomem = false; dl.sized = false;
     if (!job.done) job.done = xSemaphoreCreateBinary();
     job.url = url; job.tmo = tmo; job.code = 0;
     if (!job.done || xTaskCreate(job_task, "dcprog", 8192, NULL, 3, NULL) != pdPASS) return -3;
@@ -52,6 +65,7 @@ static int fetch(const char *url, uint8_t *b, size_t cap, size_t *n, int tmo) {
     *n = dl.n;
     if (!job.code) return -1;
     if (job.code == 200 && dl.over) return -2;
+    if (job.code == 200 && dl.nomem) return -4;
     return job.code;
 }
 
@@ -87,21 +101,22 @@ static esp_err_t bin_get(httpd_req_t *r) {
     xSemaphoreTake(lk, portMAX_DELAY);
     if (offer(ver, sizeof ver, url, sizeof url, why, sizeof why)) {
         xSemaphoreGive(lk);
+        say_line("dccheck: no download for the Dreamcast: %s", why);
         httpd_resp_send_err(r, HTTPD_404_NOT_FOUND, why);
-        return ESP_FAIL;
-    }
-    uint8_t *b = heap_caps_malloc(DCP_BIN_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!b) {
-        xSemaphoreGive(lk);
-        httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory for the program");
         return ESP_FAIL;
     }
     say_line("dccheck: fetching %s for the Dreamcast", ver);
     size_t n = 0;
-    int c = fetch(url, b, DCP_BIN_MAX, &n, 60000);
+    int c = fetch(url, NULL, 0, &n, 60000);              /* the buffer is taken at the right size */
+    uint8_t *b = dl.b;
     esp_err_t ret;
-    if (c != 200 || n < 1024) {
-        say_line("dccheck: the download failed (%d, %u bytes)", c, (unsigned)n);
+    if (c == -4) {
+        say_line("dccheck: no memory for the program (%u KB wanted, %u KB the largest free block)",
+                 (unsigned)(dl.cap / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) / 1024));
+        httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory for the program");
+        ret = ESP_FAIL;
+    } else if (c != 200 || n < 1024 || (dl.sized && n != dl.cap)) {
+        say_line("dccheck: the download failed (%d, %u of %u bytes)", c, (unsigned)n, (unsigned)dl.cap);
         httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "download from GitHub failed");
         ret = ESP_FAIL;
     } else {
@@ -112,6 +127,7 @@ static esp_err_t bin_get(httpd_req_t *r) {
         say_line("dccheck: %s (%u KB) %s", ver, (unsigned)(n / 1024), ret == ESP_OK ? "sent to the Dreamcast" : "not fully sent");
     }
     free(b);
+    dl.b = NULL;
     xSemaphoreGive(lk);
     return ret;
 }
