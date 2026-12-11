@@ -74,6 +74,17 @@ int main(void) {
         abc_t c5 = {0}; int f5 = -1;
         for (int i = 0; i < 4 && f5 < 0; i++) if (abc_step(&c5, 120192, 115200, true, 0)) f5 = i;
         ok = ok && f5 == 3;
+        /* a DC that really went to half the wire rate (dccheck's 57600 step after 115200: wire 120192):
+           its bytes break (framing errors), so 3 agreeing windows are enough */
+        abc_t c6 = {0}; int f6 = -1; fe = 0;
+        for (int i = 0; i < 16 && f6 < 0; i++) { fe += 3; if (abc_step(&c6, 57703.0f, 120192, true, fe)) f6 = i; }
+        ok = ok && f6 == 2;
+        /* the same windows without framing errors (a DC at the wire rate sending no 1-bit pulses): 16 needed */
+        abc_t c7 = {0}; int f7 = -1;
+        for (int i = 0; i < 20 && f7 < 0; i++) if (abc_step(&c7, 57703.0f, 120192, true, 0)) f7 = i;
+        ok = ok && f7 == 15;
+        printf("%s auto-baud: half-rate DC with framing errors followed after %d windows, without after %d\n",
+               (f6 == 2 && f7 == 15) ? "PASS" : "FAIL", f6 + 1, f7 + 1);
         printf("%s auto-baud follows a DC whose windows alternate with half its rate (followed after %d/%d/%d windows)\n",
                ok ? "PASS" : "FAIL", followed + 1, f2 + 1, f3 + 1);
         fails += !ok;

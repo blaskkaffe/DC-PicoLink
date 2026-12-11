@@ -80,7 +80,11 @@ static bool abc_step(abc_t *c, float rate, float wire, bool clean, uint32_t fe_c
     if (d > 0.015f) { c->cand = rate; c->n = 1; c->fe_mark = fe_count; return false; }
     c->n++;
     bool errors = fe_count != c->fe_mark;
-    if (ab_fraction(wire, rate) && c->n < 16) return false;    /* 1/2, 1/3 ... of the wire rate: be sure first */
+    /* 1/2, 1/3 ... of the wire rate: be sure first. Framing errors since the candidate began are
+       the proof a window without 1-bit pulses cannot give: a DC really at half the wire rate damages
+       its bytes. dccheck's 57600 test (wire 120192 after 115200, ~6 windows in 8 s of "AT") never
+       reached 16 and failed every run (2026-12-11). */
+    if (ab_fraction(wire, rate) && c->n < 16 && !(errors && c->n >= 3)) return false;
     if (!(errors && c->n >= 2) && !(clean && c->n >= 4)) return false;
     c->cand = 0; c->n = 0;
     return true;
