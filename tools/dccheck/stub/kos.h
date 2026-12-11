@@ -24,6 +24,11 @@ void *maple_dev_status(maple_device_t *d);
 #define CONT_X 0x400
 #define CONT_Y 0x200
 #define CONT_START 8
+#define CONT_DPAD_UP 0x10
+#define CONT_DPAD_DOWN 0x20
+typedef uint32_t irq_mask_t;
+irq_mask_t irq_disable(void);
+void irq_restore(irq_mask_t m);
 typedef int file_t;
 #define O_DIR 0x1000
 file_t fs_open(const char *fn, int mode);
