@@ -537,6 +537,9 @@ static bool path_serial(void) {
    164 s later. So: DEAD first (the thread ends), then on the serial line an LCP Terminate-Request,
    as a PPP peer hangs up, then the library's own shutdown. */
 extern int _ppp_enter_phase(int phase);                 /* libppp, ppp_internal.h */
+#ifndef PPP_PHASE_DEAD
+#define PPP_PHASE_DEAD 0x01                             /* ppp/ppp.h (the host syntax check has no libppp) */
+#endif
 static void ppp_hangup(bool serial) {
     _ppp_enter_phase(PPP_PHASE_DEAD);
     thd_sleep(300);                                      /* the reader thread sees it and returns */
