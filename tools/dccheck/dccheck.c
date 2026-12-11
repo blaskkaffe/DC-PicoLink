@@ -748,8 +748,12 @@ int main(int argc, char **argv) {
     isp_checks();
     if (sd_there) {
         static uint8_t b0[512] __attribute__((aligned(32)));
-        if (sd_read_blocks(0, 1, b0) != 0) result("sd.after_isp", 'F', "block 0 could not be read after the flash reads");
+        /* sd_checks ended with sd_shutdown: start the card again first (without it this always
+           failed, 2026-12-11, whatever the flash reads did) */
+        if (sd_init() != 0) result("sd.after_isp", 'F', "the card did not start again after the flash reads");
+        else if (sd_read_blocks(0, 1, b0) != 0) result("sd.after_isp", 'F', "block 0 could not be read after the flash reads");
         else result("sd.after_isp", 'P', "block 0 still reads after the flash reads");
+        sd_shutdown();
     }
     bool up = b & CONT_A ? path_serial() : b & CONT_B ? path_w5500() : b & CONT_X ? path_modem() : path_bba();
     if (up) { net_checks(); send_report(path_name); }
