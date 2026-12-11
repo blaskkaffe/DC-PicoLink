@@ -33,25 +33,34 @@ static const char PAGE[] =
 "<script>(function(){const r=document.documentElement,q=matchMedia('(prefers-color-scheme: dark)');function g(k,d){try{return localStorage.getItem('dcpl.'+k)||d}catch(e){return d}}"
 "const p={theme:g('theme','system'),region:g('region','orange')};function ap(){const t=p.theme=='system'?(q.matches?'dark':'light'):p.theme;r.dataset.theme=t;r.dataset.region=p.region;const m=document.querySelector('meta[name=theme-color]');if(m)m.content=t=='dark'?'#0c0e11':'#f6f3ee'}"
 "ap();q.addEventListener('change',ap);window.Look={pref:p,set(k,v){p[k]=v;try{localStorage.setItem('dcpl.'+k,v)}catch(e){}ap()}}})()</script><style>"
-/* the look follows DC99 (dc99.net/app, main.css, shared by its author enfilade): same variable
-   names, sizes and parts. Colours sampled from the app until its theme.css is copied in. */
-":root{--bg:#f6f3ee;--surface:#fff;--surface-2:#efebe6;--surface-hover:#f1ede8;--border:#dcd8d1;--ink:#16140f;--ink-dim:#5c5d62;--accent:#ef8333;--accent-text:#9b4a0c;--accent-ink:#16110c;--online:#2e8b57;--idle:#c0392b;--shadow:0 1px 2px #0000000d;"
-"--display:system-ui,-apple-system,'Segoe UI',sans-serif;--serif:ui-serif,'Iowan Old Style','Palatino Linotype',Georgia,serif;--mono:ui-monospace,'SF Mono','JetBrains Mono',Menlo,Consolas,monospace;color-scheme:light}"
-"[data-region=blue]{--accent:#4a86f7;--accent-text:#2160d0;--accent-ink:#fff}"
-"[data-theme=dark]{--bg:#0c0e11;--surface:#15181d;--surface-2:#1b1e23;--surface-hover:#1e2228;--border:#2a2c31;--ink:#f2efe9;--ink-dim:#a9adb6;--accent-text:var(--accent);--online:#6cd698;--idle:#ff6b5e;--shadow:none;color-scheme:dark}"
+/* the look follows DC99 (dc99.net/app, main.css and theme.css, shared by its author enfilade):
+   same variable names, sizes and parts. */
+/* DC99's theme.css (colours and fonts as its author made them). The fonts (all SIL OFL) come from
+   jsDelivr when the phone has Internet; without it (the box's own setup Wi-Fi) the system fonts
+   stand in. They are not kept in the box: its program slot has about 100 KB to spare. */
+"@font-face{font-family:'Unbounded';src:url(https://cdn.jsdelivr.net/npm/@fontsource-variable/unbounded@5.3.1/files/unbounded-latin-wght-normal.woff2) format('woff2');font-weight:200 900;font-display:swap}"
+"@font-face{font-family:'Source Serif 4';src:url(https://cdn.jsdelivr.net/npm/@fontsource-variable/source-serif-4@5.3.2/files/source-serif-4-latin-wght-normal.woff2) format('woff2');font-weight:200 900;font-display:swap}"
+"@font-face{font-family:'JetBrains Mono';src:url(https://cdn.jsdelivr.net/npm/@fontsource-variable/jetbrains-mono@5.3.1/files/jetbrains-mono-latin-wght-normal.woff2) format('woff2');font-weight:100 800;font-display:swap}"
+":root{color-scheme:dark;--display:'Unbounded',system-ui,sans-serif;--serif:'Source Serif 4',Georgia,serif;--mono:'JetBrains Mono',ui-monospace,monospace;"
+"--bg:#0c0e11;--surface:#14171c;--surface-2:#1a1e24;--surface-hover:#1d222b;--border:#262b33;--ink:#ece8e1;--ink-dim:#8d94a0;"
+"--online:#35d68a;--idle:#f2c94c;--offline:#626a76;--bad:#ff6b5e;--accent:#ff7b00;--accent-ink:#0c0e11;--accent-text:#ff7b00;--shadow:none}"
+":root[data-theme=light]{color-scheme:light;--bg:#f6f3ee;--surface:#ffffff;--surface-2:#efebe4;--surface-hover:#e9e4db;--border:#ddd6cb;--ink:#1c1a17;--ink-dim:#5a616c;"
+"--online:#0f7a47;--idle:#8a5d00;--offline:#656d79;--bad:#c0392b;--accent-text:#b34f00;--shadow:0 1px 2px #1c1a170f,0 4px 14px #1c1a170a}"
+":root[data-region=blue]{--accent:#2f88ff;--accent-ink:#ffffff;--accent-text:#2f88ff}"
+":root[data-region=blue][data-theme=light]{--accent:#1f6fe0;--accent-text:#1559c7}"
 "html{-webkit-text-size-adjust:100%;text-size-adjust:100%}*{box-sizing:border-box}[hidden]{display:none!important}"
 "body{margin:0;font:16px/1.4 var(--serif);background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}"
 /* the top bar stays as it was (the owner's choice), in the new colours */
-"header{padding:10px 16px;background:var(--surface);border-bottom:3px solid var(--accent);display:flex;gap:4px 12px;align-items:center;flex-wrap:wrap;font-family:var(--display)}"
-"h1{font:700 18px var(--display);margin:0}"
+"header{padding:10px 16px;background:var(--surface);border-bottom:3px solid var(--accent);display:flex;gap:4px 12px;align-items:center;flex-wrap:wrap;font-family:system-ui,sans-serif}"
+"h1{font:700 18px system-ui,sans-serif;margin:0}"
 "#lk{font-size:14px;white-space:nowrap}.dv{font-size:13px;color:var(--ink-dim);order:9;flex-basis:100%}.hr{margin-left:auto;display:flex;gap:6px}"
-"header button.sec{font:500 14px var(--display);text-transform:none;letter-spacing:0;min-height:36px;border-radius:8px;padding:0 14px}"
+"header button.sec{font:500 14px system-ui,sans-serif;text-transform:none;letter-spacing:0;min-height:36px;border-radius:8px;padding:0 14px}"
 "main{padding:14px 14px 24px;display:grid;gap:14px;max-width:640px;margin:auto}"
 ".c{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px;box-shadow:var(--shadow)}"
 "h2{font:700 14px var(--display);margin:0 0 10px;color:var(--ink)}"
 "h3{font:600 12px var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--accent-text);margin:18px -14px 4px;padding:14px 14px 0;border-top:1px solid var(--border)}"
 "p{margin:0 0 10px}.m,.hint{color:var(--ink-dim)}.hint{display:block;font:400 12px/1.4 var(--mono)}p.m{font:400 13px/1.45 var(--mono)}.dc{color:var(--accent-text)}a{color:var(--accent-text)}"
-".dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--idle);margin-right:6px}.up .dot{background:var(--online)}"
+".dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bad);margin-right:6px}.up .dot{background:var(--online)}"
 "pre{margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.4 var(--mono)}"
 ".box{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin:8px 0}.box:empty{display:none}"
 "#log,#ser,#tll{max-height:320px;overflow:auto}"
