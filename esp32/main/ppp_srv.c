@@ -32,6 +32,7 @@
 #include "netif/ppp/pppos.h"
 #include "link_model.h"
 #include "hayes_model.h"
+#include "pppout_model.h"
 #include "dcnet_model.h"
 #include "hdlc_model.h"
 #include "callend_model.h"
@@ -92,10 +93,22 @@ static void sq_clear(void);                  /* the serial queue (below) */
 static volatile bool call_lan;               /* this call: the Dreamcast has its home address, no NAT (dclan.c) */
 
 static void sq_sent(size_t n);                 /* the serial queue's pacing (below) */
+/* lwIP's frames to the Dreamcast, with the header raw (7E FF 03) as DreamPi's patched ppp_async
+   sends it: lwIP escapes the 03 (7D 23) while the default ACCM holds, during LCP (pppout_model.h).
+   Runs in lwIP's thread only. */
+static pppout_t ppo;
 static u32_t out_cb(ppp_pcb *p, const void *data, u32_t len, void *ctx) {
     (void)p; (void)ctx;
+    static uint8_t b[256 + 2];
+    const uint8_t *d = data;
     if (carrier == 0) sq_sent(len);
-    return (u32_t)ser_out(data, len);
+    for (u32_t done = 0; done < len; ) {
+        size_t c = len - done < 256 ? len - done : 256;
+        size_t m = pppout_run(&ppo, d + done, c, b);
+        if (m && ser_out(b, m) != m) return done;
+        done += (u32_t)c;
+    }
+    return len;
 }
 
 /* PAP as DreamPi asks for it (its peers file has "auth", its pap-secrets `* * "" *`): every call
@@ -293,6 +306,7 @@ static bool start_ppp(int who) {
     sq_clear();
     memset(&pppif, 0, sizeof pppif);
     hdlc_init(&flt, emit_to_lwip, NULL);
+    pppout_init(&ppo);
     flt.ipf.mss_max = ipf_in.mss_max = exp_mss ? 536 : 0;
     flt.ipf.tcp_ports = ipf_in.tcp_ports = dcside_ports();
     dcside_new_session();                    /* a call: the last program's TCP answers are not for this one */
