@@ -30,6 +30,7 @@ size_t usbport_bus_text(char *out, size_t cap);           /* "hub, cable, 0572:1
 bool cableflash_feed(const uint8_t *p, size_t n, bool first);   /* a .uf2 for the cable, as it is uploaded */
 const char *cableflash_end(bool upload_ok);              /* ... done: restart the cable; text for the page */
 uint32_t link_wire_baud(void);                       /* the Dreamcast serial line's rate, 0 = not known yet */                           /* bytes still waiting for the cable */
+uint32_t link_port_baud(void);                       /* the serial port's set speed (115200 until the cable reports): CONNECT <baud> */
 void ppp_serial_room(void);
 int link_cable_mode(void);                           /* the cable's link.mode: 0 serial, 1 spi, 2 offline, -1 not reported */
 bool link_ser_here(void);                            /* serial bytes from the Dreamcast come to this box (link.route) */

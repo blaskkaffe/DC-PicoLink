@@ -353,6 +353,7 @@ void ser_from_dc(const uint8_t *p, size_t n) {
     while (i < n) {
         if (st == ST_CMD) {
             char o[160]; size_t ol;
+            hay.baud = link_port_baud();       /* CONNECT <port speed>, as DreamPi on the serial cable */
             hayes_ev_t ev = hayes_byte(&hay, p[i], o, sizeof o, &ol);
             ser_mon_add(true, &p[i], 1);
             if (ol) { ser_out(o, ol); ser_mon_add(false, (const uint8_t *)o, ol); }

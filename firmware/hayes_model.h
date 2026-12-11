@@ -21,7 +21,7 @@ typedef struct {
     bool echo;        /* E1 (default) */
     bool verbose;     /* V1 (default): words; V0: numbers */
     bool quiet;       /* Q1: no result codes */
-    uint32_t baud;    /* shown in "CONNECT <baud>" */
+    uint32_t baud;    /* shown in "CONNECT <baud>": the serial port's speed, as DreamPi's netlink.py writes it */
     char number[32];  /* what the last ATD dialled: digits, * and # only ("" for ATA) */
 } hayes_t;
 
@@ -35,7 +35,7 @@ static inline void hayes_init(hayes_t *h) {
     memset(h, 0, sizeof *h);
     h->echo = true;
     h->verbose = true;
-    h->baud = 33600;
+    h->baud = 115200;                 /* DreamPi's serial port; the ESP32 sets the cable's real one (link_port_baud) */
 }
 
 /* append to out (cap), keeping the terminator */

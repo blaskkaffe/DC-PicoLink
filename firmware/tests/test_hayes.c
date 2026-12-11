@@ -33,10 +33,10 @@ int main(void) {
     CHECK(FEED(&h, "AT&F E1 S0=0 &C1\r", a) == HAYES_NONE);   CHECK(strstr(a, "\r\nOK\r\n"));
     CHECK(FEED(&h, "AT+MS=V34,0,,33600\r", a) == HAYES_NONE); CHECK(strstr(a, "\r\nOK\r\n"));
 
-    /* dial: the number is ignored, CONNECT carries the speed */
-    CHECK(FEED(&h, "ATDT#555\r", a) == HAYES_DIAL);           CHECK(strstr(a, "\r\nCONNECT 33600\r\n"));
-    h.baud = 115200;
-    CHECK(FEED(&h, "ATD1234\r", a) == HAYES_DIAL);            CHECK(strstr(a, "\r\nCONNECT 115200\r\n"));
+    /* dial: the number is ignored, CONNECT carries the serial port's speed (DreamPi: "CONNECT <port baud>") */
+    CHECK(FEED(&h, "ATDT#555\r", a) == HAYES_DIAL);           CHECK(strstr(a, "\r\nCONNECT 115200\r\n"));
+    h.baud = 57600;
+    CHECK(FEED(&h, "ATD1234\r", a) == HAYES_DIAL);            CHECK(strstr(a, "\r\nCONNECT 57600\r\n"));
     CHECK(!strcmp(h.number, "1234"));
     CHECK(FEED(&h, "ATDT*69,0053600100 05\r", a) == HAYES_DIAL); CHECK(!strcmp(h.number, "*69005360010005"));
     CHECK(FEED(&h, "ATA\r", a) == HAYES_DIAL);                CHECK(!strcmp(h.number, ""));
