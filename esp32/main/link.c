@@ -221,6 +221,9 @@ uint32_t link_wire_baud(void) { return wire_baud; }
 #define STR_(x) #x
 #define STR(x) STR_(x)
 static volatile uint32_t cable_host_baud;    /* link.serial.baud the cable reports */
+/* the serial port's speed as set (not the measured wire rate): what "CONNECT <baud>" says, as
+   DreamPi's netlink.py writes its port's baudrate */
+uint32_t link_port_baud(void) { uint32_t b = cable_host_baud; return b ? b : SER_HOST_BAUD; }
 static volatile bool cable_ser_here;          /* link.route serial=esp32 */
 static volatile bool cable_route_known;       /* the cable reported link.route at least once */
 static volatile int cable_mode = -1;          /* link.mode: 0 serial, 1 spi, 2 offline, -1 not reported (older cable) */
