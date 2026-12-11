@@ -530,6 +530,35 @@ static bool path_serial(void) {
     net_init(0);                          /* after the call: the PPP interface has its address (no DHCP) */
     return true;
 }
+/* libppp's ppp_shutdown() leaves its reader thread running: the thread only ends in phase DEAD,
+   and the shutdown neither sets it nor tells the other side ("XXXX: Do real cleanup", KOS 2.3).
+   The thread then kept reading the serial port, so the next run on the same start never saw the
+   box's OK (2026-12-11: runs 2 and 3 failed at ser.at, the third hung), and the box only hung up
+   164 s later. So: DEAD first (the thread ends), then on the serial line an LCP Terminate-Request,
+   as a PPP peer hangs up, then the library's own shutdown. */
+extern int _ppp_enter_phase(int phase);                 /* libppp, ppp_internal.h */
+static void ppp_hangup(bool serial) {
+    _ppp_enter_phase(PPP_PHASE_DEAD);
+    thd_sleep(300);                                      /* the reader thread sees it and returns */
+    if (serial) {
+        const uint8_t body[] = { 0xFF, 0x03, 0xC0, 0x21, 0x05, 0x7E, 0x00, 0x04 };   /* LCP Terminate-Request id 0x7E */
+        uint16_t f = 0xFFFF;
+        for (size_t i = 0; i < sizeof body; i++) { f ^= body[i]; for (int k = 0; k < 8; k++) f = (f & 1) ? (uint16_t)((f >> 1) ^ 0x8408) : (uint16_t)(f >> 1); }
+        f ^= 0xFFFF;
+        uint8_t fr[2 + 2 * (sizeof body + 2)]; size_t n = 0;
+        fr[n++] = 0x7E;
+        for (size_t i = 0; i < sizeof body + 2; i++) {
+            uint8_t c = i < sizeof body ? body[i] : i == sizeof body ? (uint8_t)f : (uint8_t)(f >> 8);
+            if (c < 0x20 || c == 0x7D || c == 0x7E) { fr[n++] = 0x7D; fr[n++] = c ^ 0x20; } else fr[n++] = c;
+        }
+        fr[n++] = 0x7E;
+        for (size_t i = 0; i < n; i++) scif_write(fr[i]);
+        scif_flush();
+        thd_sleep(200);
+        while (scif_read() != -1) {}                     /* the box's Terminate-Ack */
+    }
+    ppp_shutdown();
+}
 static bool path_modem(void) {
     show(C_DIM, "modem: dialling the box's USB modem...");
     if (!modem_init()) { result("modem", 'S', "no modem in this Dreamcast"); return false; }
@@ -760,7 +789,7 @@ int main(int argc, char **argv) {
     else result("net", 'S', "the network path did not come up: no network checks, no report on the page");
 
     /* hang up, then the report on the SD card where the serial port is free again */
-    if (b & (CONT_A | CONT_X)) ppp_shutdown();
+    if (b & (CONT_A | CONT_X)) ppp_hangup(b & CONT_A);
     if (!(b & CONT_B)) { size_t n = rep_full(&rep, full, sizeof full); sd_save_report(full, n); }
     if (sd_saved) show(C_OK, "report saved: /sd/DCCHECK.TXT");
 
