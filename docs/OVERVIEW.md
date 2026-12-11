@@ -374,6 +374,7 @@ MIT, see [LICENSE](../LICENSE). Built on the work of others:
 * DCNet by flyinghead (`dcnet.rpi`, as used by DreamPi): the access-point protocol in `dcnet.c`.
 * Dreamcast Live (Shuouma): the VPN servers and the client profiles in `esp32/vpn/`, used here
   with their okay.
+* [DC99](https://dc99.net/app) (enfilade): the settings page's look (colours, themes, type), with his okay.
 * Espressif `mdns` and `usb_host_cdc_acm` components (Apache-2.0), vendored in `esp32/components/`.
 * **Raspberry Pi Pico SDK 2.1.1** (BSD-3-Clause, Raspberry Pi (Trading) Ltd) and its **TinyUSB** (MIT): the
   firmware is built against them, not copied; `firmware/pico_sdk_import.cmake` is the SDK's own file and keeps its header.

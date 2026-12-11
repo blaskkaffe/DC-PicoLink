@@ -91,6 +91,6 @@ firmware version) and the log. Tips: [the guide](docs/GUIDE.md#when-something-do
 Built on the work of [DreamPi](https://github.com/Kazade/dreampi) (Kazade and contributors),
 [Netlink](https://github.com/eaudunord/Netlink) (eaudunord), DCNet (flyinghead), Dreamcast Live
 (Shuouma; the VPN profiles are used with their okay), the Raspberry Pi Pico SDK, ESP-IDF and
-KallistiOS. Details: [docs/OVERVIEW.md](docs/OVERVIEW.md#credits-and-licenses).
+KallistiOS. The settings page looks like [DC99](https://dc99.net/app) (enfilade), with his okay. Details: [docs/OVERVIEW.md](docs/OVERVIEW.md#credits-and-licenses).
 
 MIT license, see [LICENSE](LICENSE).

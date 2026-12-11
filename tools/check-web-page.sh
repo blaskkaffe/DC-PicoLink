@@ -14,6 +14,6 @@ gcc -w "$out/p.c" -o "$out/p" && "$out/p" > "$out/page.html"
 python3 -I -c "
 import re,sys
 h=open(sys.argv[1]).read()
-m=re.search(r'<script>(.*)</script>',h,re.S)
-open(sys.argv[2],'w').write(m.group(1))" "$out/page.html" "$out/s.js"
+m=re.findall(r'<script>(.*?)</script>',h,re.S)
+open(sys.argv[2],'w').write(';\n'.join(m))" "$out/page.html" "$out/s.js"
 if node --check "$out/s.js" 2> "$out/err"; then echo "PASS web page script: $(wc -c < "$out/s.js") bytes parse"; else echo "FAIL web page script does not parse"; head -5 "$out/err"; exit 1; fi
