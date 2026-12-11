@@ -47,7 +47,6 @@ extern const char vpn_profiles_end[]   asm("_binary_vpn_profiles_txt_end");
 /* only the server and where the profile's text is: the full profile (certificates, key) is parsed
    when connecting and freed afterwards (3 parsed profiles held ~22 KB of RAM for good) */
 typedef struct { char host[64]; int port; size_t off, len; } prof_t;
-static bool prof_uploaded;                       /* text in the vpnprof partition (else built in) */
 static prof_t prof[MAX_PROF];
 static int order_[MAX_PROF], best_ = 0;            /* auto: servers by ping (ping_order) */
 static int nprof;
@@ -296,9 +295,7 @@ static void vif_down_lwip(void *arg) {
 static void vif_down(void) { in_lwip(vif_down_lwip, NULL); }
 
 /* ---------- profiles ----------
-   Built in (esp32/vpn/) or uploaded on the page into the "vpnprof" partition:
-   "DCLVPN1\0", length (4 bytes), then the same text as the built-in file, NUL-terminated. */
-#define PROF_MAGIC "DCLVPN1"
+   Built into the firmware (esp32/vpn/). */
 static const char *src_name = "none";
 
 static void parse_profiles(const char *txt) {
@@ -346,54 +343,12 @@ static void parse_profiles(const char *txt) {
         }
 }
 
-static const esp_partition_t *prof_part(void) {
-    return esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, "vpnprof");
-}
-
+/* Only the built-in profiles (esp32/vpn/): uploading others from the page was taken out until the
+   box works reliably (owner, 2026-12-11). Profiles an older firmware stored in the "vpnprof"
+   partition are not read. */
 static void load_profiles(void) {
-    const esp_partition_t *p = prof_part();
-    if (p) {
-        char hdr[12];
-        if (esp_partition_read(p, 0, hdr, sizeof hdr) == ESP_OK && !memcmp(hdr, PROF_MAGIC, 8)) {
-            uint32_t len; memcpy(&len, hdr + 8, 4);
-            const void *map; esp_partition_mmap_handle_t mh;
-            if (len && len < p->size - 13 && esp_partition_mmap(p, 0, len + 13, ESP_PARTITION_MMAP_DATA, &map, &mh) == ESP_OK) {
-                const char *t = (const char *)map + 12;
-                if (t[len] == 0) { parse_profiles(t); if (nprof) { src_name = "uploaded"; prof_uploaded = true; } }
-                esp_partition_munmap(mh);
-            }
-        }
-    }
-    if (!nprof) {
-        size_t len = (size_t)(vpn_profiles_end - vpn_profiles_start);   /* EMBED_TXTFILES ends it with a NUL */
-        if (len > 1 && vpn_profiles_start[len - 1] == 0) { parse_profiles((const char *)vpn_profiles_start); if (nprof) src_name = "built in"; }
-    }
-}
-
-/* the page's upload: the text (as above, without the header) in pieces; n == 0 at the end.
-   Returns false on a flash error. An empty upload removes the profiles. */
-static size_t up_off;
-bool vpn_profiles_write(const void *d, size_t n, bool first, bool last) {
-    const esp_partition_t *p = prof_part();
-    if (!p) return false;
-    if (first) {
-        if (esp_partition_erase_range(p, 0, p->size) != ESP_OK) return false;
-        up_off = 12;
-    }
-    if (n) {
-        if (up_off + n + 1 > p->size) return false;
-        if (esp_partition_write(p, up_off, d, n) != ESP_OK) return false;
-        up_off += n;
-    }
-    if (last) {
-        uint32_t len = (uint32_t)(up_off - 12);
-        if (!len) return true;                              /* erased: no profiles */
-        char z = 0, hdr[12];
-        if (esp_partition_write(p, up_off, &z, 1) != ESP_OK) return false;
-        memcpy(hdr, PROF_MAGIC, 8); memcpy(hdr + 8, &len, 4);
-        if (esp_partition_write(p, 0, hdr, sizeof hdr) != ESP_OK) return false;
-    }
-    return true;
+    size_t len = (size_t)(vpn_profiles_end - vpn_profiles_start);   /* EMBED_TXTFILES ends it with a NUL */
+    if (len > 1 && vpn_profiles_start[len - 1] == 0) { parse_profiles((const char *)vpn_profiles_start); if (nprof) src_name = "built in"; }
 }
 
 /* ---------- connect ---------- */
@@ -439,10 +394,7 @@ static bool load_conf(int i, ovpn_conf_t *cf) {
     char *txt = malloc(pr->len + 1);
     if (!txt) return false;
     bool ok = true;
-    if (prof_uploaded) {
-        const esp_partition_t *p = prof_part();
-        ok = p && esp_partition_read(p, 12 + pr->off, txt, pr->len) == ESP_OK;
-    } else memcpy(txt, (const char *)vpn_profiles_start + pr->off, pr->len);
+    memcpy(txt, (const char *)vpn_profiles_start + pr->off, pr->len);
     txt[pr->len] = 0;
     ok = ok && ovpn_conf_parse(txt, cf) == 0;
     free(txt);

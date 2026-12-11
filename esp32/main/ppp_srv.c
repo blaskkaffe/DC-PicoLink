@@ -33,6 +33,7 @@
 #include "link_model.h"
 #include "hayes_model.h"
 #include "pppout_model.h"
+
 #include "dcnet_model.h"
 #include "hdlc_model.h"
 #include "callend_model.h"
@@ -46,6 +47,9 @@
    (serq_model.h, UDP before TCP) stays in the code: set to 0 to bring it back (docs/STATUS.md, to do). */
 #define DCL_NO_SERQ 1
 #define DCL_SERQ (CONFIG_DCL_LINK_SPI && !DCL_NO_SERQ)
+
+/* a call or a Dreamcast network session is going on (was in dcapi.c, removed 2026-12-11) */
+bool dc_session_busy(void) { return dcnet_active() || ppp_srv_up() || dc_eth_is_active(); }
 
 static const char *TAG = "ppp";
 

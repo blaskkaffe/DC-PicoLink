@@ -5,7 +5,6 @@
  *   POST /api/wifi              ssid=...&pass=...   (form encoded)
  *   POST /api/dc1               a dc1 message for the cable (text); answer shows in status
  *   POST /api/serial            raw bytes to send to the Dreamcast's serial port (testing)
- *   POST /api/vpnprof           VPN profiles (text with @@SERVERS@@ / @@PROFILE@@ markers); restarts
  *   GET  /api/wifiscan          networks in range (JSON; a few seconds; refused while a Dreamcast session is active)
  *   POST /api/net               pf=0|1 (port forwarding), ppp=0|1 (Internet over serial on/off), dcnow=0|1 (DCNow! reports), vpn=0|1,
  *                               net=dcnow|dcnet (the network switch, from the next call), dcnetpre=0|1 (*69 still goes to DCNet),
@@ -125,7 +124,7 @@ static const char PAGE[] =
 "<label class=ck><input type=checkbox id=nvj><span>TCP header compression towards the Dreamcast (VJ)<span class=hint>Faster lobbies and web pages; DreamPi has it off.</span></span></label>"
 "<label class=ck><input type=checkbox id=nw40><span>Wired W5500 module at 40 MHz instead of 20<span class=hint>Faster downloads; needs short wires; after a restart.</span></span></label>"
 "<div class=act style=margin-top:16px><button style=min-width:120px>Save</button></div></form>"
-"<details class=m><summary>VPN profiles: the DreamPi ones are built in. Open only to replace them</summary><p class=hint style=margin-top:8px>Files: dreampi-vpn.txt from tools/dreampi_vpn_extract.py, or the .conf files and server.list from a DreamPi 2.1's /etc/openvpn/client.</p><div class=act style=margin-top:4px><input type=file id=vf multiple class=grow><button type=button id=vb class=sec>Upload</button></div><p id=vs class=hint></p></details></div>"
+"</div>"
 "<div class=c data-t=saves><h2>SD card</h2><p class=hint>Saves to and from this computer.</p><pre id=sds class='box m'>...</pre>"
 "<div class=act><button type=button id=sdt>Take the card</button><button type=button id=sdg style=display:none>Give it back to the Dreamcast</button></div>"
 "<div id=sdb style=display:none><pre id=sdp class=m style=margin-top:12px></pre><div id=sdl></div>"
@@ -178,7 +177,7 @@ static const char PAGE[] =
 "}catch(e){$('lkt').textContent='page lost the ESP32';$('lk').className=''}setTimeout(tick,1000)}"
 "$('sf').onsubmit=e=>{e.preventDefault();fetch('/api/serial',{method:'POST',body:$('sv').value+'\\r'})};"
 "$('df').onsubmit=e=>{e.preventDefault();fetch('/api/dc1',{method:'POST',body:'dc1\\n'+$('dcv').value.replace(/;\\s*/g,'\\n')+'\\n'})};"
-"$('nf').onchange=e=>{nfx=true;if(e.target.id=='nds')nds=true};$('ncb').onclick=()=>fetch('/api/net',{method:'POST',body:new URLSearchParams({dcnowclone:$('nci').value.trim()||'auto'})});$('smk').onchange=e=>fetch('/api/net',{method:'POST',body:new URLSearchParams({sermonkeep:e.target.checked?1:0})});$('smo').onchange=e=>{fetch('/api/net',{method:'POST',body:new URLSearchParams({sermon:e.target.checked?1:0})});if(!e.target.checked)$('ser').textContent=''};$('ub').onclick=async()=>{const f=$('uf').files[0];if(!f){$('us').textContent='choose the .bin first';return}$('us').textContent='uploading '+(f.size>>10)+' KB...';try{const r=await fetch('/api/update',{method:'POST',body:f});$('us').textContent=await r.text()}catch(e){$('us').textContent='upload failed'}};$('cb').onclick=async()=>{const f=$('cf').files[0];if(!f){$('cs').textContent='choose the .uf2 first';return}$('cs').textContent='writing '+(f.size>>10)+' KB to the cable (up to a minute; keep the power on)...';try{const r=await fetch('/api/update',{method:'POST',body:f});$('cs').textContent=await r.text()}catch(e){$('cs').textContent='upload failed'}};$('zb').onclick=()=>{if(confirm('Restart the Zero into its USB update mode? The Dreamcast link stops until it is flashed and restarts.'))fetch('/api/dc1',{method:'POST',body:'dc1\\ncall link.update\\n'})};$('vb').onclick=async()=>{const fs=$('vf').files;if(!fs.length){$('vs').textContent='choose the files first';return}let sv='',pr='';for(const f of fs){const t=await f.text();if(/^@@(SERVERS|PROFILE)@@/.test(t))pr+=t+'\\n';else if(/server[.]list$/.test(f.name))sv=t;else if(/[.](conf|ovpn)$/.test(f.name))pr+='@@PROFILE@@\\n'+t+'\\n'}if(!pr){$('vs').textContent='no .conf files chosen';return}$('vs').textContent='uploading...';try{const r=await fetch('/api/vpnprof',{method:'POST',body:(sv?'@@SERVERS@@\\n'+sv+'\\n':'')+pr});$('vs').textContent=await r.text()}catch(e){$('vs').textContent='upload failed'}};$('nf').onsubmit=e=>{e.preventDefault();nfx=false;fetch('/api/net',{method:'POST',body:new URLSearchParams({ppp:$('np').checked?1:0,dcnow:$('nd').checked?1:0,dnsredir:$('ndr').checked?1:0,...(nds?{dcnowuse:$('nds').value}:{}),vpn:$('nv').checked?1:0,vpnall:$('nva').checked?1:0,pppmss:$('nms').checked?1:0,pppvj:$('nvj').checked?1:0,w540:$('nw40').checked?1:0,vpnpick:$('nvp').value,pf:$('npf').checked?1:0})});nds=false};"
+"$('nf').onchange=e=>{nfx=true;if(e.target.id=='nds')nds=true};$('ncb').onclick=()=>fetch('/api/net',{method:'POST',body:new URLSearchParams({dcnowclone:$('nci').value.trim()||'auto'})});$('smk').onchange=e=>fetch('/api/net',{method:'POST',body:new URLSearchParams({sermonkeep:e.target.checked?1:0})});$('smo').onchange=e=>{fetch('/api/net',{method:'POST',body:new URLSearchParams({sermon:e.target.checked?1:0})});if(!e.target.checked)$('ser').textContent=''};$('ub').onclick=async()=>{const f=$('uf').files[0];if(!f){$('us').textContent='choose the .bin first';return}$('us').textContent='uploading '+(f.size>>10)+' KB...';try{const r=await fetch('/api/update',{method:'POST',body:f});$('us').textContent=await r.text()}catch(e){$('us').textContent='upload failed'}};$('cb').onclick=async()=>{const f=$('cf').files[0];if(!f){$('cs').textContent='choose the .uf2 first';return}$('cs').textContent='writing '+(f.size>>10)+' KB to the cable (up to a minute; keep the power on)...';try{const r=await fetch('/api/update',{method:'POST',body:f});$('cs').textContent=await r.text()}catch(e){$('cs').textContent='upload failed'}};$('zb').onclick=()=>{if(confirm('Restart the Zero into its USB update mode? The Dreamcast link stops until it is flashed and restarts.'))fetch('/api/dc1',{method:'POST',body:'dc1\\ncall link.update\\n'})};$('nf').onsubmit=e=>{e.preventDefault();nfx=false;fetch('/api/net',{method:'POST',body:new URLSearchParams({ppp:$('np').checked?1:0,dcnow:$('nd').checked?1:0,dnsredir:$('ndr').checked?1:0,...(nds?{dcnowuse:$('nds').value}:{}),vpn:$('nv').checked?1:0,vpnall:$('nva').checked?1:0,pppmss:$('nms').checked?1:0,pppvj:$('nvj').checked?1:0,w540:$('nw40').checked?1:0,vpnpick:$('nvp').value,pf:$('npf').checked?1:0})});nds=false};"
 "const pn=(k,v)=>fetch('/api/net',{method:'POST',body:new URLSearchParams({[k]:v})});$('sn0').onclick=()=>pn('net','dcnow');$('sn1').onclick=()=>pn('net','dcnet');$('s69').onchange=async e=>{s69x=true;await pn('dcnetpre',e.target.checked?1:0);s69x=false};function wdraw(){const q=$('wq').value.toLowerCase(),L=$('wl');L.innerHTML='';for(const a of wlist){if(q&&a.s.toLowerCase().indexOf(q)<0)continue;const d=document.createElement('div');d.className='ap';const n=document.createElement('span');n.textContent=a.s;const g=document.createElement('span');g.className='m';g.textContent=(a.o?'open ':'locked ')+a.r+' dBm';d.append(n,g);d.onclick=()=>{$('ws').value=a.s;$('wp').value='';$('wp').focus()};L.appendChild(d)}}$('wq').oninput=wdraw;$('wsb').onclick=async()=>{const b=$('wsb');b.disabled=true;b.textContent='Searching...';let j;try{j=await (await fetch('/api/wifiscan')).json()}catch(e){j={ok:false,err:'the box did not answer'}}b.disabled=false;b.textContent='Search';if(!j.ok){$('wl').textContent=j.err;return}wlist=j.aps;$('wq').style.display=wlist.length>6?'':'none';wdraw();if(!wlist.length)$('wl').textContent='no networks found'};$('wfm').onsubmit=e=>{e.preventDefault();fetch('/api/wifi',{method:'POST',body:new URLSearchParams({ssid:$('ws').value,pass:$('wp').value})});$('wp').value=''};"
 "let tn=0,tg=-1;async function tlt(){let w=1000;try{const j=await (await fetch('/api/tlog?since='+tn+'&gen='+tg)).json();if(j.gen!=tg){tg=j.gen;$('tll').textContent='';if(tn){tn=0;setTimeout(tlt,50);return}}$('tlo').checked=j.on;$('tlr').checked=j.raw;$('tls').checked=j.sd;$('tlst').textContent=!j.on?'off':`${j.n} records, ${j.kb} of ${j.cap} KB${j.gone?`, ${j.gone} oldest gone to make room`:''}; PPP frames ${j.frames}${j.fcs_bad?`, ${j.fcs_bad} with a bad FCS`:''}`+(j.sd?'\\nSD card: '+(j.file?`${j.file}, ${j.saved} records saved${j.sd_lost?`, ${j.sd_lost} went before they were saved`:''}`:'no file yet')+(j.sd_err?` (last try: ${j.sd_err})`:''):'');const L=$('tll');L.style.display=j.on&&$('tlp').checked?'':'none';if($('tlp').checked&&j.lines.length){const at=L.scrollTop+L.clientHeight>=L.scrollHeight-8;L.textContent+=j.lines.join('\\n')+'\\n';if(L.textContent.length>200000)L.textContent=L.textContent.slice(-150000);if(at)L.scrollTop=L.scrollHeight}tn=j.upto;if(j.lines.length>=80)w=200}catch(e){w=2000}setTimeout(tlt,w)}tlt();const tp=o=>fetch('/api/tlog',{method:'POST',body:new URLSearchParams(o)});$('tlo').onchange=e=>tp({on:e.target.checked?1:0});$('tlr').onchange=e=>tp({raw:e.target.checked?1:0});$('tls').onchange=e=>tp({sd:e.target.checked?1:0});$('tlv').onclick=()=>tp({save:1});$('tlc').onclick=()=>{if(confirm('Clear the traffic log? What is not on the SD card yet is lost.'))tp({clear:1})};"
 "let sdp='/',sdon=false,sdcard=false;"
@@ -495,32 +494,12 @@ static esp_err_t post_update_esp(httpd_req_t *r, uint8_t *b, int first_k) {
     return ESP_OK;
 }
 
-/* VPN profiles from the page: written to flash as they arrive, then the box restarts */
-static esp_err_t post_vpnprof(httpd_req_t *r) {
-    if (r->content_len > 120 * 1024) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "too big for the profile space (120 KB)");
-    char b[1024];
-    size_t left = r->content_len;
-    bool ok = vpn_profiles_write(NULL, 0, true, false);
-    while (ok && left) {
-        int k = httpd_req_recv(r, b, left < sizeof b ? left : sizeof b);
-        if (k <= 0) { ok = false; break; }
-        ok = vpn_profiles_write(b, (size_t)k, false, false);
-        left -= (size_t)k;
-    }
-    if (ok) ok = vpn_profiles_write(NULL, 0, false, true);
-    if (!ok) return httpd_resp_sendstr(r, "could not write the profiles to flash");
-    { const char *m = "VPN: new profiles uploaded; restarting to load them"; log_add("esp32", m, strlen(m)); }
-    httpd_resp_sendstr(r, "saved; the box restarts now (reload the page in a few seconds and switch the VPN on)");
-    xTaskCreate(restart_soon, "restart", 2048, NULL, 5, NULL);
-    return ESP_OK;
-}
-
 esp_err_t sdfs_get(httpd_req_t *r);
 esp_err_t sdfs_post(httpd_req_t *r);
 esp_err_t dclog_post(httpd_req_t *r);
 esp_err_t dclog_get(httpd_req_t *r);
 
-#define WEB_HANDLERS 31                /* these 14 + the DC API's 6 (dcapi.c) + the traffic log's 3 (tracelog.c) + save backups' 3 (cloudsave.c) + dccheck's 2 (dcprog.c) */
+#define WEB_HANDLERS 21                /* these 13 + the traffic log's 3 (tracelog.c) + save backups' 3 (cloudsave.c) + dccheck's 2 (dcprog.c) */
 static void register_all(httpd_handle_t h);
 void web_start(void) {
     httpd_handle_t h = NULL;
@@ -545,7 +524,6 @@ static void register_all(httpd_handle_t h) {
         { .uri = "/api/dc1", .method = HTTP_POST, .handler = post_dc1 },
         { .uri = "/api/serial", .method = HTTP_POST, .handler = post_serial },
         { .uri = "/api/net", .method = HTTP_POST, .handler = post_net },
-        { .uri = "/api/vpnprof", .method = HTTP_POST, .handler = post_vpnprof },
         { .uri = "/api/update", .method = HTTP_POST, .handler = post_update },
         { .uri = "/api/upd", .method = HTTP_POST, .handler = post_upd },
         { .uri = "/api/sd", .method = HTTP_GET, .handler = sdfs_get },
@@ -554,7 +532,6 @@ static void register_all(httpd_handle_t h) {
         { .uri = "/api/dclog", .method = HTTP_POST, .handler = dclog_post },
     };
     for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) httpd_register_uri_handler(h, &u[i]);
-    dcapi_register(h);
     tracelog_register(h);
     cloudsave_register(h);
     dcprog_register(h);
