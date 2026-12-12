@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
 #include "lwip/sockets.h"
 #include "app.h"
 
@@ -54,4 +55,7 @@ static void task(void *arg) {
     }
 }
 
-void burst_start(void) { xTaskCreate(task, "linetest", 3072, NULL, 4, NULL); }
+void burst_start(void) {                             /* stack in PSRAM: it never touches the flash */
+    if (xTaskCreateWithCaps(task, "linetest", 3072, NULL, 4, NULL, MALLOC_CAP_SPIRAM) != pdPASS)
+        xTaskCreate(task, "linetest", 3072, NULL, 4, NULL);
+}

@@ -10,8 +10,11 @@
  * Safety: a DHCP server on somebody's home network is harmful, so in the BBA role every frame
  * from another DHCP server sends the port straight back to the uplink role for a minute.
  *
- * Without a module on the pins the driver's chip check fails at start and the port stays off.
+ * Without a module on the pins the driver's chip check fails at start; the port then waits for a
+ * USB Ethernet adapter on the USB socket instead (usbeth.c, CDC-ECM): the same roles, the same
+ * rules. One port at a time: a module found at start keeps the port.
  */
+#include <stdlib.h>
 #include "sdkconfig.h"
 #include "app.h"
 #include "ipplan_model.h"
@@ -45,6 +48,8 @@ enum { R_OFF, R_DETECT, R_UPLINK, R_BBA };
 static const char *const role_name[] = { "none", "detect", "uplink", "bba" };
 
 static esp_eth_handle_t eth;
+static volatile bool via_usb;                     /* the port is a USB Ethernet adapter (usbeth.c) */
+bool usbeth_tx(const uint8_t *f, size_t n);
 static esp_netif_t *up_if, *bba_if;
 static esp_netif_t *volatile cur;                 /* where received frames go */
 static volatile bool present, link_on, foreign_dhcp;
@@ -112,7 +117,8 @@ static esp_err_t tx_cb(void *h, void *buf, size_t len) {
         tracelog_eth(true, false, buf, len);
         leds_dc_data++;
     }
-    if (esp_eth_transmit(eth, buf, (uint32_t)len) != ESP_OK) { cnt.tx_drop++; return ESP_OK; }
+    bool sent = via_usb ? usbeth_tx(buf, len) : (eth && esp_eth_transmit(eth, buf, (uint32_t)len) == ESP_OK);
+    if (!sent) { cnt.tx_drop++; return ESP_OK; }
     cnt.tx++;
     return ESP_OK;
 }
@@ -121,7 +127,7 @@ static void free_cb(void *h, void *buf) { (void)h; free(buf); }
 
 static void on_eth(void *arg, esp_event_base_t base, int32_t id, void *data) {
     (void)arg; (void)base;
-    if (*(esp_eth_handle_t *)data != eth) return;
+    if (!eth || *(esp_eth_handle_t *)data != eth) return;
     if (id == ETHERNET_EVENT_CONNECTED) link_on = true;
     else if (id == ETHERNET_EVENT_DISCONNECTED || id == ETHERNET_EVENT_STOP) link_on = false;
 }
@@ -183,6 +189,27 @@ static void all_off(void) {
     else if (role == R_DETECT || role == R_UPLINK) up_off();
     role = R_OFF;
 }
+
+/* the USB adapter (usbeth.c): attached with its own MAC address, its link, its frames */
+static uint8_t w5_mac[6];
+void wired_usb_attach(const uint8_t mac[6], bool on) {
+    if (eth) {                                        /* the W5500 module has the port */
+        if (on) say("wired port: a USB Ethernet adapter is plugged in, but the W5500 module is the wired port: the adapter is not used");
+        return;
+    }
+    if (on) {
+        memcpy(own_mac, mac, 6);                      /* the adapter passes frames for its own address */
+        via_usb = true; present = true;
+        say_line("wired port: USB Ethernet adapter %02x:%02x:%02x:%02x:%02x:%02x, waiting for a cable",
+                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    } else {
+        link_on = false; present = false;
+        say("wired port: USB Ethernet adapter unplugged");
+    }
+}
+void wired_usb_link(bool on) { if (via_usb) link_on = on; }
+void wired_usb_frame(uint8_t *buf, uint32_t len) { if (via_usb) eth_in(NULL, buf, len, NULL); else free(buf); }
+bool wired_usb_wanted(void) { return !eth && up_if && bba_if; }
 
 static void manager(void *arg) {
     (void)arg;
@@ -265,9 +292,9 @@ void wired_set_fast(bool on) {
 
 size_t wired_info_json(char *out, size_t cap) {
     return (size_t)snprintf(out, cap,
-        "{\"present\":%s,\"link\":%s,\"role\":\"%s\",\"ip\":\"%s\",\"frames_in\":%lu,\"frames_out\":%lu,"
+        "{\"present\":%s,\"kind\":\"%s\",\"link\":%s,\"role\":\"%s\",\"ip\":\"%s\",\"frames_in\":%lu,\"frames_out\":%lu,"
         "\"in_dropped\":%lu,\"out_dropped\":%lu,\"leases\":%lu,\"other_dhcp_seen\":%lu,\"fast\":%s,\"mhz\":%d}",
-        present ? "true" : "false", link_on ? "true" : "false", role_name[role], cnt.ip,
+        present ? "true" : "false", eth ? "w5500" : via_usb ? "usb" : "none", link_on ? "true" : "false", role_name[role], cnt.ip,
         (unsigned long)cnt.rx, (unsigned long)cnt.tx, (unsigned long)cnt.rx_drop, (unsigned long)cnt.tx_drop,
         (unsigned long)cnt.leases, (unsigned long)cnt.foreign, w5_40 ? "true" : "false", w5_40 ? 40 : CONFIG_DCL_W5500_MHZ);
 }
@@ -329,30 +356,30 @@ void wired_start(void) {
     esp_eth_mac_t *mac = esp_eth_mac_new_w5500(&wc, &mc);
     esp_eth_phy_t *phy = esp_eth_phy_new_w5500(&pc);
     esp_eth_config_t ec = ETH_DEFAULT_CONFIG(mac, phy);
+    uint8_t addr[6];
+    dcside_mac(addr, 2);
+    addr[0] |= 0x02;                                /* locally administered: not the cable network's address */
+    addr[5] ^= 0x55;
+    memcpy(own_mac, addr, 6); memcpy(w5_mac, addr, 6);
     if (!mac || !phy || esp_eth_driver_install(&ec, &eth) != ESP_OK) {
         if (mac) mac->del(mac);
         if (phy) phy->del(phy);
         spi_bus_free(SPI2_HOST);
         eth = NULL;
-        int k = snprintf(m, sizeof m, "wired port: no W5500 module found (clock GPIO%d, MOSI %d, MISO %d, CS %d): off",
+        int k = snprintf(m, sizeof m, "wired port: no W5500 module found (clock GPIO%d, MOSI %d, MISO %d, CS %d); a USB Ethernet adapter on the USB socket can be the port",
                          CONFIG_DCL_W5500_SCLK, CONFIG_DCL_W5500_MOSI, CONFIG_DCL_W5500_MISO, CONFIG_DCL_W5500_CS);
         log_add("esp32", m, (size_t)k);
-        return;
     }
-    uint8_t addr[6];
-    dcside_mac(addr, 2);
-    addr[0] |= 0x02;                                /* locally administered: not the cable network's address */
-    addr[5] ^= 0x55;
-    esp_eth_ioctl(eth, ETH_CMD_S_MAC_ADDR, addr);
-    memcpy(own_mac, addr, 6);
+    if (eth) esp_eth_ioctl(eth, ETH_CMD_S_MAC_ADDR, addr);
     up_if = make_netif(false, addr);
     bba_if = make_netif(true, addr);
     if (!up_if || !bba_if) { say("wired port: no memory for the interfaces"); return; }
-    esp_eth_update_input_path(eth, eth_in, NULL);
+    if (eth) esp_eth_update_input_path(eth, eth_in, NULL);
     esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID, on_eth, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_AP_STAIPASSIGNED, on_lease, NULL);
-    present = true;
+    present = eth != NULL;
     xTaskCreate(manager, "wired", 4096, NULL, 5, NULL);
+    if (!eth) return;                               /* the USB adapter, when one comes (usbeth.c) */
     if (esp_eth_start(eth) != ESP_OK) { say("wired port: the W5500 did not start"); return; }
     int k = snprintf(m, sizeof m, "wired port: W5500 module found (%02x:%02x:%02x:%02x:%02x:%02x), waiting for a cable",
                      addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
@@ -364,4 +391,8 @@ uint32_t wired_dc_ip(void) { return 0; }
 struct netif *wired_dc_netif(void) { return NULL; }
 size_t wired_info_json(char *out, size_t cap) { return (size_t)snprintf(out, cap, "{\"present\":false}"); }
 void wired_start(void) { }
+void wired_usb_attach(const uint8_t mac[6], bool on) { (void)mac; (void)on; }
+void wired_usb_link(bool on) { (void)on; }
+void wired_usb_frame(uint8_t *buf, uint32_t len) { (void)len; free(buf); }
+bool wired_usb_wanted(void) { return false; }
 #endif

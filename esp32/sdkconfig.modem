@@ -6,3 +6,6 @@ CONFIG_USB_HOST_HUBS_SUPPORTED=y
 # the USB socket is the modem's now: console on UART0 (GPIO43 TX / GPIO44 RX)
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# USB Ethernet adapters (usbeth.c): Realtek RTL8152/8153 are switched to their CDC-ECM configuration
+CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK=y

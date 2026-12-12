@@ -38,6 +38,8 @@ Cross-repo plan, vocabulary, decisions and licenses of the DC- family: `docs/uni
 - Session log in flash (sesslog_model.h, main.c): partition subtype 0x40 (found by subtype, the label differs on older boxes); during `dc_session_busy()` at most 1 KB of writes a second and one sector erase every 30 s; "New session" erases only outside a session. tests/test_sesslog.c (power cuts) must pass.
 - Save backups (cloudsave.c, in testing): never before the main code; no flash write or sync while `dc_session_busy()`; the store's flash is 0x320000-0x3FFFFF (partition vmusave, registered at run time when the table is older); OAuth client IDs/secrets are the user's, never committed.
 
+- ESP32 internal RAM is near its floor (lowest ever ~8 KB on 0.5.0.2): new tasks that never touch the flash get PSRAM stacks (xTaskCreateWithCaps, MALLOC_CAP_SPIRAM, falling back to xTaskCreate); USB transfers (internal, DMA) are allocated only while their device is plugged in (usbeth.c).
+
 ## Conventions
 - Status lines are plain English, read by users in `journalctl`; keep them short and specific.
 - Models (`*_model.h`) stay host-compilable and get a test in firmware/tests for every fix.
