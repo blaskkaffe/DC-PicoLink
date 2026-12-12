@@ -90,6 +90,10 @@ size_t link_last_answer(char *out, size_t cap, uint32_t *seq);
 /* status lines from the cable and the ESP32's own notes; each has a running number */
 void *ext_alloc(size_t n);                                /* main.c: zeroed memory, in PSRAM when the board has it (buffers that need no speed) */
 void log_add(const char *src, const char *text, size_t n);
+void session_put(const char *t, size_t n);              /* main.c: text into the testing session's file */
+size_t session_read(uint32_t off, char *out, size_t cap, uint32_t *left);
+void session_clear(void);
+void session_register(void *httpd_handle);               /* session.c: GET /api/session.txt, POST /api/session (clear) */
 void say_line(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   /* a status line */
 #include "esp_http_client.h"
 int https_req(const char *url, http_event_handle_cb ev, int timeout_ms, const char *ua, const char *post, esp_err_t *er);
