@@ -415,9 +415,10 @@ static int udp_ask(struct in_addr to, int port, const void *q, size_t qn, uint8_
 }
 
 /* TCP: an HTTP request; returns the status code, *bytes = everything received */
+static uint32_t http_data_ms;                    /* the last http(): when its last byte came (from the start) */
 static int http(struct in_addr ip, const char *host, const char *method, const char *path, const char *body, size_t bn,
                 size_t *bytes, uint32_t *took_ms, int tmo_ms) {
-    *bytes = 0; *took_ms = 0;
+    *bytes = 0; *took_ms = 0; http_data_ms = 0;
     int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) return -1;
     struct sockaddr_in sa; memset(&sa, 0, sizeof sa);
@@ -440,6 +441,7 @@ static int http(struct in_addr ip, const char *host, const char *method, const c
         if (k > 0) {
             if (!*bytes) { int m = k < 63 ? k : 63; memcpy(first, b, (size_t)m); first[m] = 0; }
             *bytes += (size_t)k;
+            http_data_ms = (uint32_t)(ms() - t0);
         } else if (k == 0) break;
         else if (errno == EAGAIN || errno == EWOULDBLOCK) thd_sleep(5);
         else break;
@@ -546,11 +548,16 @@ static void net_checks(void) {
         size_t by = 0; uint32_t tk = 0;
         int c = http(box, "box", "GET", "/", NULL, 0, &by, &tk, 60000);   /* the page is ~29 KB: 20 s over a 14400 modem; cut short, the
                                                                               rest still filled the line during the next tests */
-        /* over the serial cable the page takes ~4 s (11 KB/s at 115200); 26-60 s there was lost
-           frames and TCP waiting to send again (2026-12-12): a fail, not a pass */
-        bool slow = c == 200 && !strcmp(path_name, "serial") && tk > 15000;
-        result("tcp.box", c == 200 && !slow ? 'P' : 'F', "page: HTTP %d, %u bytes in %lu ms = %lu KB/s%s", c, (unsigned)by, (unsigned long)tk,
-               (unsigned long)(tk ? by / tk : 0), slow ? " (stalled: over 15 s)" : "");
+        /* over the serial cable the page takes ~4 s (11 KB/s at 115200). The 26-60 s runs on
+           2026-12-12 had every byte: what came late may be the data or only the close (the box's FIN),
+           so both are timed: the data decides pass or fail, a late close is said. */
+        uint32_t td = http_data_ms;
+        bool slow = c == 200 && !strcmp(path_name, "serial") && td > 15000;
+        bool late_close = c == 200 && tk > td + 2000;
+        result("tcp.box", c == 200 && !slow ? 'P' : 'F', "page: HTTP %d, %u bytes in %lu ms = %lu KB/s%s%s", c, (unsigned)by,
+               (unsigned long)td, (unsigned long)(td ? by / td : 0), slow ? " (stalled: over 15 s)" : "",
+               late_close ? "; the close came late" : "");
+        if (late_close) result("tcp.close", 'I', "the box's close (FIN) reached the program %lu ms after the last byte", (unsigned long)(tk - td));
     }
     struct in_addr web; uint32_t tw = 0;
     if (resolve("dreamcast.online", &web, &tw)) {
