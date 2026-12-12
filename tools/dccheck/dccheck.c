@@ -18,6 +18,7 @@
  * a program has opened the W5500 socket the cable serves no SD card until the next program).
  */
 #include <kos.h>
+#include <errno.h>
 #include <dc/fs_dcload.h>
 #include <dc/scif.h>
 #include <dc/sd.h>
@@ -32,7 +33,6 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <netdb.h>
-#include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdlib.h>
@@ -158,36 +158,54 @@ static void sd_checks(unsigned what) {
     uint64_t dtw = ms() - tw;
     result("sd.write", ok ? 'P' : 'F', "256 KB in %lu ms = %lu KB/s", (unsigned long)dtw, (unsigned long)(dtw ? 262144 / dtw : 0));
     if (ok) {
-        /* twice: a block wrong both times was written wrong; wrong only the first time was read stale */
-        int bad1 = 0; long first = -1; int got = -1, want = -1; uint64_t dtr = 0;
+        /* twice: a block wrong both times was written wrong; wrong only the first time was read stale.
+           Each pass says at once what it found (a freeze after it then shows where), a read error with
+           its errno and how long the failing read took, and whether the card still reads block 0 */
+        int bad1 = 0;
         for (int pass = 0; pass < 2; pass++) {
+            if (pass) {
+                /* the box may have saved its traffic log meanwhile: read the file system again first */
+                mk("mounting FAT again");
+                fs_fat_unmount("/sd");
+                thd_sleep(1000);
+                if (fs_fat_mount("/sd", &dev, FS_FAT_MOUNT_READWRITE) != 0) { result("sd.readback2", 'F', "the card's file system could not be read again"); break; }
+            }
             mk(pass ? "reading it back again" : "reading it back");
-            uint64_t tr = ms(); int bad = 0;
+            uint64_t tr = ms(); int bad = 0, err = 0; long first = -1; int got = -1, want = -1; uint64_t tfail = 0;
             f = fopen("/sd/DCCHECK.BIN", "rb");
+            if (!f) err = errno;
             for (int k = 0; f && k < 16; k++) {
-                if (fread(rb, 1, sizeof rb, f) != sizeof rb) { bad += 32 * (16 - k); if (pass == 0 && first < 0) { first = (long)k * 16384; got = -2; } break; }
+                uint64_t t1 = ms();
+                errno = 0;
+                if (fread(rb, 1, sizeof rb, f) != sizeof rb) { err = errno ? errno : -1; tfail = ms() - t1; bad += 32 * (16 - k); first = (long)k * 16384; got = -2; break; }
                 for (int i = 0; i < (int)sizeof wb; i++) wb[i] = (uint8_t)(i * 7 + k * 13 + (i >> 8));
                 for (int s = 0; s < 32; s++) {               /* 512-byte sectors */
                     if (!memcmp(rb + s * 512, wb + s * 512, 512)) continue;
                     bad++;
-                    if (pass == 0 && first < 0) {
-                        for (int i = s * 512; i < s * 512 + 512; i++) if (rb[i] != wb[i]) { first = (long)k * 16384 + i; got = rb[i]; want = wb[i]; break; }
-                    }
+                    if (first < 0) for (int i = s * 512; i < s * 512 + 512; i++) if (rb[i] != wb[i]) { first = (long)k * 16384 + i; got = rb[i]; want = wb[i]; break; }
                 }
             }
             if (f) fclose(f); else bad = 512;
-            if (pass == 0) { bad1 = bad; dtr = ms() - tr; }
-            else if (bad1) result("sd.readback2", bad ? 'F' : 'I', "read again: %d of 512 sectors wrong (%s)", bad,
-                                  !bad ? "the card has the right data: the first read failed or was stale" : bad == bad1 ? "the same" : "a different number: reads fail at random");
+            uint64_t dtr = ms() - tr;
+            const char *nm = pass ? "sd.readback2" : "sd.readback";
+            if (!f) result(nm, 'F', "the file could not be opened (errno %d)", err);
+            else if (got == -2) result(nm, 'F', "read error at byte %ld (errno %d, that read took %lu ms), %d of 512 sectors not read",
+                                       first, err, (unsigned long)tfail, bad);
+            else if (bad) result(nm, 'F', "%d of 512 sectors differ, first at byte %ld (%02X, wanted %02X)", bad, first, got & 255, want & 255);
+            else result(nm, pass ? 'I' : 'P', pass ? "same data now: the first read failed or was stale" : "same data, %lu ms = %lu KB/s",
+                        (unsigned long)dtr, (unsigned long)(dtr ? 262144 / dtr : 0));
+            if (bad && got == -2) {                          /* does the card still read at all? */
+                uint64_t t1 = ms(); errno = 0;
+                int r = sd_read_blocks(0, 1, blk);
+                int e0 = errno; unsigned long d1 = (unsigned long)(ms() - t1);
+                t1 = ms(); errno = 0;
+                int r8 = sd_read_blocks(0, 8, blk);
+                result("sd.after", r || r8 ? 'F' : 'I', "block 0 then 8 blocks at 0: %s (errno %d, %lu ms), %s (errno %d, %lu ms)",
+                       r ? "fail" : "ok", e0, d1, r8 ? "fail" : "ok", errno, (unsigned long)(ms() - t1));
+            }
+            if (!pass) bad1 = bad;
             if (!bad1) break;
-            /* the box may have saved its traffic log meanwhile: read the file system again before the second look */
-            fs_fat_unmount("/sd");
-            thd_sleep(1000);
-            if (fs_fat_mount("/sd", &dev, FS_FAT_MOUNT_READWRITE) != 0) { result("sd.readback2", 'F', "the card's file system could not be read again"); break; }
         }
-        if (bad1 && got == -2) result("sd.readback", 'F', "%d of 512 sectors not read: the file read stopped at byte %ld (a read error), %lu ms", bad1, first, (unsigned long)dtr);
-        else if (bad1) result("sd.readback", 'F', "%d of 512 sectors differ, first at byte %ld (%02X, wanted %02X), %lu ms", bad1, first, got & 255, want & 255, (unsigned long)dtr);
-        else result("sd.readback", 'P', "same data, %lu ms = %lu KB/s", (unsigned long)dtr, (unsigned long)(dtr ? 262144 / dtr : 0));
     }
     mk("deleting it");
     result("sd.delete", unlink("/sd/DCCHECK.BIN") == 0 ? 'P' : 'F', "test file removed");

@@ -1267,13 +1267,16 @@ static void sd_wait_report(void) {
     uint32_t now = time_us_32();
     if (now - last < 5000000u || !log_up()) return;
     last = now;
-    uint32_t s = (sd.busy_max_us >> 13) * 29u + sd.busy_long * 31u + (sd.wait_max_us >> 13) * 19u + (sdcard.tok_max_us >> 13) * 23u + sd.wait_long * 3u + sd.gave_up * 5u + sd.reinits * 7u + sd.reinit_wr * 37u + sdcard.tok_long * 11u + sdcard.errors * 13u + sdcard.crc_bad * 17u;
+    uint32_t s = (sd.busy_max_us >> 13) * 29u + sd.busy_long * 31u + (sd.wait_max_us >> 13) * 19u + (sdcard.tok_max_us >> 13) * 23u + sd.wait_long * 3u + sd.gave_up * 5u + sd.reinits * 7u + sd.reinit_wr * 37u + sd.rd_cut * 43u + sd.reinit_busy * 47u + sdcard.tok_long * 11u + sdcard.errors * 13u + sdcard.crc_bad * 17u;
     if (s == sig) return;
     sig = s;
     status("SD reads: the Dreamcast waited up to %lu ms for a block (%lu over 40 ms), gave up on %lu (after up to %lu ms); started over %lu times (%lu after a read, %lu after a write)",
            (unsigned long)(sd.wait_max_us / 1000u), (unsigned long)sd.wait_long, (unsigned long)sd.gave_up,
            (unsigned long)(sd.gave_up_max_us / 1000u), (unsigned long)sd.reinits,
            (unsigned long)sd.reinit_rd, (unsigned long)sd.reinit_wr);
+    if (sd.rd_cut || sd.reinit_busy)
+        status("SD reads cut off by the Dreamcast: %lu (%lu while it waited for a block, the last after %lu blocks); started over while busy after a write: %lu",
+               (unsigned long)sd.rd_cut, (unsigned long)sd.rd_cut_wait, (unsigned long)sd.rd_cut_blocks, (unsigned long)sd.reinit_busy);
     status("SD slot card: blocks start in up to %lu ms (%lu over 40), %lu errors, %lu CRC retries; busy after writes up to %lu ms (%lu over 400; KallistiOS waits 500)",
            (unsigned long)(sdcard.tok_max_us / 1000u), (unsigned long)sdcard.tok_long,
            (unsigned long)sdcard.errors, (unsigned long)sdcard.crc_bad,
