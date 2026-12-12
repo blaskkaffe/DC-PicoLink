@@ -4,9 +4,9 @@ project(dc_picolink C CXX ASM)
 set(CMAKE_C_STANDARD 11)
 pico_sdk_init()
 
-# Version shown in the first log line: git describe (e.g. v0.8.0-3-gabc1234), or -DDC_VERSION=...
+# Version shown in the first log line: tools/version.sh (e.g. 0.5.1.37-50aab3b), or -DDC_VERSION=...
 if(NOT DC_VERSION)
-    execute_process(COMMAND git describe --tags --always --dirty
+    execute_process(COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/../tools/version.sh
                     WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}
                     OUTPUT_VARIABLE DC_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
     if(NOT DC_VERSION)

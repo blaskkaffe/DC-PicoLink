@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0          # git describe for the version string
+          fetch-depth: 0          # tools/version.sh counts commits for the version
 
       - name: Toolchain
         run: |
@@ -47,7 +47,7 @@ jobs:
       - name: Firmware
         run: |
           export PICO_SDK_PATH=$PWD/pico-sdk
-          ver=$(git describe --tags --always --dirty)
+          ver=$(tools/version.sh)
           # dist/: what users need (the release). dist-more/: older layout, comparison builds, ELFs.
           mkdir -p dist dist-more
           build() {   # name, cmake options
@@ -97,7 +97,7 @@ jobs:
 
       - name: Build dctest.elf
         run: |
-          ver=$(git describe --tags --always --dirty)
+          ver=$(tools/version.sh)
           docker run --rm -v "$PWD":/work -w /work pcercuei/dreamcast-toolchain:stable \
             bash tools/dctest/ci-build.sh /work/kos /work/dist-dctest "$ver"
           sudo chown -R "$(id -u):$(id -g)" dist-dctest
@@ -110,7 +110,7 @@ jobs:
         id: cdi
         continue-on-error: true
         run: |
-          ver=$(git describe --tags --always --dirty)
+          ver=$(tools/version.sh)
           sudo apt-get install -y meson ninja-build pkg-config libisofs-dev
           git clone https://gitlab.com/simulant/mkdcdisc.git
           git -C mkdcdisc checkout 2b98b0d9480e364e3517355648fbc3b49fb19882
@@ -158,7 +158,7 @@ jobs:
           cd esp32
           idf.py set-target esp32s3
           idf.py build
-          ver=$(git describe --tags --always --dirty)
+          ver=$(../tools/version.sh)
           # dist-esp32/: THE ESP32 firmware, one file: the merged image (bootloader, partitions, app).
           # Over USB at 0x0 the first time; on the page's Firmware update it is taken too (the app part,
           # settings kept). dist-esp32-more/: the other configurations, app-only images, ELFs.

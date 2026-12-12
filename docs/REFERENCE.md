@@ -409,7 +409,7 @@ GPIO9-13, ESP32 link over SPI0 on GPIO2-7, see [hardware/ESP32.md](../hardware/E
 W5500/SD PIO programs are the same; the firmware loads them moved to the board's pins
 (`dc_pio_reloc.h`), and `tools/run-tests.sh <build>` simulates them at both layouts.
 Options: `-DDC_POWER_PIN=-1` turns off the sense-wire detection (default: the sixth Dreamcast
-pin, GPIO7; GPIO29 on the zero-stack, next to the 3V3 pad). `-DDC_VERSION=...` replaces `git describe` in the first log line.
+pin, GPIO7; GPIO29 on the zero-stack, next to the 3V3 pad). `-DDC_VERSION=...` replaces the version from `tools/version.sh` in the first log line.
 `-DDC_SDC_HZ=...` sets the SPI1 clock of the SD slot (default 12.5 MHz). `DC_PIN_BASE` and
 `DC_LINK_SPI` are set by `-DDC_BOARD=zero-stack` (9 and 1); don't pass them yourself.
 `-DDC_BAUD_MATCH=0` turns off
