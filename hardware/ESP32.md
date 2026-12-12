@@ -214,7 +214,7 @@ The cable logs `esp32 link: up ...` with where each kind of traffic goes, and
 1. Flash the cable with this firmware (UF2) and the ESP32 (see [../esp32/README.md](../esp32/README.md)).
 2. Join the Wi-Fi network **DC-PicoLink-XXXX** (password `dreamcast`), open http://192.168.4.1.
 3. **Expect:** "link: up" at the top, and under *Cable* the lines `hello.kind cable`,
-   `hello.name DC-PicoLink`, `hello.version <git describe>`, `link.mode ...`.
+   `hello.name DC-PicoLink`, `hello.version <tools/version.sh>`, `link.mode ...`.
    *Status lines* shows the cable's first line (`DC-PicoLink firmware ... ready`).
 4. Start a serial program on the Dreamcast (dcload-serial, a game that tries serial PPP):
    *Serial port* shows its bytes in orange; *Send* sends text back (e.g. `AT` → the game

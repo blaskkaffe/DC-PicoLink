@@ -883,7 +883,11 @@ int main(int argc, char **argv) {
     vid_set_mode(DM_640x480, PM_RGB565);
     vid_clear(0, 0, 0);
     t_start = ms();
-    snprintf(title, sizeof title, "dccheck %s - DC-PicoLink test", DCC_BUILD);
+    {   /* 0.5.1.37-50aab3b shown as 0.5.1.37 (50aab3b) */
+        const char *b = DCC_BUILD, *d = strchr(b, '-');
+        if (d) snprintf(title, sizeof title, "dccheck %.*s (%s) - DC-PicoLink test", (int)(d - b), b, d + 1);
+        else snprintf(title, sizeof title, "dccheck %s - DC-PicoLink test", b);
+    }
     self_update();
     thd_sleep(1500);
     for (int run = 1; ; run++) {
