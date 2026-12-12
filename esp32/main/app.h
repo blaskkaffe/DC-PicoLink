@@ -93,6 +93,7 @@ void log_add(const char *src, const char *text, size_t n);
 void session_put(const char *t, size_t n);              /* main.c: text into the testing session's file */
 size_t session_read(uint32_t off, char *out, size_t cap, uint32_t *left);
 void session_clear(void);
+void burst_start(void);                                 /* burst.c: dccheck's line test, UDP 32771 */
 void session_register(void *httpd_handle);               /* session.c: GET /api/session.txt, POST /api/session (clear) */
 void say_line(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   /* a status line */
 #include "esp_http_client.h"

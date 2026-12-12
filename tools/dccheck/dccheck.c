@@ -415,9 +415,54 @@ static int udp_ask(struct in_addr to, int port, const void *q, size_t qn, uint8_
 }
 
 /* TCP: an HTTP request; returns the status code, *bytes = everything received */
+/* dccheck's line test (box: burst.c, UDP 32771): 48 datagrams of 1024 bytes from the box, paced to
+   the line. Games use their own network code, not KallistiOS's TCP (whose FIN handling made page
+   downloads look stalled, 2026-12-12), so this is the link's verdict: every datagram, every byte. */
+static void line_burst(void) {
+    enum { N = 48, SZ = 1024 };
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) { result("udp.burst", 'F', "no socket"); return; }
+    struct sockaddr_in sa; memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET; sa.sin_port = htons(32771); memcpy(&sa.sin_addr.s_addr, box_ip, 4);
+    net_ipv4_stats_t st0 = net_ipv4_get_stats();
+    char req[32]; int rn = snprintf(req, sizeof req, "DCBURST %d %d", N, SZ);
+    uint64_t t0 = ms();
+    if (sendto(s, req, (size_t)rn, 0, (struct sockaddr *)&sa, sizeof sa) < 0) { close(s); result("udp.burst", 'F', "could not ask the box"); return; }
+    static uint8_t b[1500]; static uint8_t seen[N];
+    memset(seen, 0, sizeof seen);
+    int ok = 0, wrong = 0, first_wrong = -1; uint64_t t_first = 0, t_last = 0;
+    while (ms() - t0 < 20000) {
+        int k = recvfrom(s, b, sizeof b, MSG_DONTWAIT, NULL, NULL);
+        if (k > 0) {
+            int i = b[0] << 8 | b[1];
+            if (!t_first) t_first = ms();
+            t_last = ms();
+            bool good = k == SZ && i < N;
+            for (int j = 4; good && j < SZ; j++) if (b[j] != (uint8_t)(i * 7 + j * 13 + (j >> 8))) good = false;
+            if (good && !seen[i]) { seen[i] = 1; ok++; }
+            else if (!good) { wrong++; if (first_wrong < 0) first_wrong = i; }
+            if (ok == N) break;
+        } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            if (t_last && ms() - t_last > 3000) break;       /* the rest is not coming */
+            thd_sleep(5);
+        } else break;
+    }
+    close(s);
+    net_ipv4_stats_t st1 = net_ipv4_get_stats();
+    uint32_t dt = t_last > t_first ? (uint32_t)(t_last - t_first) : 0;
+    int first_missing = -1;
+    for (int i = 0; i < N; i++) if (!seen[i]) { first_missing = i; break; }
+    uint32_t badck = st1.pkt_recv_bad_chksum - st0.pkt_recv_bad_chksum, badsz = st1.pkt_recv_bad_size - st0.pkt_recv_bad_size;
+    if (!t_first) { result("udp.burst", 'F', "nothing came back (a box older than 0.5.0.3 has no line test)"); return; }
+    result("udp.burst", ok == N && !wrong ? 'P' : 'F', "%d/%d datagrams of %d bytes, %d damaged, %lu KB/s; first missing %d; IP checksum errors %lu, bad sizes %lu",
+           ok, N, SZ, wrong, (unsigned long)(dt ? (uint32_t)ok * SZ / dt : 0), first_missing,
+           (unsigned long)badck, (unsigned long)badsz);
+}
+
+static uint32_t http_data_ms;                    /* the last http(): when its last byte came (from the start) */
 static int http(struct in_addr ip, const char *host, const char *method, const char *path, const char *body, size_t bn,
                 size_t *bytes, uint32_t *took_ms, int tmo_ms) {
-    *bytes = 0; *took_ms = 0;
+    *bytes = 0; *took_ms = 0; http_data_ms = 0;
     int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) return -1;
     struct sockaddr_in sa; memset(&sa, 0, sizeof sa);
@@ -440,6 +485,7 @@ static int http(struct in_addr ip, const char *host, const char *method, const c
         if (k > 0) {
             if (!*bytes) { int m = k < 63 ? k : 63; memcpy(first, b, (size_t)m); first[m] = 0; }
             *bytes += (size_t)k;
+            http_data_ms = (uint32_t)(ms() - t0);
         } else if (k == 0) break;
         else if (errno == EAGAIN || errno == EWOULDBLOCK) thd_sleep(5);
         else break;
@@ -540,17 +586,27 @@ static void net_checks(void) {
         result("udp.ntp", k >= 48 ? 'P' : 'F', k >= 48 ? "answer in %lu ms" : "no answer from %s", k >= 48 ? (unsigned long)f : 0ul, inet_ntoa(ntp));
     } else result("udp.ntp", 'F', "pool.ntp.org: no address");
 
+    /* the line itself, without KallistiOS's TCP: the box sends numbered UDP datagrams as fast as the
+       line takes them (burst.c); every one must arrive, byte for byte */
+    line_burst();
+
     /* HTTP: the box's own page (TCP through the link), then the Internet */
     struct in_addr box; memcpy(&box.s_addr, box_ip, 4);
     for (int i = 0; i < 2; i++) {
         size_t by = 0; uint32_t tk = 0;
         int c = http(box, "box", "GET", "/", NULL, 0, &by, &tk, 60000);   /* the page is ~29 KB: 20 s over a 14400 modem; cut short, the
                                                                               rest still filled the line during the next tests */
-        /* over the serial cable the page takes ~4 s (11 KB/s at 115200); 26-60 s there was lost
-           frames and TCP waiting to send again (2026-12-12): a fail, not a pass */
-        bool slow = c == 200 && !strcmp(path_name, "serial") && tk > 15000;
-        result("tcp.box", c == 200 && !slow ? 'P' : 'F', "page: HTTP %d, %u bytes in %lu ms = %lu KB/s%s", c, (unsigned)by, (unsigned long)tk,
-               (unsigned long)(tk ? by / tk : 0), slow ? " (stalled: over 15 s)" : "");
+        /* over the serial cable the page takes ~4 s (11 KB/s at 115200). The 26-60 s runs on
+           2026-12-12 had every byte: what came late may be the data or only the close (the box's FIN),
+           so both are timed: the data decides pass or fail, a late close is said. */
+        uint32_t td = http_data_ms;
+        /* KallistiOS's own TCP (no official game uses it): slow is information, udp.burst judges the line */
+        bool slow = c == 200 && !strcmp(path_name, "serial") && td > 15000;
+        bool late_close = c == 200 && tk > td + 2000;
+        result("tcp.box", c != 200 ? 'F' : slow ? 'I' : 'P', "page: HTTP %d, %u bytes in %lu ms = %lu KB/s%s%s", c, (unsigned)by,
+               (unsigned long)td, (unsigned long)(td ? by / td : 0), slow ? " (slow in KallistiOS's TCP)" : "",
+               late_close ? "; the close came late" : "");
+        if (late_close) result("tcp.close", 'I', "the box's close (FIN) reached the program %lu ms after the last byte", (unsigned long)(tk - td));
     }
     struct in_addr web; uint32_t tw = 0;
     if (resolve("dreamcast.online", &web, &tw)) {

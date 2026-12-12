@@ -41,3 +41,6 @@ void vid_clear(uint8_t r, uint8_t g, uint8_t b);
 #define DM_640x480 1
 #define PM_RGB565 1
 int dbgio_dev_select(const char *name);
+
+typedef struct { uint32_t pkt_sent, pkt_send_failed, pkt_recv, pkt_recv_bad_size, pkt_recv_bad_chksum, pkt_recv_bad_proto; } net_ipv4_stats_t;
+static inline net_ipv4_stats_t net_ipv4_get_stats(void) { net_ipv4_stats_t s = {0}; return s; }

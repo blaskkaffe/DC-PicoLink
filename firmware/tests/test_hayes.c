@@ -72,6 +72,12 @@ int main(void) {
     CHECK(FEED(&h, "ATATDT123\r", a) == HAYES_DIAL);         CHECK(!strcmp(h.number, "123"));
     CHECK(FEED(&h, "ATDT5551234\r", a) == HAYES_DIAL);       CHECK(!strcmp(h.number, "5551234"));
     CHECK(FEED(&h, "at\x01at\r", a) == HAYES_NONE);         CHECK(strstr(a, "OK"));
+    /* KallistiOS's start text is not a command, wherever "at" is in it (0.5.0.2 dialled from it) */
+    hayes_init(&h);
+    CHECK(FEED(&h, "    PuruPuru (Vibration) Pack: JumpPack\r\n", a) == HAYES_NONE); CHECK(!a[0]);
+    CHECK(FEED(&h, "  Sat Dec 12 21:03:45 UTC 2026\r\n", a) == HAYES_NONE);           CHECK(!a[0]);
+    CHECK(FEED(&h, "KallistiOS v2.3.0 [dreamcast/pristine]\r\n", a) == HAYES_NONE);   CHECK(!a[0]);
+    CHECK(FEED(&h, "AT\r", a) == HAYES_NONE);                CHECK(strstr(a, "OK"));
 
     /* PPP flag with nothing before it: PPP starts, nothing is written */
     hayes_init(&h);

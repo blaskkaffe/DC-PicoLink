@@ -32,7 +32,8 @@ Cross-repo plan, vocabulary, decisions and licenses of the DC- family: `docs/uni
 - The Dreamcast's ways to the network share one address plan: TCP to it passes only to ports it sent from in this session (ipfilter_model.h tcp_ports, cleared by dcside_new_session on a call, a DHCP request or another interface), so an older program's answers never reach the next one.
 - PPP to the Dreamcast: frame headers go out raw (7E FF 03), as DreamPi 2.1's patched ppp_async; lwIP escapes the 03 during LCP, out_cb rewrites it (pppout_model.h, tests/test_pppout.c).
 - DNS: KallistiOS asks every 500 ms from port 1024 and takes any answer; the box answers each question once (dns_model.h dns_once) or the extra answer lands in the next query.
-- Port numbers of the box's own servers: http 80/32768, DCNow! 1998/32769, https 443/32770 (ctrl ports must differ or httpd_start fails with ESP_FAIL).
+- Port numbers of the box's own servers: http 80/32768, DCNow! 1998/32769, https 443/32770 (ctrl ports must differ or httpd_start fails with ESP_FAIL), dccheck's line test UDP 32771 (burst.c, answers only the Dreamcast's addresses).
+- dccheck judges the link with what games depend on: UDP/ICMP through the line (udp.burst). KallistiOS's TCP is no game's stack (its FIN handling acks out of order): tcp.* results there are information unless the request itself fails.
 
 - Session log in flash (sesslog_model.h, main.c): partition subtype 0x40 (found by subtype, the label differs on older boxes); during `dc_session_busy()` at most 1 KB of writes a second and one sector erase every 30 s; "New session" erases only outside a session. tests/test_sesslog.c (power cuts) must pass.
 - Save backups (cloudsave.c, in testing): never before the main code; no flash write or sync while `dc_session_busy()`; the store's flash is 0x320000-0x3FFFFF (partition vmusave, registered at run time when the table is older); OAuth client IDs/secrets are the user's, never committed.

@@ -230,7 +230,8 @@ static void sesslog_init(void) {
     xSemaphoreTake(sess_lock, portMAX_DELAY); sess_flushed = sess_wr; xSemaphoreGive(sess_lock);   /* that text is in flash already */
     if (got) {
         char m[120];
-        int k = snprintf(m, sizeof m, "---- the box started again: the %lu KB above are from before, kept in its flash ----\n", (unsigned long)(got >> 10));
+        int k = got >= 2048 ? snprintf(m, sizeof m, "---- the box started again: the %lu KB above are from before, kept in its flash ----\n", (unsigned long)(got >> 10))
+                            : snprintf(m, sizeof m, "---- the box started again: the %lu bytes above are from before, kept in its flash ----\n", (unsigned long)got);
         session_put(m, (size_t)k);
     }
     xTaskCreate(sesslog_task, "sesslog", 3072, NULL, 2, NULL);
@@ -473,6 +474,7 @@ void app_main(void) {
     link_start();
     ppp_srv_start();
     dc_eth_start();
+    burst_start();
     wired_start();
     vpn_start();
     dpbba_start();

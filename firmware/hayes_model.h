@@ -144,7 +144,11 @@ static inline hayes_ev_t hayes_byte(hayes_t *h, uint8_t c, char *out, size_t cap
            Dreamcast changed speed), its next try made "ATAT", run as ATA (answer): CONNECT, PPP,
            the next AT ended that call, and the loop kept every AT from getting its OK
            (2026-12-12, dccheck's third serial run). A real command never has "AT" after its start. */
-        if (h->n >= 2 && hayes__up((char)c) == 'T' && hayes__up(h->line[h->n - 1]) == 'A') {
+        /* Only inside a line that is itself a command: KallistiOS's start text ("PuruPuru (Vibration)",
+           "Sat Dec 12 ...") has "at" in it, and a restart there made "at ion) Pack" an ATA and "at Dec 12
+           21:03:45" a dial (0.5.0.2, 2026-12-12: a call and an AT loop at every Dreamcast start). */
+        if (h->n >= 3 && hayes__up(h->line[0]) == 'A' && hayes__up(h->line[1]) == 'T' &&
+            hayes__up((char)c) == 'T' && hayes__up(h->line[h->n - 1]) == 'A') {
             h->line[0] = h->line[h->n - 1]; h->n = 1; h->overflow = false;
         }
         if (h->n < HAYES_LINE_MAX) h->line[h->n++] = (char)c; else h->overflow = true;
