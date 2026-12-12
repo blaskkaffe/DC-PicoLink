@@ -106,8 +106,17 @@ static uint32_t wait_button(uint32_t mask) {
 static void progress(const char *fmt, ...);          /* rewrites the last screen line (below) */
 /* ---------- SD card on the serial port (the cable's slot) ---------- */
 static bool sd_there, sd_saved;
+/* a marker before each SD step, with the time since this program started: two freezes stopped
+   ~30 s after start inside the SD test (2026-12-11/12), one between the write and the delete */
+static uint64_t t_start;
+static void mk(const char *what) {
+    unsigned long s = (unsigned long)((ms() - t_start) / 1000);
+    show(C_DIM, "  > %s (%lu s)", what, s);
+    rep_log(&rep, "sd step: %s at %lu s", what, s);
+}
 static void sd_checks(void) {
     show(C_DIM, "SD card in the cable's slot...");
+    mk("starting the card");
     if (sd_init() != 0) { sd_there = false; result("sd.init", 'S', "no SD card answered (none in the slot, or the cable serves none)"); return; }
     sd_there = true;
     uint64_t size = sd_get_size();
@@ -115,6 +124,7 @@ static void sd_checks(void) {
     static uint8_t blk[64 * 512] __attribute__((aligned(32)));
     if (sd_read_blocks(0, 1, blk) != 0) result("sd.read0", 'F', "block 0 could not be read");
     else result("sd.read0", blk[510] == 0x55 && blk[511] == 0xAA ? 'P' : 'F', "block 0: signature %02X%02X", blk[510], blk[511]);
+    mk("reading 1 MB");
     uint64_t t0 = ms(); int bad = 0, n = 0;
     for (uint32_t b = 0; b < 2048; b += 64, n += 64) if (sd_read_blocks(b, 64, blk) != 0) bad++;
     uint64_t dt = ms() - t0;
@@ -122,6 +132,7 @@ static void sd_checks(void) {
 
     kos_blockdev_t dev; uint8_t pt = 0;
     if (sd_blockdev_for_partition(0, &dev, &pt) != 0) { result("sd.fat", 'F', "no first partition"); return; }
+    mk("mounting FAT");
     fs_fat_init();
     if (fs_fat_mount("/sd", &dev, FS_FAT_MOUNT_READWRITE) != 0) { result("sd.fat", 'F', "partition type %02X: not FAT", pt); return; }
     int files = 0; file_t d = fs_open("/sd", O_RDONLY | O_DIR);
@@ -130,6 +141,7 @@ static void sd_checks(void) {
 
     /* write, read back, delete: 256 KB with a pattern */
     static uint8_t wb[16384], rb[16384];
+    mk("writing DCCHECK.BIN");
     uint64_t tw = ms(); bool ok = true;
     FILE *f = fopen("/sd/DCCHECK.BIN", "wb");
     if (!f) ok = false;
@@ -144,6 +156,7 @@ static void sd_checks(void) {
         /* twice: a block wrong both times was written wrong; wrong only the first time was read stale */
         int bad1 = 0; long first = -1; int got = -1, want = -1; uint64_t dtr = 0;
         for (int pass = 0; pass < 2; pass++) {
+            mk(pass ? "reading it back again" : "reading it back");
             uint64_t tr = ms(); int bad = 0;
             f = fopen("/sd/DCCHECK.BIN", "rb");
             for (int k = 0; f && k < 16; k++) {
@@ -171,6 +184,7 @@ static void sd_checks(void) {
         else if (bad1) result("sd.readback", 'F', "%d of 512 sectors differ, first at byte %ld (%02X, wanted %02X), %lu ms", bad1, first, got & 255, want & 255, (unsigned long)dtr);
         else result("sd.readback", 'P', "same data, %lu ms = %lu KB/s", (unsigned long)dtr, (unsigned long)(dtr ? 262144 / dtr : 0));
     }
+    mk("deleting it");
     result("sd.delete", unlink("/sd/DCCHECK.BIN") == 0 ? 'P' : 'F', "test file removed");
 
     /* by hand: the card shared with the box's web page while the Dreamcast keeps reading it */
@@ -188,6 +202,7 @@ static void sd_checks(void) {
         go = (buttons() & CONT_X) != 0; thd_sleep(20);
     }
     progress("  waiting for X: done");
+    mk("wait over");
     if (!go) result("sd.shared", 'S', "not run (X not pressed)");
     else {
         show(C_TXT, "60 s: 4 s reading, 6 s quiet (page writes go in the quiet parts)");
@@ -206,6 +221,7 @@ static void sd_checks(void) {
         }
         result("sd.shared", errs ? 'F' : 'P', "%d rounds, %d errors, slowest %lu ms, root changed %d times (the page's uploads)", rounds, errs, (unsigned long)slow, seen_new);
     }
+    mk("closing the card");
     fs_fat_unmount("/sd");
     sd_shutdown();
 }
@@ -837,6 +853,7 @@ int main(int argc, char **argv) {
     dbgio_dev_select("null");            /* KOS's own messages must not go out of the serial port (PPP) */
     vid_set_mode(DM_640x480, PM_RGB565);
     vid_clear(0, 0, 0);
+    t_start = ms();
     snprintf(title, sizeof title, "dccheck %s - DC-PicoLink test", DCC_BUILD);
     self_update();
     thd_sleep(1500);
