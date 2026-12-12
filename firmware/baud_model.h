@@ -69,10 +69,24 @@ static bool ab_fraction(float wire, float rate) {
    and a faster window whose fraction the candidate is replaces it. Without that a game that sends
    short bursts at 115200 to a wire at 57600 gave windows at ~111600 and ~55800 in turn: each reset
    the other, and the cable never followed (serial over the cable, Nov 2026). */
-typedef struct { float cand; uint32_t n, fe_mark; } abc_t;
+typedef struct {
+    float cand; uint32_t n, fe_mark;
+    float low; uint32_t low_n, low_fe;    /* windows in a row at a fraction of cand (below) */
+} abc_t;
 static bool abc_step(abc_t *c, float rate, float wire, bool clean, uint32_t fe_count) {
     bool below = c->cand != 0 && rate < c->cand && ab_fraction(c->cand, rate);
-    if (below) return false;                                    /* a slow-looking window of the same DC */
+    if (below) {
+        /* a slow-looking window of the same DC, unless the DC really went down: then the windows
+           keep agreeing with each other and its bytes break. A candidate the short "AT" of a test
+           never finished (the cable at its own 115200, the DC at ~119800) turned every 57600 window
+           into "below" for good: dccheck's first 57600 test after start failed, later ones passed
+           (2026-12-12). 3 agreeing windows in a row with framing errors start the lower candidate. */
+        float dl = c->low != 0 ? rate / c->low - 1.0f : 1.0f; if (dl < 0) dl = -dl;
+        if (dl > 0.015f) { c->low = rate; c->low_n = 1; c->low_fe = fe_count; return false; }
+        if (++c->low_n < 3 || fe_count == c->low_fe) return false;
+        c->cand = rate; c->n = c->low_n - 1; c->fe_mark = c->low_fe;   /* goes on below as a candidate */
+        c->low = 0; c->low_n = 0;
+    } else { c->low = 0; c->low_n = 0; }                       /* only windows in a row count */
     float off = rate / wire - 1.0f; if (off < 0) off = -off;
     if (off < 0.025f) { c->cand = 0; c->n = 0; return false; }  /* the wire is right */
     if (c->cand != 0 && rate > c->cand && ab_fraction(rate, c->cand)) { c->cand = rate; c->n = 1; return false; }

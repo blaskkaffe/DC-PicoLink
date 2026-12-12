@@ -83,6 +83,19 @@ int main(void) {
         abc_t c7 = {0}; int f7 = -1;
         for (int i = 0; i < 20 && f7 < 0; i++) if (abc_step(&c7, 57703.0f, 120192, true, 0)) f7 = i;
         ok = ok && f7 == 15;
+        /* the first run after start: the wire at the cable's own 115200 (111607), a candidate at the DC's
+           real ~119835 left unfinished by a short AT exchange, then the DC goes to 57600 */
+        abc_t c8 = {0}; int f8 = -1; fe = 0;
+        abc_step(&c8, 119835.0f, 111607, false, fe);           /* one window of the 115200 "AT": candidate */
+        for (int i = 0; i < 16 && f8 < 0; i++) { fe += 3; if (abc_step(&c8, 57703.0f, 111607, true, fe)) f8 = i; }
+        ok = ok && f8 >= 0 && f8 <= 4;
+        /* same, but the slow windows bring no framing errors (the DC still at ~119835, no 1-bit pulses): never */
+        abc_t c9 = {0}; int f9 = -1;
+        abc_step(&c9, 119835.0f, 111607, false, 0);
+        for (int i = 0; i < 20 && f9 < 0; i++) if (abc_step(&c9, 57703.0f, 111607, true, 0)) f9 = i;
+        ok = ok && f9 < 0;
+        printf("%s auto-baud: half rate under an unfinished candidate followed after %d windows (with framing errors), %s without\n",
+               (f8 >= 0 && f8 <= 4 && f9 < 0) ? "PASS" : "FAIL", f8 + 1, f9 < 0 ? "never" : "WRONGLY");
         printf("%s auto-baud: half-rate DC with framing errors followed after %d windows, without after %d\n",
                (f6 == 2 && f7 == 15) ? "PASS" : "FAIL", f6 + 1, f7 + 1);
         printf("%s auto-baud follows a DC whose windows alternate with half its rate (followed after %d/%d/%d windows)\n",
