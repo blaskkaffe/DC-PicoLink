@@ -129,6 +129,49 @@ void *ext_alloc(size_t n) {
     return p ? p : calloc(1, n);
 }
 
+/* ---- the testing session: every status line, every Dreamcast test report and (with "Record
+   the serial bytes" on) the serial bytes as text, in one ring of 384 KB of PSRAM, so a whole
+   session goes to the developer as one file: GET /api/session.txt (session.c). Owner's request,
+   2026-12-12. The oldest text goes first when it is full. ---- */
+#define SESS_SIZE (384u * 1024u)
+static char *sess;
+static uint32_t sess_wr;                          /* bytes written so far (position = sess_wr % SESS_SIZE) */
+static SemaphoreHandle_t sess_lock;
+void session_put(const char *t, size_t n) {
+    if (!sess || !n) return;
+    xSemaphoreTake(sess_lock, portMAX_DELAY);
+    for (size_t i = 0; i < n; i++) sess[(sess_wr + i) % SESS_SIZE] = t[i];
+    sess_wr += (uint32_t)n;
+    xSemaphoreGive(sess_lock);
+}
+/* the ring's bytes from off (0 = the oldest kept) into out; returns how many; *left = still after them */
+size_t session_read(uint32_t off, char *out, size_t cap, uint32_t *left) {
+    *left = 0;
+    if (!sess) return 0;
+    xSemaphoreTake(sess_lock, portMAX_DELAY);
+    uint32_t first = sess_wr > SESS_SIZE ? sess_wr - SESS_SIZE : 0, have = sess_wr - first;
+    size_t n = 0;
+    if (off < have) {
+        n = have - off < cap ? have - off : cap;
+        for (size_t i = 0; i < n; i++) out[i] = sess[(first + off + i) % SESS_SIZE];
+        *left = have - off - (uint32_t)n;
+    }
+    xSemaphoreGive(sess_lock);
+    return n;
+}
+void session_clear(void) {
+    if (!sess) return;
+    xSemaphoreTake(sess_lock, portMAX_DELAY); sess_wr = 0; xSemaphoreGive(sess_lock);
+}
+static void session_line(const char *src, const char *text, size_t n) {
+    char h[40];
+    uint64_t ms = (uint64_t)(esp_timer_get_time() / 1000);
+    int k = snprintf(h, sizeof h, "%7lu.%01lu [%s] ", (unsigned long)(ms / 1000), (unsigned long)(ms % 1000 / 100), src);
+    if (k > 0) session_put(h, (size_t)k);
+    session_put(text, n);
+    session_put("\n", 1);
+}
+
 void log_add(const char *src, const char *text, size_t n) {
     if (!logi || !logt) return;
     if (n >= LOG_LEN) n = LOG_LEN - 1;
@@ -142,6 +185,7 @@ void log_add(const char *src, const char *text, size_t n) {
     log_tw += (uint32_t)n;
     if (crumbs.magic == CRUMB_MAGIC) snprintf(crumbs.line[crumbs.next++ % CRUMB_N], sizeof crumbs.line[0], "[%s] %.*s", src, (int)n, text);
     xSemaphoreGive(log_lock);
+    session_line(src, text, n);
     ESP_LOGI(src, "%.*s", (int)n, text);
 }
 
@@ -201,8 +245,23 @@ void ser_mon_enable(bool on) {
     xSemaphoreGive(mon_lock);
 }
 
+/* the serial bytes as text lines for the session file: printable as they are, others as \xNN */
+static void sess_ser(bool from_dc, const uint8_t *p, size_t n) {
+    static char ln[2][140]; static size_t ll[2];
+    static int last = -1;
+    int d = from_dc ? 0 : 1;
+    if (last >= 0 && last != d && ll[last]) { session_line(last ? "ser>DC" : "serDC>", ln[last], ll[last]); ll[last] = 0; }
+    last = d;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t c = p[i];
+        if (c == '\n' || ll[d] > 120) { if (ll[d]) session_line(d ? "ser>DC" : "serDC>", ln[d], ll[d]); ll[d] = 0; if (c == '\n') continue; }
+        if (c >= 32 && c < 127 && c != '\\') ln[d][ll[d]++] = (char)c;
+        else if (c != '\r') ll[d] += (size_t)snprintf(ln[d] + ll[d], 5, "\\x%02X", c);
+    }
+}
 void ser_mon_add(bool from_dc, const uint8_t *p, size_t n) {
     if (!mon_on) return;
+    sess_ser(from_dc, p, n);
     xSemaphoreTake(mon_lock, portMAX_DELAY);
     if (!mon_b) { xSemaphoreGive(mon_lock); return; }
     for (size_t i = 0; i < n; i++, mon_wr++) {
@@ -283,6 +342,8 @@ static void ota_check(void *arg) {
 
 void app_main(void) {
     log_lock = xSemaphoreCreateMutex();
+    sess_lock = xSemaphoreCreateMutex();
+    sess = heap_caps_calloc(1, SESS_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);   /* PSRAM only: no session file without it */
     logi = ext_alloc(LOG_N * sizeof *logi);
     logt = ext_alloc(LOG_TXT);
     tls_mx = xSemaphoreCreateMutex();

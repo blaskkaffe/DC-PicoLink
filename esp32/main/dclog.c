@@ -70,6 +70,9 @@ esp_err_t dclog_post(httpd_req_t *r) {
     strlcpy(rep[slot].sec, sec, sizeof rep[slot].sec);
     xSemaphoreGive(lk);
     say_line("Dreamcast test report (%s) received: %s", sec, rl[0] ? rl + 7 : "no result line");
+    xSemaphoreTake(lk, portMAX_DELAY);                  /* the whole report into the session file */
+    if (rep[slot].txt) { session_put("---- dccheck report ----\n", 25); session_put(rep[slot].txt, rep[slot].n); session_put("---- end of report ----\n", 25); }
+    xSemaphoreGive(lk);
     httpd_resp_set_type(r, "text/plain");
     return httpd_resp_sendstr(r, "ok\n");
 }
