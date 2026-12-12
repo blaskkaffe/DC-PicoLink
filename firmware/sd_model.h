@@ -75,6 +75,11 @@ typedef struct {
     volatile uint32_t reinit_rd, reinit_wr; /* of those: the last data command before was a read / a write */
     volatile uint32_t busy_max_us;      /* the longest busy after a write (KallistiOS waits 500 ms for ready, then fails the command) */
     volatile uint32_t busy_long;        /* busy phases over SD_BUSY_LONG_US */
+    /* why KallistiOS started over (2026-12-12: reads right after a file write failed, the card had no errors) */
+    volatile uint32_t rd_cut;           /* CS rose inside a read: a CMD18 before its CMD12, a CMD17 before its block (KallistiOS gave up on it) */
+    volatile uint32_t rd_cut_wait;      /* of those: while the block it waited for was not fetched yet */
+    volatile uint32_t rd_cut_blocks;    /* blocks of the last cut read already sent */
+    volatile uint32_t reinit_busy;      /* CMD0 while the card side was busy (after a write) */
 } sd_shared_t;
 #define SD_WAIT_LONG_US 40000u
 #define SD_BUSY_LONG_US 400000u
@@ -173,7 +178,14 @@ static inline void sd_start_stream(uint32_t lba, uint32_t count) {
 
 /* End of a CS frame: abort transfers, keep busy state (a real card stays busy). */
 static inline void sd_frame_end(void) {
-    if (sdc.rd_active) sd_stop_stream();
+    if (sdc.rd_active) {
+        if (sdc.rd_count != 1 || (!sdc.rd_dma && !sdc.rd_sent)) {   /* a CMD17 whose block went out is just not polled yet */
+            sd.rd_cut++;
+            if (sdc.wait_t) sd.rd_cut_wait++;
+            sd.rd_cut_blocks = sdc.rd_sent;
+        }
+        sd_stop_stream();
+    }
     if (sdc.state == SDS_WR_DATA) SD_FLUSH();
     sdc.state = SDS_CMD;
     sdc.n = 0;
@@ -207,6 +219,7 @@ static inline void sd_exec(void) {
     case 0:                                         /* GO_IDLE_STATE */
         if (!sdc.idle) {
             sd.reinits++;
+            if (sdc.busy) sd.reinit_busy++;
             if (sdc.last_op == 'r') sd.reinit_rd++;
             else if (sdc.last_op == 'w') sd.reinit_wr++;
         }
