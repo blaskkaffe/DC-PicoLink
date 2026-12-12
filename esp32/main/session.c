@@ -2,7 +2,8 @@
  * The testing session as one file (owner's request, 2026-12-12): GET /api/session.txt gives the
  * versions and the box's state now, then everything since the last clear (or the start): every
  * status line of both boards, every Dreamcast test report as it came in, and the serial bytes as
- * text while "Record the serial bytes" is on (main.c keeps them in a 384 KB ring). The traffic
+ * text while "Record the serial bytes" is on (main.c keeps them in a 384 KB ring, and the newest
+ * ~120 KB also in flash, so a restart of the box keeps them: sesslog_model.h). The traffic
  * log stays its own file (.pcapng). POST /api/session clears it, to start a new session.
  */
 #include <string.h>

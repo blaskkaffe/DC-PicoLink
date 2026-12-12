@@ -20,7 +20,9 @@
 #include "esp_system.h"
 #include "esp_attr.h"
 #include "esp_app_desc.h"
+#include "esp_partition.h"
 #include "app.h"
+#include "sesslog_model.h"
 
 /* the last status lines, kept through a restart that is not a power cut (RTC memory, not cleared at
    start): after a crash or a watchdog the log says why the ESP32 restarted and what it was doing */
@@ -159,9 +161,79 @@ size_t session_read(uint32_t off, char *out, size_t cap, uint32_t *left) {
     xSemaphoreGive(sess_lock);
     return n;
 }
+/* ---- the session kept in flash too (sesslog_model.h): the box is powered by the Dreamcast, so
+   every Dreamcast restart was a box restart and the session so far was gone (owner, 2026-12-12).
+   The 128 KB the VPN profile uploads used (partition subtype 0x40, "vpnprof": uploads were taken
+   out on 2026-12-11) hold the newest ~120 KB; at start they go back into the ring. The ring is
+   copied to flash once a second. During a Dreamcast session (dc_session_busy) at most 1 KB a
+   second and one 4 KB erase every 30 s (a flash write stops the caches for a moment: the box's
+   rule is no big flash work during a call); between sessions the next sector is erased ahead. */
+static const esp_partition_t *sl_part;
+static sl_t sl;
+static uint32_t sess_flushed;                     /* stream position copied to flash */
+static bool sess_clear_flash;                     /* "New session": erase the flash when allowed */
+static int sl_rd(void *c, uint32_t a, void *p, uint32_t n) { (void)c; return esp_partition_read(sl_part, a, p, n) != ESP_OK; }
+static int sl_wr(void *c, uint32_t a, const void *p, uint32_t n) { (void)c; return esp_partition_write(sl_part, a, p, n) != ESP_OK; }
+static int sl_er(void *c, uint32_t a) { (void)c; return esp_partition_erase_range(sl_part, a, SL_SECT) != ESP_OK; }
+static void sl_back(void *c, const char *p, uint32_t n) { (void)c; session_put(p, n); }
+
 void session_clear(void) {
     if (!sess) return;
-    xSemaphoreTake(sess_lock, portMAX_DELAY); sess_wr = 0; xSemaphoreGive(sess_lock);
+    xSemaphoreTake(sess_lock, portMAX_DELAY); sess_wr = 0; sess_flushed = 0; sess_clear_flash = sl_part != NULL; xSemaphoreGive(sess_lock);
+}
+
+static void sesslog_task(void *a) {
+    (void)a;
+    static char b[1024];
+    int64_t last_busy_erase = 0;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        bool busy = dc_session_busy();
+        xSemaphoreTake(sess_lock, portMAX_DELAY);
+        bool clr = sess_clear_flash;
+        xSemaphoreGive(sess_lock);
+        if (clr) {
+            if (busy) continue;                          /* erasing 128 KB stops the caches ~1 s: not during a call */
+            sl_clear(&sl);
+            xSemaphoreTake(sess_lock, portMAX_DELAY); sess_clear_flash = false; xSemaphoreGive(sess_lock);
+        }
+        for (int pass = 0; pass < (busy ? 1 : 64); pass++) {
+            xSemaphoreTake(sess_lock, portMAX_DELAY);
+            uint32_t wr = sess_wr, first = wr > SESS_SIZE ? wr - SESS_SIZE : 0;
+            if (sess_flushed < first) sess_flushed = first;
+            uint32_t n = wr - sess_flushed < sizeof b ? wr - sess_flushed : sizeof b;
+            for (uint32_t i = 0; i < n; i++) b[i] = sess[(sess_flushed + i) % SESS_SIZE];
+            uint32_t from = sess_flushed;
+            xSemaphoreGive(sess_lock);
+            if (!n) break;
+            int64_t now = esp_timer_get_time();
+            bool may_erase = !busy || now - last_busy_erase > 30LL * 1000000;
+            bool pre = sl.next_erased, had = sl.have; uint32_t seq0 = sl.seq;
+            uint32_t k = sl_append(&sl, b, n, may_erase);
+            if (busy && (sl.seq != seq0 || sl.have != had) && !pre) last_busy_erase = now;   /* it erased a sector */
+            xSemaphoreTake(sess_lock, portMAX_DELAY);
+            if (sess_flushed == from) sess_flushed += k;   /* unless "New session" came meanwhile */
+            xSemaphoreGive(sess_lock);
+            if (k < n) break;
+        }
+        if (!busy) sl_prepare(&sl);
+    }
+}
+
+static void sesslog_init(void) {
+    if (!sess) return;
+    sl_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, NULL);
+    if (!sl_part || sl_part->size < 4 * SL_SECT) { sl_part = NULL; return; }
+    sl = (sl_t){ .rd = sl_rd, .wr = sl_wr, .er = sl_er, .nsect = sl_part->size / SL_SECT };
+    sl_open(&sl);
+    uint32_t got = sl_load(&sl, sl_back, NULL);
+    xSemaphoreTake(sess_lock, portMAX_DELAY); sess_flushed = sess_wr; xSemaphoreGive(sess_lock);   /* that text is in flash already */
+    if (got) {
+        char m[120];
+        int k = snprintf(m, sizeof m, "---- the box started again: the %lu KB above are from before, kept in its flash ----\n", (unsigned long)(got >> 10));
+        session_put(m, (size_t)k);
+    }
+    xTaskCreate(sesslog_task, "sesslog", 3072, NULL, 2, NULL);
 }
 static void session_line(const char *src, const char *text, size_t n) {
     char h[40];
@@ -344,6 +416,7 @@ void app_main(void) {
     log_lock = xSemaphoreCreateMutex();
     sess_lock = xSemaphoreCreateMutex();
     sess = heap_caps_calloc(1, SESS_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);   /* PSRAM only: no session file without it */
+    sesslog_init();                                  /* the session from before the restart, back from flash */
     logi = ext_alloc(LOG_N * sizeof *logi);
     logt = ext_alloc(LOG_TXT);
     tls_mx = xSemaphoreCreateMutex();
