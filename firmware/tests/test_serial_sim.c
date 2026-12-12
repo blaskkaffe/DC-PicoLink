@@ -119,7 +119,7 @@ static size_t scif_run(scif_rx_t *r, const line_t *l, double until, uint8_t *out
 /* ---------- the cable's meter + auto-baud (main.c autobaud_task, same models) ---------- */
 #define SYS_HZ 250e6
 typedef struct {
-    uint32_t win[32], wn;
+    uint32_t win[AB_WIN], wn;
     abc_t abc;
     size_t hint, done;   /* edges consumed */
     int followed;
@@ -134,10 +134,10 @@ static void ab_run(ab_t *a, rx_t *r, const line_t *l, double until, uint32_t fe_
         uint32_t cyc = 2u * (uint32_t)(w * SYS_HZ / 2.0) + 4u;
         if (cyc < 40u) continue;
         a->win[a->wn++] = cyc;
-        if (a->wn < 32) continue;
+        if (a->wn < AB_WIN) continue;
         a->wn = 0;
         float rate; bool clean;
-        if (!abw_measure(a->win, (float)SYS_HZ, &rate, &clean)) continue;
+        if (!abw_measure(a->win, AB_WIN, (float)SYS_HZ, &rate, &clean)) continue;
         if (rate > 400000.0f || r->wire > 400000.0) { a->abc.cand = 0; a->abc.n = 0; continue; }
         if (l->t[a->done] < a->holdoff_until) continue;
         if (!abc_step(&a->abc, rate, (float)r->wire, clean, fe_count)) continue;
@@ -302,6 +302,32 @@ int main(void) {
         printf("%s loader 120192 -> SD -> game 111607: %s (wire %.0f)\n", rc == 0 ? "PASS" : "FAIL",
                rc == 0 ? "CONNECT" : "failed", s->rx.wire);
         fails += rc != 0;
+        free(s);
+    }
+    {   /* dccheck's speed steps, 5 rounds: AT every ~375 ms until OK at 57600, 230400, 115200 (the DC's
+           57870, 260417, 120192). On the console each step took 2.5-6.5 s with 32-pulse windows (2026-12-12). */
+        sim_t *s = calloc(1, sizeof *s); dc_t = 0;
+        sim_init(s, rates[1], 115200);
+        s->t = 0.1;
+        double pm; (void)pm;
+        dc_send(s, "AT\r", 3); dc_wait(s, "OK", 600);
+        const double steps[] = { 50e6 / (32 * 27), 50e6 / (32 * 6), 50e6 / (32 * 13) };
+        double worst = 0, sum = 0; int n = 0, failed = 0;
+        for (int round = 0; round < 5; round++)
+            for (int k = 0; k < 3; k++) {
+                s->dc_rate = steps[k]; s->srx.rate = steps[k];
+                double t0 = s->t; bool ok = false;
+                for (int tries = 0; tries < 22 && !ok; tries++) { dc_send(s, "AT\r", 3); ok = dc_wait(s, "OK", 375); }
+                double ms = (s->t - t0) * 1000;
+                if (!ok) failed++;
+                if (getenv("SIMV")) printf("  round %d step %.0f: %.0f ms (wire %.0f)\n", round, steps[k], ms, s->rx.wire);
+                if (ms > worst) worst = ms;
+                sum += ms; n++;
+            }
+        bool ok = !failed && worst < 3000;
+        printf("%s dccheck speed steps x5: %d of %d answered, average %.0f ms, slowest %.0f ms (window %d pulses)\n",
+               ok ? "PASS" : "FAIL", n - failed, n, sum / n, worst, AB_WIN);
+        fails += !ok;
         free(s);
     }
     printf(fails ? "serial_sim: %d failures\n" : "serial_sim: all ok\n", fails);

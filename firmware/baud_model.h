@@ -29,25 +29,34 @@ static bool abw_usable(const uint32_t *w, int n) {
     return n > 0 && hi * 2u >= lo * 3u;
 }
 
-/* One window of 32 low-pulse widths (system clocks) -> the DC's rate. false: not usable (equal pulses,
+/* Low pulses per window. 16 since 2026-12-12: a speed change took 3.6-6.5 s with 32 (dccheck's
+   "AT\r" gives ~10 low pulses a try, ~2.7 tries a second, and 2-4 windows had to agree). The
+   thresholds below that do not need framing errors count windows of 32 pulses' worth (AB_W32), so a
+   working link needs as much evidence as before to be retuned; with framing errors it goes twice as fast. */
+#ifndef AB_WIN
+#define AB_WIN 16
+#endif
+#define AB_W32 (32 / AB_WIN)
+
+/* One window of n low-pulse widths (system clocks) -> the DC's rate. false: not usable (equal pulses,
    too few 1-bit pulses, or the pulses are not whole bit counts). clean: >= 25% of them are 1-bit. */
-static bool abw_measure(const uint32_t *win, float clk_hz, float *rate, bool *clean) {
-    if (!abw_usable(win, 32)) return false;        /* all pulses equal: a run of zero bytes looks like a slow DC */
+static bool abw_measure(const uint32_t *win, int n, float clk_hz, float *rate, bool *clean) {
+    if (!abw_usable(win, n)) return false;         /* all pulses equal: a run of zero bytes looks like a slow DC */
     uint32_t m = 0xFFFFFFFFu;
-    for (int i = 0; i < 32; i++) if (win[i] < m) m = win[i];
+    for (int i = 0; i < n; i++) if (win[i] < m) m = win[i];
     uint64_t sum = 0; uint32_t cnt = 0;
-    for (int i = 0; i < 32; i++) if (win[i] <= m + m / 3) { sum += win[i]; cnt++; }
+    for (int i = 0; i < n; i++) if (win[i] <= m + m / 3) { sum += win[i]; cnt++; }
     if (cnt < 4) return false;
     float bit = (float)sum / (float)cnt;
     uint32_t fit = 0;                              /* pulses ~ whole bit counts? */
-    for (int i = 0; i < 32; i++) {
+    for (int i = 0; i < n; i++) {
         float q = (float)win[i] / bit, f = q - (float)(int)(q + 0.5f);
         if (f < 0) f = -f;
         if (f < 0.2f) fit++;
     }
-    if (fit < 26) return false;
+    if (fit * 16 < (uint32_t)n * 13) return false;  /* 26 of 32 */
     *rate = clk_hz / bit;
-    *clean = cnt >= 8;
+    *clean = cnt * 4 >= (uint32_t)n;
     return true;
 }
 
@@ -98,8 +107,13 @@ static bool abc_step(abc_t *c, float rate, float wire, bool clean, uint32_t fe_c
        the proof a window without 1-bit pulses cannot give: a DC really at half the wire rate damages
        its bytes. dccheck's 57600 test (wire 120192 after 115200, ~6 windows in 8 s of "AT") never
        reached 16 and failed every run (2026-12-11). */
-    if (ab_fraction(wire, rate) && c->n < 16 && !(errors && c->n >= 3)) return false;
-    if (!(errors && c->n >= 2) && !(clean && c->n >= 4)) return false;
+    if (ab_fraction(wire, rate) && c->n < 16 * AB_W32 && !(errors && c->n >= 3)) return false;
+    /* A window never reads too fast, only too slow: a clean rate well above the wire is the DC itself.
+       Going up there are often no framing errors to prove it (a 3-byte "AT" at 260417 is over within
+       one byte time at 57870, whose stop bit then samples the idle line): 57600 -> 230400 took 4.5-6.5 s
+       (console and test_serial_sim, 2026-12-12). Two agreeing clean windows are enough. */
+    bool faster = rate > wire * 1.4f && clean;
+    if (!(errors && c->n >= 2) && !(faster && c->n >= 2) && !(clean && c->n >= 4 * AB_W32)) return false;
     c->cand = 0; c->n = 0;
     return true;
 }

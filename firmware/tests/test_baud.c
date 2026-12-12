@@ -72,8 +72,8 @@ int main(void) {
         ok = ok && !any;
         /* one clean mis-measured window cannot retune a working link (needs 4 agreeing) */
         abc_t c5 = {0}; int f5 = -1;
-        for (int i = 0; i < 4 && f5 < 0; i++) if (abc_step(&c5, 120192, 115200, true, 0)) f5 = i;
-        ok = ok && f5 == 3;
+        for (int i = 0; i < 4 * AB_W32 && f5 < 0; i++) if (abc_step(&c5, 120192, 115200, true, 0)) f5 = i;
+        ok = ok && f5 == 4 * AB_W32 - 1;
         /* a DC that really went to half the wire rate (dccheck's 57600 step after 115200: wire 120192):
            its bytes break (framing errors), so 3 agreeing windows are enough */
         abc_t c6 = {0}; int f6 = -1; fe = 0;
@@ -81,8 +81,8 @@ int main(void) {
         ok = ok && f6 == 2;
         /* the same windows without framing errors (a DC at the wire rate sending no 1-bit pulses): 16 needed */
         abc_t c7 = {0}; int f7 = -1;
-        for (int i = 0; i < 20 && f7 < 0; i++) if (abc_step(&c7, 57703.0f, 120192, true, 0)) f7 = i;
-        ok = ok && f7 == 15;
+        for (int i = 0; i < 40 && f7 < 0; i++) if (abc_step(&c7, 57703.0f, 120192, true, 0)) f7 = i;
+        ok = ok && f7 == 16 * AB_W32 - 1;
         /* the first run after start: the wire at the cable's own 115200 (111607), a candidate at the DC's
            real ~119835 left unfinished by a short AT exchange, then the DC goes to 57600 */
         abc_t c8 = {0}; int f8 = -1; fe = 0;
@@ -92,12 +92,12 @@ int main(void) {
         /* same, but the slow windows bring no framing errors (the DC still at ~119835, no 1-bit pulses): never */
         abc_t c9 = {0}; int f9 = -1;
         abc_step(&c9, 119835.0f, 111607, false, 0);
-        for (int i = 0; i < 20 && f9 < 0; i++) if (abc_step(&c9, 57703.0f, 111607, true, 0)) f9 = i;
+        for (int i = 0; i < 40 && f9 < 0; i++) if (abc_step(&c9, 57703.0f, 111607, true, 0)) f9 = i;
         ok = ok && f9 < 0;
         printf("%s auto-baud: half rate under an unfinished candidate followed after %d windows (with framing errors), %s without\n",
                (f8 >= 0 && f8 <= 4 && f9 < 0) ? "PASS" : "FAIL", f8 + 1, f9 < 0 ? "never" : "WRONGLY");
         printf("%s auto-baud: half-rate DC with framing errors followed after %d windows, without after %d\n",
-               (f6 == 2 && f7 == 15) ? "PASS" : "FAIL", f6 + 1, f7 + 1);
+               (f6 == 2 && f7 == 16 * AB_W32 - 1) ? "PASS" : "FAIL", f6 + 1, f7 + 1);
         printf("%s auto-baud follows a DC whose windows alternate with half its rate (followed after %d/%d/%d windows)\n",
                ok ? "PASS" : "FAIL", followed + 1, f2 + 1, f3 + 1);
         fails += !ok;
