@@ -114,7 +114,8 @@ static void mk(const char *what) {
     show(C_DIM, "  > %s (%lu s)", what, s);
     rep_log(&rep, "sd step: %s at %lu s", what, s);
 }
-static void sd_checks(void) {
+enum { SDT_READ = 1, SDT_FILE = 2, SDT_SHARED = 4, SDT_ALL = 7 };
+static void sd_checks(unsigned what) {
     show(C_DIM, "SD card in the cable's slot...");
     mk("starting the card");
     if (sd_init() != 0) { sd_there = false; result("sd.init", 'S', "no SD card answered (none in the slot, or the cable serves none)"); return; }
@@ -122,6 +123,7 @@ static void sd_checks(void) {
     uint64_t size = sd_get_size();
     result("sd.init", 'P', "%lu MB", (unsigned long)(size / (1024 * 1024)));
     static uint8_t blk[64 * 512] __attribute__((aligned(32)));
+    if (what & SDT_READ) {
     if (sd_read_blocks(0, 1, blk) != 0) result("sd.read0", 'F', "block 0 could not be read");
     else result("sd.read0", blk[510] == 0x55 && blk[511] == 0xAA ? 'P' : 'F', "block 0: signature %02X%02X", blk[510], blk[511]);
     mk("reading 1 MB");
@@ -129,6 +131,8 @@ static void sd_checks(void) {
     for (uint32_t b = 0; b < 2048; b += 64, n += 64) if (sd_read_blocks(b, 64, blk) != 0) bad++;
     uint64_t dt = ms() - t0;
     result("sd.readspeed", bad ? 'F' : 'P', "%d KB in %lu ms = %lu KB/s, %d failed reads", n / 2, (unsigned long)dt, (unsigned long)(dt ? (uint64_t)n * 512 / dt : 0), bad);
+    }
+    if (!(what & (SDT_FILE | SDT_SHARED))) { mk("closing the card"); sd_shutdown(); return; }
 
     kos_blockdev_t dev; uint8_t pt = 0;
     if (sd_blockdev_for_partition(0, &dev, &pt) != 0) { result("sd.fat", 'F', "no first partition"); return; }
@@ -140,6 +144,7 @@ static void sd_checks(void) {
     result("sd.fat", 'P', "partition type %02X, %d entries in the root", pt, files);
 
     /* write, read back, delete: 256 KB with a pattern */
+    if (what & SDT_FILE) {
     static uint8_t wb[16384], rb[16384];
     mk("writing DCCHECK.BIN");
     uint64_t tw = ms(); bool ok = true;
@@ -186,8 +191,13 @@ static void sd_checks(void) {
     }
     mk("deleting it");
     result("sd.delete", unlink("/sd/DCCHECK.BIN") == 0 ? 'P' : 'F', "test file removed");
+    }
+    if (!(what & SDT_SHARED)) { mk("closing the card"); fs_fat_unmount("/sd"); sd_shutdown(); return; }
 
     /* by hand: the card shared with the box's web page while the Dreamcast keeps reading it */
+    bool go = what != SDT_ALL;                   /* chosen on its own: no question */
+    if (go) show(C_WARN, "On the page now: list, download and upload a file.");
+    else {
     show(C_WARN, "Shared card check? Press X within 5 s, then on");
     show(C_WARN, "the page: list, download and upload a file.");
     show(C_DIM, " ");
@@ -195,7 +205,7 @@ static void sd_checks(void) {
        itself stops (a sleep that never returns) and the interrupt mask whether it could */
     { irq_mask_t m = irq_disable(); irq_restore(m);
       rep_log(&rep, "sd: before the wait: interrupt mask %lu, %lu ms", (unsigned long)((m >> 4) & 15), (unsigned long)ms()); }
-    uint64_t until = ms() + 5000; bool go = false; int left = -1;
+    uint64_t until = ms() + 5000; int left = -1;
     while (ms() < until && !go) {
         int l = (int)((until - ms() + 999) / 1000);
         if (l != left) { left = l; progress("  waiting for X: %d s", l); }
@@ -203,6 +213,7 @@ static void sd_checks(void) {
     }
     progress("  waiting for X: done");
     mk("wait over");
+    }
     if (!go) result("sd.shared", 'S', "not run (X not pressed)");
     else {
         show(C_TXT, "60 s: 4 s reading, 6 s quiet (page writes go in the quiet parts)");
@@ -883,15 +894,28 @@ int main(int argc, char **argv) {
     if (b & (CONT_DPAD_UP | CONT_DPAD_DOWN)) {
         /* no network: the report goes on the card (and the QR code) */
         if (b & CONT_DPAD_UP) {
-            if (!loaded_serial()) sd_checks(); else result("sd.init", 'S', "dcload-serial holds the serial port");
-            isp_checks();
-            if (sd_there) {
-                static uint8_t b0[512] __attribute__((aligned(32)));
-                /* sd_checks ended with sd_shutdown: start the card again first */
-                if (sd_init() != 0) result("sd.after_isp", 'F', "the card did not start again after the flash reads");
-                else if (sd_read_blocks(0, 1, b0) != 0) result("sd.after_isp", 'F', "block 0 could not be read after the flash reads");
-                else result("sd.after_isp", 'P', "block 0 still reads after the flash reads");
-                sd_shutdown();
+            show(C_TXT, "SD card: which test?");
+            show(C_TXT, " A  read: start the card, block 0, 1 MB read speed");
+            show(C_TXT, " B  files: FAT, write 256 KB, read it back, delete");
+            show(C_TXT, " X  shared: 60 s of reads while you use the page");
+            show(C_TXT, " Y  ISP settings in the flash, then block 0 again");
+            show(C_TXT, " Start  all of them in a row");
+            uint32_t s2 = wait_button(CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START);
+            unsigned what = s2 & CONT_A ? SDT_READ : s2 & CONT_B ? SDT_FILE : s2 & CONT_X ? SDT_SHARED : s2 & CONT_Y ? 0 : SDT_ALL;
+            rep_log(&rep, "sd test: %s", s2 & CONT_A ? "read" : s2 & CONT_B ? "files" : s2 & CONT_X ? "shared" : s2 & CONT_Y ? "isp" : "all");
+            if (loaded_serial()) result("sd.init", 'S', "dcload-serial holds the serial port");
+            else if (what) sd_checks(what);
+            else sd_there = true;
+            if (!what || what == SDT_ALL) {
+                isp_checks();
+                if (sd_there && !loaded_serial()) {
+                    static uint8_t b0[512] __attribute__((aligned(32)));
+                    mk("starting the card after the flash reads");
+                    if (sd_init() != 0) result("sd.after_isp", 'F', "the card did not start again after the flash reads");
+                    else if (sd_read_blocks(0, 1, b0) != 0) result("sd.after_isp", 'F', "block 0 could not be read after the flash reads");
+                    else result("sd.after_isp", 'P', "block 0 still reads after the flash reads");
+                    sd_shutdown();
+                }
             }
         } else {
             sd_there = true;                      /* the switching test uses the card itself */
