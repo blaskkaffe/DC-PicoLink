@@ -21,7 +21,7 @@
 * Written since the last hardware test (host-tested): UDP-first queue for the serial line,
   VPN auto picks the fastest ping, DCNow! ID clone (no typed IDs), the slot card's files on the web page,
   the ESP32's USB socket taking a modem or a DC-PicoLink cable (the link over USB), hubs.
-* USB Ethernet adapters on the USB socket (usbeth.c, 2026-12-12, not on hardware yet): CDC-ECM, Realtek RTL8152/8153 switched to their ECM configuration; the wired port's roles (uplink or BBA socket). Next: NCM adapters; ASIX (vendor protocol) is not planned.
+* Wired ports (wired.c, 2026-12-12, USB not on hardware yet): the W5500 module and a USB Ethernet adapter (usbeth.c, CDC-ECM; Realtek RTL8152/8153 switched to their ECM configuration) with the same rules, each the uplink or the BBA socket, both at once. To do: CDC-NCM adapters; ASIX (vendor protocol) is not planned.
 * Written and host-tested, **not on hardware yet**: the soldered stack, W5500 emulation as a
   network, SD slot on SPI1 (GP26-29), the wired uplink / BBA port, USB modem, DCNet,
   Netlink/XBAND/Capcom, shared-IPv4 check.

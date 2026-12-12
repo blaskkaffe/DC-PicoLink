@@ -30,7 +30,7 @@ a matchbox. You set it up from a web page on your phone or computer.
 
 | | |
 |---|---|
-| 🌐 **Get games online** | Through the Dreamcast's own modem (with a USB modem plugged into the box), the serial port, or the Broadband Adapter. It works like a DreamPi: Dreamcast Live, DCNow!, DCNet, the VPN for games that need it, port forwarding. |
+| 🌐 **Get games online** | Through the Dreamcast's own modem (with a USB modem plugged into the box), the serial port, or the Broadband Adapter (into the box's W5500 module or a USB Ethernet adapter). It works like a DreamPi: Dreamcast Live, DCNow!, DCNet, the VPN for games that need it, port forwarding. |
 | 💾 **Act as an SD card** | Put a microSD card in the cable's slot: programs like openMenu use it for settings and memory card (VMU) backups. You can copy files to and from it on the web page. |
 | 🔌 **Act as a coder's cable** | For homebrew developers: upload programs (dcload), the KallistiOS console, serial games. |
 | 🖧 **Act as a network adapter** | For homebrew and patched games that use the W5500 network chip. |
@@ -40,17 +40,16 @@ a matchbox. You set it up from a web page on your phone or computer.
 | ☁️ **Save backups** *(testing)* | Keeps your VMU saves in the box and copies them to your own cloud folder (Google Drive or WebDAV). |
 
 You don't have to build everything: the cable works on its own with a DreamPi or a computer, and
-the extras (SD card slot, USB modem, wired Ethernet) are optional.
+the extras (SD card slot, USB modem, wired Ethernet: a W5500 module or a USB Ethernet adapter) are optional.
 
 ## What works today
 
 | | Status |
 |---|---|
-| Online over the serial port (Wi-Fi, DNS, VPN, DCNow!) | ✅ tried with a Dreamcast: Quake III Arena, Unreal Tournament |
+| Online over the serial port (Wi-Fi, DNS, VPN, DCNow!) | ✅ tried with a Dreamcast: Quake III Arena, Unreal Tournament, Alien Front Online |
 | Online with the Dreamcast's modem (USB modem in the box) | 🟡 connects (4x4 Evolution reaches its server); more games being tested |
 | W5500 network, SD card, updates from the page | 🟡 working in tests, still being checked |
-| Alien Front Online | 🔴 being worked on |
-| Broadband Adapter, DCNet, Netlink, save backups | ⚪ written, not tried on hardware yet |
+| Broadband Adapter, wired ports (W5500 module, USB Ethernet adapter), DCNet, Netlink, save backups | ⚪ written, not tried on hardware yet |
 
 The full list, game by game: [docs/STATUS.md](docs/STATUS.md).
 

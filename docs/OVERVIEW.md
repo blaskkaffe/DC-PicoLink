@@ -77,14 +77,14 @@ ESP32 details: [esp32/README.md](../esp32/README.md).
 
 | | What it does | Like DreamPi |
 |---|---|---|
-| Internet | home Wi-Fi, or a W5500 Ethernet module on the ESP32 as uplink | |
+| Internet | home Wi-Fi, or a wired port as uplink: a W5500 Ethernet module on the ESP32 or a USB Ethernet adapter on its USB socket | |
 | Setup | own Wi-Fi network `DC-PicoLink-XXXX`, web page with status, log, settings | |
 | Serial cable | modem emulation (`AT`, `ATD`), PPP server, NAT | serial PPP |
 | W5500 emulation | the Dreamcast's W5500 network: DHCP, DNS, NAT | `dcusb0` |
 | SD card | a microSD on the Zero's SPI1 is the Dreamcast's SD card | (dcsd image) |
 | SD files | the slot card's files on the web page: copy saves to and from a computer or phone | |
 | USB modem | a USB voice modem on the ESP32: dial tone, number, answer, PPP | yes |
-| BBA | the Dreamcast's Broadband Adapter on the ESP32's W5500 module | |
+| BBA | the Dreamcast's Broadband Adapter on a wired port: the W5500 module or a USB Ethernet adapter | |
 | DNS | DreamPi's DNS list from dreamcast.online, revival DNS; over TCP when the router intercepts DNS | yes |
 | DCNow! | reports, and `dreampi.local:1998` for dreamcast.online/now/configure | yes |
 | Network switch | two buttons at the top of the page: DCNow! (default) or DCNet, from the next call, whatever number the game dials; `*69` still goes to DCNet while DCNow! is selected (tick box). | yes |
@@ -193,8 +193,10 @@ No card-detect pin: the cable looks for a card every 2 s.
 | USB-C (modem build) | a USB host for one device (a hub works too): a USB voice modem through an OTG adapter (the Dreamcast's modem joins it by a phone cord, as with a DreamPi), or a DC-PicoLink cable: the link then runs over USB, no link wires needed |
 | GPIO43 / GPIO44 | console TX / RX (UART0, 115200) |
 
-The W5500 module is the Internet uplink when a router answers DHCP on it, otherwise the
-socket for the Dreamcast's Broadband Adapter.
+The box has up to two wired ports with the same rules: the W5500 module and a USB Ethernet
+adapter (CDC-ECM, e.g. Realtek RTL8152/8153, in the modem build's USB socket, also through a hub).
+Each is the Internet uplink when a router answers DHCP on it, otherwise the socket for the
+Dreamcast's Broadband Adapter; both work at once (one the BBA socket, the other the uplink).
 
 ### Power and USB
 
@@ -202,8 +204,8 @@ socket for the Dreamcast's Broadband Adapter.
   time** (the Zero has no diode on its USB 5 V). The Zero's USB is for updates and for a
   computer (it then takes the serial and network traffic, as with DreamPi); the ESP32's USB-C
   is its console, or in the modem build the socket for a USB modem or a DC-PicoLink cable (then
-  the link runs over USB and needs no link wires; the ESP32 powers it). USB Ethernet adapters are
-  not supported yet (on the to-do list: [docs/STATUS.md](STATUS.md#to-do)).
+  the link runs over USB and needs no link wires; the ESP32 powers it), or a USB Ethernet adapter
+  (CDC-ECM; NCM-only adapters and ASIX are not supported: [docs/STATUS.md](STATUS.md#to-do)).
 * **From the Dreamcast (serial port pin 1, +5 V):** works. The stack with the SD card reader and
   a USB modem has run from pin 1 through a Schottky diode (no fuse), Wi-Fi on (Dec 2026). The
   diode (e.g. SS14 or 1N5819, bar towards the boards) is required, so a USB cable plugged in later
@@ -272,12 +274,13 @@ Which address where (the ESP32 box):
 | Dreamcast joined by | Internet over | The Dreamcast gets |
 |---|---|---|
 | The cable's emulated W5500 (RP2040) | Wi-Fi or the wired uplink | 192.168.98.x (DHCP), NAT to the uplink |
-| BBA into the W5500 module (BBA role) | Wi-Fi only: the module's one port is the Dreamcast's | 192.168.98.x (DHCP), NAT to Wi-Fi |
+| BBA into a wired port (BBA role: W5500 module or USB Ethernet adapter) | Wi-Fi, or the other wired port as uplink | 192.168.98.x (DHCP), NAT to the uplink |
 | Modem (USB) or the cable's serial port | Wi-Fi or the wired uplink | home network .98 (or 192.168.98.2 when no home address is free) |
 
-The W5500 module picks its role by itself: if a router answers DHCP on its cable it is the way to
-the Internet (the router's address, ahead of Wi-Fi), if nothing answers in 10 s it is the BBA
-socket (a Dreamcast adapter, SEGA MAC 00:D0:F1, switches it at once). A USB Ethernet adapter is not supported yet.
+Each wired port (W5500 module, USB Ethernet adapter) picks its role by itself: if a router answers
+DHCP on its cable it is the way to the Internet (the router's address, ahead of Wi-Fi), if nothing
+answers in 10 s it is the BBA socket (a Dreamcast adapter, SEGA MAC 00:D0:F1, switches it at
+once). One BBA socket at a time: with both ports on Dreamcast-only cables, the second waits.
 
 Games patched by DC99 for the BBA (Power Smash, Sega Tetris and others whose patch knows
 [DreamPi BBA Link](https://dc99.net/bbalink/)) ask on UDP 9998 whether a DreamPi is in their path.

@@ -1,6 +1,7 @@
 /*
  * A USB Ethernet adapter on the ESP32's USB socket (owner, 2026-12-12): the wired port's other
- * hardware (wired.c: uplink to the router, or the socket for the Dreamcast's broadband adapter).
+ * hardware next to the W5500 module (wired.c: each port the uplink to the router or the socket for
+ * the Dreamcast's broadband adapter, both at once).
  *
  * The class is CDC-ECM: one Ethernet frame per bulk transfer each way, a short packet (or a zero
  * length one) ends it, and a notification on the interrupt endpoint says whether a cable is in.
@@ -167,7 +168,7 @@ static void bring_up(uint8_t addr) {
     }
     uint16_t vid = dd->idVendor, pid = dd->idProduct;
     if (!wired_usb_wanted()) {
-        say_line("USB: Ethernet adapter %04x:%04x plugged in; the W5500 module is the wired port, so it is not used", vid, pid);
+        say_line("USB: Ethernet adapter %04x:%04x plugged in, but one is already in use: one USB adapter at a time", vid, pid);
         usb_host_device_close(c, dev); dev = NULL; return;
     }
     if (!xfers_alloc()) {

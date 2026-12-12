@@ -10,9 +10,9 @@
  * Safety: a DHCP server on somebody's home network is harmful, so in the BBA role every frame
  * from another DHCP server sends the port straight back to the uplink role for a minute.
  *
- * Without a module on the pins the driver's chip check fails at start; the port then waits for a
- * USB Ethernet adapter on the USB socket instead (usbeth.c, CDC-ECM): the same roles, the same
- * rules. One port at a time: a module found at start keeps the port.
+ * Two ports with the same rules: the W5500 module (found at start, or not) and a USB Ethernet
+ * adapter on the USB socket (usbeth.c, CDC-ECM, at any time). Each finds its role by itself, and
+ * both can work at once: one the Dreamcast's socket, the other the way out (or both ways out).
  */
 #include <stdlib.h>
 #include "sdkconfig.h"
@@ -47,31 +47,45 @@
 enum { R_OFF, R_DETECT, R_UPLINK, R_BBA };
 static const char *const role_name[] = { "none", "detect", "uplink", "bba" };
 
-static esp_eth_handle_t eth;
-static volatile bool via_usb;                     /* the port is a USB Ethernet adapter (usbeth.c) */
-bool usbeth_tx(const uint8_t *f, size_t n);
-static esp_netif_t *up_if, *bba_if;
-static esp_netif_t *volatile cur;                 /* where received frames go */
-static volatile bool present, link_on, foreign_dhcp;
-static volatile int role = R_OFF;
-static volatile int64_t last_dc_us = -QUIET_US * 2;
-static ipf_t ipf, ipf_in;
-static uint32_t lease_ip;                         /* the Dreamcast's address (network order): DHCP lease, or learnt from its frames */
-static struct { uint32_t rx, tx, rx_drop, tx_drop, leases, to_bba, foreign; char ip[16]; } cnt;
-/* devices seen on the cable while finding the role: a Dreamcast's BBA is one device; a home
-   network shows several (router, others), and must never get our DHCP server */
+/* Two ports, the same rules for both (owner, 2026-12-12): the W5500 module and a USB Ethernet
+   adapter (usbeth.c), each the uplink or the BBA socket by itself, both at once (one the BBA
+   socket, the other the way out). One BBA socket at a time: it is 192.168.98.1, the Dreamcast
+   network; a second port that would be one waits as an uplink-in-waiting and says so. */
 #define SEEN_MACS 4
-static uint8_t seen_mac[SEEN_MACS][6];
-static volatile int seen_macs;
-static uint8_t own_mac[6];
-static void note_mac(const uint8_t *src) {
-    if (src[0] & 1 || !memcmp(src, own_mac, 6)) return;           /* multicast source: invalid; our own */
-    int n = seen_macs;
-    for (int i = 0; i < n; i++) if (!memcmp(seen_mac[i], src, 6)) return;
-    if (n < SEEN_MACS) { memcpy(seen_mac[n], src, 6); seen_macs = n + 1; }
+typedef struct {
+    const char *name;                             /* "wired port (W5500)" / "wired port (USB)" */
+    const char *kind;                             /* "w5500" / "usb" */
+    bool usb;
+    esp_netif_t *up_if, *bba_if;
+    esp_netif_t *volatile cur;                    /* where received frames go */
+    volatile bool present, link_on, foreign_dhcp;
+    volatile int role;
+    volatile int64_t last_dc_us;
+    ipf_t ipf, ipf_in;
+    uint32_t lease_ip;                            /* the Dreamcast's address (network order) */
+    struct { uint32_t rx, tx, rx_drop, tx_drop, leases, to_bba, foreign; char ip[16]; } cnt;
+    uint8_t seen_mac[SEEN_MACS][6];
+    volatile int seen_macs;
+    uint8_t own_mac[6];
+} wport_t;
+
+static wport_t P[2] = {
+    { .name = "wired port (W5500)", .kind = "w5500", .usb = false, .last_dc_us = -QUIET_US * 2 },
+    { .name = "wired port (USB)",   .kind = "usb",   .usb = true,  .last_dc_us = -QUIET_US * 2 },
+};
+static esp_eth_handle_t eth;                      /* the W5500 module (P[0]) */
+bool usbeth_tx(const uint8_t *f, size_t n);
+
+static wport_t *bba_port(void) { for (int i = 0; i < 2; i++) if (P[i].role == R_BBA) return &P[i]; return NULL; }
+
+static void note_mac(wport_t *p, const uint8_t *src) {
+    if (src[0] & 1 || !memcmp(src, p->own_mac, 6)) return;        /* multicast source: invalid; our own */
+    int n = p->seen_macs;
+    for (int i = 0; i < n; i++) if (!memcmp(p->seen_mac[i], src, 6)) return;
+    if (n < SEEN_MACS) { memcpy(p->seen_mac[n], src, 6); p->seen_macs = n + 1; }
 }
 
-static void say(const char *m) { log_add("esp32", m, strlen(m)); }
+static void say_p(const wport_t *p, const char *m) { say_line("%s: %s", p->name, m); }
 
 /* a DHCP server's packet (UDP from port 67) that isn't ours */
 static bool is_dhcp_server_frame(const uint8_t *f, uint32_t n) {
@@ -82,44 +96,47 @@ static bool is_dhcp_server_frame(const uint8_t *f, uint32_t n) {
     return f[14 + ihl] == 0 && f[14 + ihl + 1] == 67;
 }
 
-/* the driver's receive path (its own task); buf is malloc'ed and ours to free or pass on */
-static esp_err_t eth_in(esp_eth_handle_t h, uint8_t *buf, uint32_t len, void *priv) {
-    (void)h; (void)priv;
-    esp_netif_t *to = cur;
-    if (!to || len < 14 || len > 1514) { free(buf); cnt.rx_drop++; return ESP_OK; }
-    if (role == R_DETECT) note_mac(buf + 6);
-    if (to == bba_if) {
-        if (is_dhcp_server_frame(buf, len)) { foreign_dhcp = true; cnt.foreign++; free(buf); return ESP_OK; }
-        ipf.public_ip = pubip_get(); ipf.dnat = dnat_rules();
+/* a frame from a port; buf is malloc'ed and ours to free or pass on */
+static esp_err_t port_in(wport_t *p, uint8_t *buf, uint32_t len) {
+    esp_netif_t *to = p->cur;
+    if (!to || len < 14 || len > 1514) { free(buf); p->cnt.rx_drop++; return ESP_OK; }
+    if (p->role == R_DETECT) note_mac(p, buf + 6);
+    if (to == p->bba_if) {
+        if (is_dhcp_server_frame(buf, len)) { p->foreign_dhcp = true; p->cnt.foreign++; free(buf); return ESP_OK; }
+        p->ipf.public_ip = pubip_get(); p->ipf.dnat = dnat_rules();
         tracelog_eth(true, true, buf, len);
         if (ethtrace_is_discover(buf, len)) dcside_new_session();       /* before the filter notes the frame's port */
-        dcside_heard((struct netif *)esp_netif_get_netif_impl(bba_if));
-        if (!ipf_ether(&ipf, buf, len, (uint32_t)(esp_timer_get_time() / 1000))) { free(buf); return ESP_OK; }
-        last_dc_us = esp_timer_get_time(); leds_dc_data++;
+        dcside_heard((struct netif *)esp_netif_get_netif_impl(p->bba_if));
+        if (!ipf_ether(&p->ipf, buf, len, (uint32_t)(esp_timer_get_time() / 1000))) { free(buf); return ESP_OK; }
+        p->last_dc_us = esp_timer_get_time(); leds_dc_data++;
         uint32_t h = dcf_src_ip(buf, len, BBA_IP, IPP_MASK), a = lwip_htonl(h);   /* a fixed address never asks DHCP: learn it from its frames */
-        if (h && a != lease_ip) {
-            lease_ip = a;
+        if (h && a != p->lease_ip) {
+            p->lease_ip = a;
             esp_ip4_addr_t ip = { .addr = a };
-            if (ipp_dc_host(h)) say_line("wired port: the Dreamcast uses " IPSTR " (a fixed address)", IP2STR(&ip));
-            else say_line("wired port: the Dreamcast uses its fixed address " IPSTR " from another network: this box answers as its gateway and DNS (as DreamPi BBA Link)", IP2STR(&ip));
+            if (ipp_dc_host(h)) say_line("%s: the Dreamcast uses " IPSTR " (a fixed address)", p->name, IP2STR(&ip));
+            else say_line("%s: the Dreamcast uses its fixed address " IPSTR " from another network: this box answers as its gateway and DNS (as DreamPi BBA Link)", p->name, IP2STR(&ip));
         }
-        dcside_heard((struct netif *)esp_netif_get_netif_impl(bba_if));   /* replies for the Dreamcast network go here now */
+        dcside_heard((struct netif *)esp_netif_get_netif_impl(p->bba_if));   /* replies for the Dreamcast network go here now */
     }
-    cnt.rx++;
+    p->cnt.rx++;
     return esp_netif_receive(to, buf, len, buf);                   /* lwIP frees it through free_cb */
 }
+static esp_err_t eth_in(esp_eth_handle_t h, uint8_t *buf, uint32_t len, void *priv) { (void)h; (void)priv; return port_in(&P[0], buf, len); }
 
 static esp_err_t tx_cb(void *h, void *buf, size_t len) {
-    if (h == bba_if) {
-        if (role != R_BBA) { cnt.tx_drop++; return ESP_OK; }
-        ipf_in.public_ip = pubip_get(); ipf_in.dnat = dnat_rules();
-        if (!ipf_ether_to_dc(&ipf_in, buf, len)) return ESP_OK;         /* an older session's TCP (ipfilter_model.h) */
+    wport_t *p = NULL;
+    for (int i = 0; i < 2; i++) if (h == P[i].up_if || h == P[i].bba_if) p = &P[i];
+    if (!p) return ESP_OK;
+    if (h == p->bba_if) {
+        if (p->role != R_BBA) { p->cnt.tx_drop++; return ESP_OK; }
+        p->ipf_in.public_ip = pubip_get(); p->ipf_in.dnat = dnat_rules();
+        if (!ipf_ether_to_dc(&p->ipf_in, buf, len)) return ESP_OK;      /* an older session's TCP (ipfilter_model.h) */
         tracelog_eth(true, false, buf, len);
         leds_dc_data++;
     }
-    bool sent = via_usb ? usbeth_tx(buf, len) : (eth && esp_eth_transmit(eth, buf, (uint32_t)len) == ESP_OK);
-    if (!sent) { cnt.tx_drop++; return ESP_OK; }
-    cnt.tx++;
+    bool sent = p->usb ? usbeth_tx(buf, len) : (eth && esp_eth_transmit(eth, buf, (uint32_t)len) == ESP_OK);
+    if (!sent) { p->cnt.tx_drop++; return ESP_OK; }
+    p->cnt.tx++;
     return ESP_OK;
 }
 
@@ -128,155 +145,171 @@ static void free_cb(void *h, void *buf) { (void)h; free(buf); }
 static void on_eth(void *arg, esp_event_base_t base, int32_t id, void *data) {
     (void)arg; (void)base;
     if (!eth || *(esp_eth_handle_t *)data != eth) return;
-    if (id == ETHERNET_EVENT_CONNECTED) link_on = true;
-    else if (id == ETHERNET_EVENT_DISCONNECTED || id == ETHERNET_EVENT_STOP) link_on = false;
+    if (id == ETHERNET_EVENT_CONNECTED) P[0].link_on = true;
+    else if (id == ETHERNET_EVENT_DISCONNECTED || id == ETHERNET_EVENT_STOP) P[0].link_on = false;
 }
 
-bool wired_dc_active(void) { return role == R_BBA && esp_timer_get_time() - last_dc_us < QUIET_US; }
-uint32_t wired_dc_ip(void) { return role == R_BBA ? lease_ip : 0; }
-struct netif *wired_dc_netif(void) { return bba_if ? (struct netif *)esp_netif_get_netif_impl(bba_if) : NULL; }
+bool wired_dc_active(void) { wport_t *p = bba_port(); return p && esp_timer_get_time() - p->last_dc_us < QUIET_US; }
+uint32_t wired_dc_ip(void) { wport_t *p = bba_port(); return p ? p->lease_ip : 0; }
+struct netif *wired_dc_netif(void) {
+    wport_t *p = bba_port();
+    esp_netif_t *n = p ? p->bba_if : P[0].bba_if ? P[0].bba_if : P[1].bba_if;
+    return n ? (struct netif *)esp_netif_get_netif_impl(n) : NULL;
+}
 
 static void on_lease(void *arg, esp_event_base_t base, int32_t id, void *data) {
     (void)arg; (void)base; (void)id;
     const ip_event_ap_staipassigned_t *e = data;
-    if (e->esp_netif != bba_if) return;
-    cnt.leases++;
-    lease_ip = e->ip.addr;
-    say_line("wired port: the Dreamcast's broadband adapter got " IPSTR " by DHCP", IP2STR(&e->ip));
+    for (int i = 0; i < 2; i++) {
+        wport_t *p = &P[i];
+        if (!p->bba_if || e->esp_netif != p->bba_if) continue;
+        p->cnt.leases++;
+        p->lease_ip = e->ip.addr;
+        say_line("%s: the Dreamcast's broadband adapter got " IPSTR " by DHCP", p->name, IP2STR(&e->ip));
+    }
 }
 
-static void up_on(void) {
-    esp_netif_action_start(up_if, NULL, 0, NULL);
-    esp_netif_set_mac(up_if, own_mac);                             /* into lwIP's interface too (dc_eth.c says why) */
-    esp_netif_action_connected(up_if, NULL, 0, NULL);              /* starts the DHCP client */
-    cur = up_if;
+static void up_on(wport_t *p) {
+    esp_netif_action_start(p->up_if, NULL, 0, NULL);
+    esp_netif_set_mac(p->up_if, p->own_mac);                       /* into lwIP's interface too (dc_eth.c says why) */
+    esp_netif_action_connected(p->up_if, NULL, 0, NULL);           /* starts the DHCP client */
+    p->cur = p->up_if;
 }
 
-static void up_off(void) {
-    cur = NULL;
-    esp_netif_action_disconnected(up_if, NULL, 0, NULL);
-    esp_netif_action_stop(up_if, NULL, 0, NULL);
+static void up_off(wport_t *p) {
+    p->cur = NULL;
+    esp_netif_action_disconnected(p->up_if, NULL, 0, NULL);
+    esp_netif_action_stop(p->up_if, NULL, 0, NULL);
 }
 
-static void bba_on(void) {
-    esp_netif_action_start(bba_if, NULL, 0, NULL);                 /* AUTOUP: also starts the DHCP server */
-    esp_netif_set_mac(bba_if, own_mac);                            /* into lwIP's interface too (dc_eth.c says why) */
-    esp_netif_dhcps_stop(bba_if);
+static void bba_on(wport_t *p) {
+    esp_netif_action_start(p->bba_if, NULL, 0, NULL);              /* AUTOUP: also starts the DHCP server */
+    esp_netif_set_mac(p->bba_if, p->own_mac);                      /* into lwIP's interface too (dc_eth.c says why) */
+    esp_netif_dhcps_stop(p->bba_if);
     esp_netif_dns_info_t dns = { .ip = { .type = ESP_IPADDR_TYPE_V4, .u_addr.ip4.addr = IPP_ESP(IPP_BOX) } };
-    esp_netif_set_dns_info(bba_if, ESP_NETIF_DNS_MAIN, &dns);
-    dcside_dhcp_pool(bba_if);
+    esp_netif_set_dns_info(p->bba_if, ESP_NETIF_DNS_MAIN, &dns);
+    dcside_dhcp_pool(p->bba_if);
     uint8_t offer = 1;                                             /* OFFER_DNS */
-    esp_netif_dhcps_option(bba_if, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offer, sizeof offer);
-    esp_netif_dhcps_start(bba_if);
-    dcside_nat_on(bba_if);                                         /* not esp_netif_napt_enable: that turns the cable's NAT off */
+    esp_netif_dhcps_option(p->bba_if, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offer, sizeof offer);
+    esp_netif_dhcps_start(p->bba_if);
+    dcside_nat_on(p->bba_if);                                      /* not esp_netif_napt_enable: that turns the cable's NAT off */
     dnsd_set_listen(2, true, BBA_IP);
-    ipf.dnr = ipf_in.dnr = dnsd_redirect_table();                  /* every DNS question to this box (dnsd.c's switch) */
-    ipf.dns_box = ipf_in.dns_box = BBA_IP;
-    ipf.tcp_ports = ipf_in.tcp_ports = dcside_ports();
-    foreign_dhcp = false;
-    cur = bba_if;
+    p->ipf.dnr = p->ipf_in.dnr = dnsd_redirect_table();            /* every DNS question to this box (dnsd.c's switch) */
+    p->ipf.dns_box = p->ipf_in.dns_box = BBA_IP;
+    p->ipf.tcp_ports = p->ipf_in.tcp_ports = dcside_ports();
+    p->foreign_dhcp = false;
+    p->cur = p->bba_if;
 }
 
-static void bba_off(void) {
-    cur = NULL;
+static void bba_off(wport_t *p) {
+    p->cur = NULL;
     dnsd_set_listen(2, false, BBA_IP);
     dcnow_set_online(2, false);
-    esp_netif_action_stop(bba_if, NULL, 0, NULL);
+    esp_netif_action_stop(p->bba_if, NULL, 0, NULL);
 }
 
-static void all_off(void) {
-    if (role == R_BBA) bba_off();
-    else if (role == R_DETECT || role == R_UPLINK) up_off();
-    role = R_OFF;
+static void all_off(wport_t *p) {
+    if (p->role == R_BBA) bba_off(p);
+    else if (p->role == R_DETECT || p->role == R_UPLINK) up_off(p);
+    p->role = R_OFF;
 }
 
-/* the USB adapter (usbeth.c): attached with its own MAC address, its link, its frames */
-static uint8_t w5_mac[6];
-void wired_usb_attach(const uint8_t mac[6], bool on) {
-    if (eth) {                                        /* the W5500 module has the port */
-        if (on) say("wired port: a USB Ethernet adapter is plugged in, but the W5500 module is the wired port: the adapter is not used");
+/* the BBA role, unless the other port already is the BBA socket */
+static bool to_bba(wport_t *p, const char *why) {
+    wport_t *o = &P[p == &P[0] ? 1 : 0];
+    if (o->role == R_BBA) return false;
+    up_off(p); bba_on(p); p->role = R_BBA; p->cnt.to_bba++;
+    strlcpy(p->cnt.ip, "192.168.98.1", sizeof p->cnt.ip);
+    say_p(p, why);
+    return true;
+}
+
+static void step(wport_t *p, int64_t t, int64_t *t_role, int64_t *hold_until, bool *dc_active) {
+    if (!p->link_on) {
+        if (p->role != R_OFF) { all_off(p); *dc_active = false; p->cnt.ip[0] = 0; say_p(p, "cable unplugged"); }
         return;
     }
-    if (on) {
-        memcpy(own_mac, mac, 6);                      /* the adapter passes frames for its own address */
-        via_usb = true; present = true;
-        say_line("wired port: USB Ethernet adapter %02x:%02x:%02x:%02x:%02x:%02x, waiting for a cable",
-                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-    } else {
-        link_on = false; present = false;
-        say("wired port: USB Ethernet adapter unplugged");
+    esp_netif_ip_info_t ip = { 0 };
+    switch (p->role) {
+    case R_OFF:
+        p->seen_macs = 0;
+        up_on(p); p->role = R_DETECT; *t_role = t;
+        say_p(p, "cable plugged in, asking for an address");
+        break;
+    case R_DETECT:
+        esp_netif_get_ip_info(p->up_if, &ip);
+        if (ip.ip.addr) {
+            p->role = R_UPLINK;
+            snprintf(p->cnt.ip, sizeof p->cnt.ip, IPSTR, IP2STR(&ip.ip));
+            say_line("%s: uplink, address %s; this network is now a way out", p->name, p->cnt.ip);
+        } else if (t > *hold_until && p->seen_macs == 1 && ipp_sega_mac(p->seen_mac[0])) {
+            if (!to_bba(p, "a Dreamcast network adapter (SEGA MAC 00:D0:F1) is on this cable: handing out 192.168.98.2-.99")) {
+                static int64_t said; if (t - said > 60000000LL) { said = t; say_p(p, "a Dreamcast network adapter is on this cable, but the other wired port is already the Dreamcast's socket: one at a time"); }
+            }
+        } else if (t - *t_role > DETECT_US && t > *hold_until && p->seen_macs >= 2) {
+            static int64_t said2[2];
+            int i = p == &P[0] ? 0 : 1;
+            if (t - said2[i] > 60000000LL) { said2[i] = t; say_p(p, "several devices on this cable but no DHCP answer yet: a network, not a Dreamcast; still asking for an address"); }
+        } else if (t - *t_role > DETECT_US && t > *hold_until) {
+            if (!to_bba(p, "nobody answered DHCP, so this is the Dreamcast's broadband adapter: handing out 192.168.98.2-.99")) {
+                static int64_t said3; if (t - said3 > 60000000LL) { said3 = t; say_p(p, "nobody answers DHCP here, but the other wired port is already the Dreamcast's socket: still asking for an address"); }
+            }
+        }
+        break;
+    case R_UPLINK:
+        esp_netif_get_ip_info(p->up_if, &ip);
+        if (!ip.ip.addr) { p->role = R_DETECT; *t_role = t; p->cnt.ip[0] = 0; say_p(p, "the address is gone, asking again"); }
+        break;
+    case R_BBA:
+        if (p->foreign_dhcp) {
+            bba_off(p); *dc_active = false;
+            p->seen_macs = 0;
+            up_on(p); p->role = R_DETECT; *t_role = t; *hold_until = t + HOLD_US; p->cnt.ip[0] = 0;
+            say_p(p, "another DHCP server is on this cable, so it is a network, not a Dreamcast: back to uplink");
+            break;
+        }
+        {
+            bool now = t - p->last_dc_us < QUIET_US;
+            if (now != *dc_active) {
+                *dc_active = now;
+                say_p(p, now ? "the Dreamcast's broadband adapter is sending" : "the Dreamcast's broadband adapter has been quiet for 30 s");
+                dcnow_set_online(2, now);
+            }
+        }
+        break;
     }
 }
-void wired_usb_link(bool on) { if (via_usb) link_on = on; }
-void wired_usb_frame(uint8_t *buf, uint32_t len) { if (via_usb) eth_in(NULL, buf, len, NULL); else free(buf); }
-bool wired_usb_wanted(void) { return !eth && up_if && bba_if; }
 
 static void manager(void *arg) {
     (void)arg;
-    int64_t t_role = 0, hold_until = 0;
-    bool dc_active = false;
+    int64_t t_role[2] = { 0 }, hold_until[2] = { 0 };
+    bool dc_active[2] = { false };
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(250));
         int64_t t = esp_timer_get_time();
-        if (!link_on) {
-            if (role != R_OFF) { all_off(); dc_active = false; cnt.ip[0] = 0; say("wired port: cable unplugged"); }
-            continue;
-        }
-        esp_netif_ip_info_t ip = { 0 };
-        switch (role) {
-        case R_OFF:
-            seen_macs = 0;
-            up_on(); role = R_DETECT; t_role = t;
-            say("wired port: cable plugged in, asking for an address");
-            break;
-        case R_DETECT:
-            esp_netif_get_ip_info(up_if, &ip);
-            if (ip.ip.addr) {
-                role = R_UPLINK;
-                snprintf(cnt.ip, sizeof cnt.ip, IPSTR, IP2STR(&ip.ip));
-                char m[120];
-                int k = snprintf(m, sizeof m, "wired port: uplink, address %s; the wired network is now the way out", cnt.ip);
-                log_add("esp32", m, (size_t)k);
-            } else if (t > hold_until && seen_macs == 1 && ipp_sega_mac(seen_mac[0])) {
-                up_off(); bba_on(); role = R_BBA; cnt.to_bba++;          /* SEGA's MAC block: a Dreamcast's adapter, no 10 s wait */
-                strlcpy(cnt.ip, "192.168.98.1", sizeof cnt.ip);
-                say("wired port: a Dreamcast network adapter (SEGA MAC 00:D0:F1) is on this cable: handing out 192.168.98.2-.99");
-            } else if (t - t_role > DETECT_US && t > hold_until && seen_macs >= 2) {
-                static int64_t said;
-                if (t - said > 60000000LL) { said = t; say("wired port: several devices on this cable but no DHCP answer yet: a network, not a Dreamcast; still asking for an address"); }
-            } else if (t - t_role > DETECT_US && t > hold_until) {
-                up_off(); bba_on(); role = R_BBA; cnt.to_bba++;
-                strlcpy(cnt.ip, "192.168.98.1", sizeof cnt.ip);
-                say("wired port: nobody answered DHCP, so this is the Dreamcast's broadband adapter: handing out 192.168.98.2-.99");
-            }
-            break;
-        case R_UPLINK:
-            esp_netif_get_ip_info(up_if, &ip);
-            if (!ip.ip.addr) { role = R_DETECT; t_role = t; cnt.ip[0] = 0; say("wired port: the address is gone, asking again"); }
-            break;
-        case R_BBA:
-            if (foreign_dhcp) {
-                bba_off(); dc_active = false;
-                seen_macs = 0;
-                up_on(); role = R_DETECT; t_role = t; hold_until = t + HOLD_US; cnt.ip[0] = 0;
-                say("wired port: another DHCP server is on this cable, so it is a network, not a Dreamcast: back to uplink");
-                break;
-            }
-            {
-                bool now = t - last_dc_us < QUIET_US;
-                if (now != dc_active) {
-                    dc_active = now;
-                    say(now ? "wired port: the Dreamcast's broadband adapter is sending"
-                            : "wired port: the Dreamcast's broadband adapter has been quiet for 30 s");
-                    dcnow_set_online(2, now);
-                }
-            }
-            break;
-        }
+        for (int i = 0; i < 2; i++) if (P[i].up_if) step(&P[i], t, &t_role[i], &hold_until[i], &dc_active[i]);
     }
 }
 
-bool wired_uplink_up(void) { return role == R_UPLINK; }
+bool wired_uplink_up(void) { return P[0].role == R_UPLINK || P[1].role == R_UPLINK; }
+
+/* the USB adapter (usbeth.c): attached with its own MAC address, its link, its frames */
+void wired_usb_attach(const uint8_t mac[6], bool on) {
+    wport_t *p = &P[1];
+    if (!p->up_if) return;
+    if (on) {
+        memcpy(p->own_mac, mac, 6);                   /* the adapter passes frames for its own address */
+        p->present = true;
+        say_line("%s: USB Ethernet adapter %02x:%02x:%02x:%02x:%02x:%02x, waiting for a cable",
+                 p->name, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    } else {
+        p->link_on = false; p->present = false;
+        say_p(p, "USB Ethernet adapter unplugged");
+    }
+}
+void wired_usb_link(bool on) { if (P[1].present) P[1].link_on = on; }
+void wired_usb_frame(uint8_t *buf, uint32_t len) { if (P[1].present) port_in(&P[1], buf, len); else free(buf); }
+bool wired_usb_wanted(void) { return P[1].up_if && P[1].bba_if && !P[1].present; }
 
 /* the page's experiment: the module's SPI clock 40 MHz instead of CONFIG_DCL_W5500_MHZ (the pins
    are the ESP32-S3's native SPI pins; short wires needed). Used from the next start. */
@@ -287,101 +320,132 @@ void wired_set_fast(bool on) {
     w5_40 = on;
     nvs_handle_t h;
     if (nvs_open("dcl", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "w5_40", on); nvs_commit(h); nvs_close(h); }
-    say(on ? "wired port: the W5500 module at 40 MHz after the next restart" : "wired port: the W5500 module at its normal clock after the next restart");
+    say_p(&P[0], on ? "the W5500 module at 40 MHz after the next restart" : "the W5500 module at its normal clock after the next restart");
 }
 
-size_t wired_info_json(char *out, size_t cap) {
+static size_t port_json(const wport_t *p, char *out, size_t cap) {
     return (size_t)snprintf(out, cap,
-        "{\"present\":%s,\"kind\":\"%s\",\"link\":%s,\"role\":\"%s\",\"ip\":\"%s\",\"frames_in\":%lu,\"frames_out\":%lu,"
-        "\"in_dropped\":%lu,\"out_dropped\":%lu,\"leases\":%lu,\"other_dhcp_seen\":%lu,\"fast\":%s,\"mhz\":%d}",
-        present ? "true" : "false", eth ? "w5500" : via_usb ? "usb" : "none", link_on ? "true" : "false", role_name[role], cnt.ip,
-        (unsigned long)cnt.rx, (unsigned long)cnt.tx, (unsigned long)cnt.rx_drop, (unsigned long)cnt.tx_drop,
-        (unsigned long)cnt.leases, (unsigned long)cnt.foreign, w5_40 ? "true" : "false", w5_40 ? 40 : CONFIG_DCL_W5500_MHZ);
+        "{\"kind\":\"%s\",\"present\":%s,\"link\":%s,\"role\":\"%s\",\"ip\":\"%s\",\"frames_in\":%lu,\"frames_out\":%lu,"
+        "\"in_dropped\":%lu,\"out_dropped\":%lu,\"leases\":%lu,\"other_dhcp_seen\":%lu}",
+        p->kind, p->present ? "true" : "false", p->link_on ? "true" : "false", role_name[p->role], p->cnt.ip,
+        (unsigned long)p->cnt.rx, (unsigned long)p->cnt.tx, (unsigned long)p->cnt.rx_drop, (unsigned long)p->cnt.tx_drop,
+        (unsigned long)p->cnt.leases, (unsigned long)p->cnt.foreign);
+}
+/* the page: "present"/"role" for the whole (a BBA socket first, then an uplink), each port in "ports" */
+size_t wired_info_json(char *out, size_t cap) {
+    const wport_t *m = bba_port();
+    if (!m) m = P[0].role == R_UPLINK ? &P[0] : P[1].role == R_UPLINK ? &P[1] : P[0].present ? &P[0] : &P[1];
+    size_t k = (size_t)snprintf(out, cap, "{\"present\":%s,\"kind\":\"%s\",\"role\":\"%s\",\"link\":%s,\"ip\":\"%s\",\"fast\":%s,\"mhz\":%d,\"ports\":[",
+        (P[0].present || P[1].present) ? "true" : "false", m->present ? m->kind : "none", role_name[m->role], m->link_on ? "true" : "false",
+        m->cnt.ip, w5_40 ? "true" : "false", w5_40 ? 40 : CONFIG_DCL_W5500_MHZ);
+    bool first = true;
+    for (int i = 0; i < 2 && k < cap; i++) {
+        if (!P[i].present) continue;
+        if (!first && k + 1 < cap) out[k++] = ',';
+        first = false;
+        k += port_json(&P[i], out + k, cap - k);
+    }
+    if (k + 3 < cap) { out[k++] = ']'; out[k++] = '}'; out[k] = 0; }
+    return k;
 }
 
-static esp_netif_t *make_netif(bool server, const uint8_t mac[6]) {
+static esp_netif_t *make_netif(wport_t *p, bool server, const uint8_t mac[6]) {
     static const esp_netif_ip_info_t ipi = {
         .ip      = { .addr = IPP_ESP(IPP_BOX) },
         .netmask = { .addr = IPP_ESP(IPP_MASK) },
         .gw      = { .addr = IPP_ESP(IPP_BOX) },
     };
-    static esp_netif_driver_ifconfig_t drv[2];
-    esp_netif_driver_ifconfig_t *d = &drv[server];
+    static esp_netif_driver_ifconfig_t drv[2][2];
+    int pi = p == &P[0] ? 0 : 1;
+    esp_netif_driver_ifconfig_t *d = &drv[pi][server];
     d->transmit = tx_cb;
     d->driver_free_rx_buffer = free_cb;
     esp_netif_inherent_config_t base = { 0 };
     if (server) {
         base.flags = (esp_netif_flags_t)(ESP_NETIF_DHCP_SERVER | ESP_NETIF_FLAG_AUTOUP);
         base.ip_info = &ipi;
-        base.if_key = "WIRED_BBA"; base.if_desc = "dcl_bba";
+        base.if_key = pi ? "USB_BBA" : "WIRED_BBA"; base.if_desc = pi ? "dcl_ubba" : "dcl_bba";
         base.route_prio = 4;                        /* never the way out */
     } else {
         base.flags = (esp_netif_flags_t)(ESP_NETIF_DHCP_CLIENT | ESP_NETIF_FLAG_GARP | ESP_NETIF_FLAG_EVENT_IP_MODIFIED);
         base.get_ip_event = IP_EVENT_ETH_GOT_IP;
         base.lost_ip_event = IP_EVENT_ETH_LOST_IP;
-        base.if_key = "WIRED_UP"; base.if_desc = "dcl_wired";
-        base.route_prio = 150;                      /* ahead of Wi-Fi (100) */
+        base.if_key = pi ? "USB_UP" : "WIRED_UP"; base.if_desc = pi ? "dcl_usbeth" : "dcl_wired";
+        base.route_prio = pi ? 140 : 150;           /* both ahead of Wi-Fi (100) */
     }
     memcpy(base.mac, mac, 6);
     esp_netif_config_t cfg = { .base = &base, .driver = d, .stack = ESP_NETIF_NETSTACK_DEFAULT_ETH };
     esp_netif_t *n = esp_netif_new(&cfg);
-    d->handle = n;                                  /* tx_cb tells the two apart by this */
+    d->handle = n;                                  /* tx_cb tells the interfaces apart by this */
     if (n) esp_netif_set_driver_config(n, d);
     return n;
 }
 
 void wired_start(void) {
-    char m[160];
+    char m[200];
     {   nvs_handle_t h; uint8_t v = 0;
         if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "w5_40", &v); nvs_close(h); }
         w5_40 = v; }
-    spi_bus_config_t bus = {
-        .miso_io_num = CONFIG_DCL_W5500_MISO, .mosi_io_num = CONFIG_DCL_W5500_MOSI,
-        .sclk_io_num = CONFIG_DCL_W5500_SCLK, .quadwp_io_num = -1, .quadhd_io_num = -1,
-    };
-    if (spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK) { say("wired port: the SPI bus could not be set up"); return; }
-    gpio_set_pull_mode(CONFIG_DCL_W5500_MISO, GPIO_PULLUP_ONLY);   /* no module: reads as ff, the chip check fails cleanly */
-    gpio_install_isr_service(0);                                    /* fine if it is already there */
-
-    spi_device_interface_config_t dev = {
-        .mode = 0, .clock_speed_hz = (w5_40 ? 40 : CONFIG_DCL_W5500_MHZ) * 1000000, .queue_size = 20,
-        .spics_io_num = CONFIG_DCL_W5500_CS,
-    };
-    eth_w5500_config_t wc = ETH_W5500_DEFAULT_CONFIG(SPI2_HOST, &dev);
-    wc.int_gpio_num = CONFIG_DCL_W5500_INT;
-    if (CONFIG_DCL_W5500_INT < 0) wc.poll_period_ms = 5;
-    eth_mac_config_t mc = ETH_MAC_DEFAULT_CONFIG();
-    eth_phy_config_t pc = ETH_PHY_DEFAULT_CONFIG();
-    pc.reset_gpio_num = -1;
-    esp_eth_mac_t *mac = esp_eth_mac_new_w5500(&wc, &mc);
-    esp_eth_phy_t *phy = esp_eth_phy_new_w5500(&pc);
-    esp_eth_config_t ec = ETH_DEFAULT_CONFIG(mac, phy);
     uint8_t addr[6];
     dcside_mac(addr, 2);
     addr[0] |= 0x02;                                /* locally administered: not the cable network's address */
     addr[5] ^= 0x55;
-    memcpy(own_mac, addr, 6); memcpy(w5_mac, addr, 6);
-    if (!mac || !phy || esp_eth_driver_install(&ec, &eth) != ESP_OK) {
-        if (mac) mac->del(mac);
-        if (phy) phy->del(phy);
-        spi_bus_free(SPI2_HOST);
-        eth = NULL;
-        int k = snprintf(m, sizeof m, "wired port: no W5500 module found (clock GPIO%d, MOSI %d, MISO %d, CS %d); a USB Ethernet adapter on the USB socket can be the port",
-                         CONFIG_DCL_W5500_SCLK, CONFIG_DCL_W5500_MOSI, CONFIG_DCL_W5500_MISO, CONFIG_DCL_W5500_CS);
-        log_add("esp32", m, (size_t)k);
+    memcpy(P[0].own_mac, addr, 6);
+    uint8_t uaddr[6];                               /* the USB port's interfaces until an adapter gives its own */
+    memcpy(uaddr, addr, 6); uaddr[5] ^= 0x0F;
+    memcpy(P[1].own_mac, uaddr, 6);
+
+    /* the USB port's interfaces always (an adapter can come at any time: usbeth.c) */
+    P[1].up_if = make_netif(&P[1], false, uaddr);
+    P[1].bba_if = make_netif(&P[1], true, uaddr);
+    if (!P[1].up_if || !P[1].bba_if) { P[1].up_if = P[1].bba_if = NULL; say_p(&P[1], "no memory for the interfaces"); }
+
+    spi_bus_config_t bus = {
+        .miso_io_num = CONFIG_DCL_W5500_MISO, .mosi_io_num = CONFIG_DCL_W5500_MOSI,
+        .sclk_io_num = CONFIG_DCL_W5500_SCLK, .quadwp_io_num = -1, .quadhd_io_num = -1,
+    };
+    bool spi_ok = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO) == ESP_OK;
+    if (!spi_ok) say_p(&P[0], "the SPI bus could not be set up");
+    if (spi_ok) {
+        gpio_set_pull_mode(CONFIG_DCL_W5500_MISO, GPIO_PULLUP_ONLY);   /* no module: reads as ff, the chip check fails cleanly */
+        gpio_install_isr_service(0);                                    /* fine if it is already there */
+        spi_device_interface_config_t dev = {
+            .mode = 0, .clock_speed_hz = (w5_40 ? 40 : CONFIG_DCL_W5500_MHZ) * 1000000, .queue_size = 20,
+            .spics_io_num = CONFIG_DCL_W5500_CS,
+        };
+        eth_w5500_config_t wc = ETH_W5500_DEFAULT_CONFIG(SPI2_HOST, &dev);
+        wc.int_gpio_num = CONFIG_DCL_W5500_INT;
+        if (CONFIG_DCL_W5500_INT < 0) wc.poll_period_ms = 5;
+        eth_mac_config_t mc = ETH_MAC_DEFAULT_CONFIG();
+        eth_phy_config_t pc = ETH_PHY_DEFAULT_CONFIG();
+        pc.reset_gpio_num = -1;
+        esp_eth_mac_t *mac = esp_eth_mac_new_w5500(&wc, &mc);
+        esp_eth_phy_t *phy = esp_eth_phy_new_w5500(&pc);
+        esp_eth_config_t ec = ETH_DEFAULT_CONFIG(mac, phy);
+        if (!mac || !phy || esp_eth_driver_install(&ec, &eth) != ESP_OK) {
+            if (mac) mac->del(mac);
+            if (phy) phy->del(phy);
+            spi_bus_free(SPI2_HOST);
+            eth = NULL;
+            int k = snprintf(m, sizeof m, "wired port: no W5500 module found (clock GPIO%d, MOSI %d, MISO %d, CS %d); a USB Ethernet adapter on the USB socket can be a wired port",
+                             CONFIG_DCL_W5500_SCLK, CONFIG_DCL_W5500_MOSI, CONFIG_DCL_W5500_MISO, CONFIG_DCL_W5500_CS);
+            log_add("esp32", m, (size_t)k);
+        }
     }
-    if (eth) esp_eth_ioctl(eth, ETH_CMD_S_MAC_ADDR, addr);
-    up_if = make_netif(false, addr);
-    bba_if = make_netif(true, addr);
-    if (!up_if || !bba_if) { say("wired port: no memory for the interfaces"); return; }
-    if (eth) esp_eth_update_input_path(eth, eth_in, NULL);
+    if (eth) {
+        esp_eth_ioctl(eth, ETH_CMD_S_MAC_ADDR, addr);
+        P[0].up_if = make_netif(&P[0], false, addr);
+        P[0].bba_if = make_netif(&P[0], true, addr);
+        if (!P[0].up_if || !P[0].bba_if) { say_p(&P[0], "no memory for the interfaces"); P[0].up_if = P[0].bba_if = NULL; }
+        else esp_eth_update_input_path(eth, eth_in, NULL);
+    }
     esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID, on_eth, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_AP_STAIPASSIGNED, on_lease, NULL);
-    present = eth != NULL;
     xTaskCreate(manager, "wired", 4096, NULL, 5, NULL);
-    if (!eth) return;                               /* the USB adapter, when one comes (usbeth.c) */
-    if (esp_eth_start(eth) != ESP_OK) { say("wired port: the W5500 did not start"); return; }
-    int k = snprintf(m, sizeof m, "wired port: W5500 module found (%02x:%02x:%02x:%02x:%02x:%02x), waiting for a cable",
+    if (!eth || !P[0].up_if) return;
+    P[0].present = true;
+    if (esp_eth_start(eth) != ESP_OK) { say_p(&P[0], "the W5500 did not start"); return; }
+    int k = snprintf(m, sizeof m, "wired port (W5500): module found (%02x:%02x:%02x:%02x:%02x:%02x), waiting for a cable",
                      addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
     log_add("esp32", m, (size_t)k);
 }

@@ -42,6 +42,8 @@ address (`-v` prints every frame).
       finds the box and the name can be set.
 - [ ] Wired uplink (W5500 module on the ESP32, cable to the router): wired line shows `uplink`
       with a DHCP address; Internet still works with Wi-Fi switched off.
+- [ ] The same with a USB Ethernet adapter (Realtek RTL8152/8153) on the ESP32's USB socket:
+      `USB: Ethernet adapter ... (CDC-ECM) set up`, then `wired port (USB): uplink, address ...`.
 
 ## 2. Serial cable (Dreamcast serial port -> Zero -> ESP32 modem emulation)
 
@@ -107,7 +109,10 @@ address (`-v` prints every frame).
 - [ ] XBAND server number from a Genesis/SNES XBAND (if you have one): `XBAND: connected to the server`.
 - [ ] Capcom matching number `0642542154` (Japanese Capcom games): PPP up.
 
-## 5. BBA over the W5500 module (real Broadband Adapter -> Ethernet -> W5500 on the ESP32)
+## 5. BBA over a wired port (real Broadband Adapter -> Ethernet -> W5500 module or USB Ethernet adapter)
+
+Run it once on each port, then with both: the BBA on one port, the router on the other
+(`wired port (W5500)` and `wired port (USB)` lines, each with its role).
 
 - [ ] Cable from the Dreamcast's BBA: after ~10 s the wired line shows `BBA`, DHCP lease
       `192.168.98.x` to the Dreamcast.
