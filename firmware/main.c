@@ -1050,7 +1050,7 @@ static void pins_offline_task(void) {
 }
 
 static void autobaud_task(void) {
-    static uint32_t win[32], wn;
+    static uint32_t win[AB_WIN], wn;
     static abc_t abc;
     static bool reported;
     static uint32_t fe_count, fe_last_report, fe_reported;
@@ -1111,10 +1111,10 @@ static void autobaud_task(void) {
         uint32_t cyc = 2u * pio_sm_get(uart_pio, meter_sm) + 4u;
         if (cyc < 40u) continue;                       /* glitch */
         win[wn++] = cyc;
-        if (wn < 32) continue;
+        if (wn < AB_WIN) continue;
         wn = 0;
         float rate; bool clean;
-        if (!abw_measure(win, (float)clock_get_hz(clk_sys), &rate, &clean)) continue;   /* baud_model.h */
+        if (!abw_measure(win, AB_WIN, (float)clock_get_hz(clk_sys), &rate, &clean)) continue;   /* baud_model.h */
         float snapped = snap_dc_rate(rate);
         if (!reported) {
             status("serial: DC transmits at ~%.0f baud (nearest SCIF rate %.0f); wire %.0f, host asked %lu",

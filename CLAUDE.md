@@ -34,6 +34,7 @@ Cross-repo plan, vocabulary, decisions and licenses of the DC- family: `docs/uni
 - DNS: KallistiOS asks every 500 ms from port 1024 and takes any answer; the box answers each question once (dns_model.h dns_once) or the extra answer lands in the next query.
 - Port numbers of the box's own servers: http 80/32768, DCNow! 1998/32769, https 443/32770 (ctrl ports must differ or httpd_start fails with ESP_FAIL).
 
+- Session log in flash (sesslog_model.h, main.c): partition subtype 0x40 (found by subtype, the label differs on older boxes); during `dc_session_busy()` at most 1 KB of writes a second and one sector erase every 30 s; "New session" erases only outside a session. tests/test_sesslog.c (power cuts) must pass.
 - Save backups (cloudsave.c, in testing): never before the main code; no flash write or sync while `dc_session_busy()`; the store's flash is 0x320000-0x3FFFFF (partition vmusave, registered at run time when the table is older); OAuth client IDs/secrets are the user's, never committed.
 
 ## Conventions

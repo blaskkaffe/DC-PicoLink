@@ -140,6 +140,13 @@ static inline hayes_ev_t hayes_byte(hayes_t *h, uint8_t c, char *out, size_t cap
     } else if (c == 8 || c == 0x7F) {
         if (h->n) h->n--;
     } else if (c >= 0x20 && c < 0x7F) {
+        /* "AT" inside a line starts a new command: when a CR was lost (a byte broken while the
+           Dreamcast changed speed), its next try made "ATAT", run as ATA (answer): CONNECT, PPP,
+           the next AT ended that call, and the loop kept every AT from getting its OK
+           (2026-12-12, dccheck's third serial run). A real command never has "AT" after its start. */
+        if (h->n >= 2 && hayes__up((char)c) == 'T' && hayes__up(h->line[h->n - 1]) == 'A') {
+            h->line[0] = h->line[h->n - 1]; h->n = 1; h->overflow = false;
+        }
         if (h->n < HAYES_LINE_MAX) h->line[h->n++] = (char)c; else h->overflow = true;
     }
     *olen = o;

@@ -546,8 +546,11 @@ static void net_checks(void) {
         size_t by = 0; uint32_t tk = 0;
         int c = http(box, "box", "GET", "/", NULL, 0, &by, &tk, 60000);   /* the page is ~29 KB: 20 s over a 14400 modem; cut short, the
                                                                               rest still filled the line during the next tests */
-        result("tcp.box", c == 200 ? 'P' : 'F', "page: HTTP %d, %u bytes in %lu ms = %lu KB/s", c, (unsigned)by, (unsigned long)tk,
-               (unsigned long)(tk ? by / tk : 0));
+        /* over the serial cable the page takes ~4 s (11 KB/s at 115200); 26-60 s there was lost
+           frames and TCP waiting to send again (2026-12-12): a fail, not a pass */
+        bool slow = c == 200 && !strcmp(path_name, "serial") && tk > 15000;
+        result("tcp.box", c == 200 && !slow ? 'P' : 'F', "page: HTTP %d, %u bytes in %lu ms = %lu KB/s%s", c, (unsigned)by, (unsigned long)tk,
+               (unsigned long)(tk ? by / tk : 0), slow ? " (stalled: over 15 s)" : "");
     }
     struct in_addr web; uint32_t tw = 0;
     if (resolve("dreamcast.online", &web, &tw)) {
