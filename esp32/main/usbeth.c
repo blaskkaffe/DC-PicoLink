@@ -237,4 +237,5 @@ void usbeth_start(void) {
 }
 #else
 void usbeth_start(void) { }
+bool usbeth_tx(const uint8_t *f, size_t n) { (void)f; (void)n; return false; }
 #endif
