@@ -65,6 +65,14 @@ int main(void) {
     CHECK(FEED(&h, big, a) == HAYES_NONE);                    CHECK(!strstr(a, "OK"));
     CHECK(FEED(&h, "ATZ\r", a) == HAYES_NONE);                CHECK(strstr(a, "OK"));
 
+    /* a lost CR: the next try starts a new line, never "ATAT" = answer (2026-12-12) */
+    hayes_init(&h);
+    CHECK(FEED(&h, "AT", a) == HAYES_NONE);
+    CHECK(FEED(&h, "AT\r", a) == HAYES_NONE);               CHECK(strstr(a, "OK") && !strstr(a, "CONNECT"));
+    CHECK(FEED(&h, "ATATDT123\r", a) == HAYES_DIAL);         CHECK(!strcmp(h.number, "123"));
+    CHECK(FEED(&h, "ATDT5551234\r", a) == HAYES_DIAL);       CHECK(!strcmp(h.number, "5551234"));
+    CHECK(FEED(&h, "at\x01at\r", a) == HAYES_NONE);         CHECK(strstr(a, "OK"));
+
     /* PPP flag with nothing before it: PPP starts, nothing is written */
     hayes_init(&h);
     CHECK(feed(&h, "\x7e", 1, a) == HAYES_PPP_FLAG);          CHECK(a[0] == 0);
