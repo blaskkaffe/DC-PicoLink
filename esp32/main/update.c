@@ -163,16 +163,26 @@ static void update_cable(const char *ver, const char *url) {
     if (!strcmp(cv, ver)) { busy[0] = 0; return; }
     /* the download goes straight into cablefw's image (no copy of the whole .uf2 first: with the
        traffic log's 1 MB and the rest, 600 KB more was too much: "no memory for the image") */
-    say_line("update: downloading the cable firmware %s", ver);
-    set_busy("cable: downloading %s...", ver);
-    cab_ok = true;
-    dl = (dl_t){ .sink = cable_sink };
-    int code = get(url, 60000);
-    if (code != 200 || !dl.n || !cab_ok) {
+    /* right after the ESP32 restarted into the new version, Wi-Fi (or the wired uplink) is often
+       not up yet: the cable's download failed every first time and worked when started again by
+       hand (field reports 2026-12-11/12). Wait for the Internet, and try the download 3 times. */
+    for (int i = 0; i < 90 && !inet_up(); i++) { set_busy("cable: waiting for the Internet..."); vTaskDelay(pdMS_TO_TICKS(1000)); }
+    int code = -1;
+    for (int t = 1; ; t++) {
+        say_line("update: downloading the cable firmware %s%s", ver, t > 1 ? " (again)" : "");
+        set_busy("cable: downloading %s...", ver);
+        cab_ok = true;
+        dl = (dl_t){ .sink = cable_sink };
+        code = get(url, 60000);
+        if (code == 200 && dl.n && cab_ok) break;
         const char *m = cablefw_end(false);
-        if (cab_ok) snprintf(err, sizeof err, "cable: the download failed (%d)", code); else snprintf(err, sizeof err, "%.250s", m);
-        say_line("update: %s", err);
-        busy[0] = 0; return;
+        if (!cab_ok || t == 3) {                          /* a bad file is not tried again */
+            if (cab_ok) snprintf(err, sizeof err, "cable: the download failed (%d), 3 tries", code); else snprintf(err, sizeof err, "%.250s", m);
+            say_line("update: %s", err);
+            busy[0] = 0; return;
+        }
+        say_line("update: the cable firmware download failed (%d, %s); trying again in 5 s", code, inet_up() ? "Internet up" : "no Internet");
+        vTaskDelay(pdMS_TO_TICKS(5000));
     }
     set_busy("cable: writing %u KB over the link (keep the power on)...", (unsigned)(dl.n >> 10));
     const char *m = cablefw_end(true);
