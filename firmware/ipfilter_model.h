@@ -49,6 +49,8 @@ typedef struct {
     uint32_t gamespy_fixed, voip_fixed, k2_fixed, daytona_fixed;
     uint16_t mss_max;                         /* clamp TCP's MSS in SYNs to this (0 = off; the slow lines' switch) */
     uint32_t mss_clamped;
+    uint16_t win_max;                         /* clamp the TCP window the Dreamcast offers to this (0 = off; the W5500 path) */
+    uint32_t win_clamped;
     dnr_t *dnr;                               /* DNS questions to any server answered by this box (dnsredir_model.h); NULL = off */
     uint32_t dns_box;                         /* this box's DNS address on the interface (host order); 0 = not known yet */
     uint8_t *tcp_ports;                       /* IPF_PORT_BYTES: the Dreamcast's TCP ports in this session; NULL = no guard */
@@ -111,6 +113,27 @@ static inline bool ipf__mss(ipf_t *h, uint8_t *ip, size_t ihl, size_t n) {
         o += t[o + 1];
     }
     return false;
+}
+
+/* The TCP window the Dreamcast offers, at most max. The cable's W5500 keeps 16 KB of frames for
+   the Dreamcast; KallistiOS offers 64 KB, so a sender put more in flight than the buffer holds,
+   frames were dropped and every drop cost a retransmission timeout: dccheck's 377 KB update came
+   at ~20 KB/s in bursts with 1.3-2 s pauses (owner's log, 2026-12-12). KallistiOS uses no window
+   scaling. The checksum is updated in place (RFC 1624). */
+static inline bool ipf__win(ipf_t *h, uint8_t *ip, size_t ihl, size_t n) {
+    if (!h->win_max || ip[9] != 6 || ((ip[6] & 0x1F) | ip[7]) != 0 || n < ihl + 20) return false;
+    uint8_t *t = ip + ihl;
+    uint16_t w = (uint16_t)(t[14] << 8 | t[15]);
+    if (w <= h->win_max || (t[13] & 0x04)) return false;                    /* small enough, or RST */
+    uint16_t nw = h->win_max;
+    uint32_t c = (uint16_t)~(t[16] << 8 | t[17]);
+    c += (uint16_t)~w; c += nw;
+    while (c >> 16) c = (c & 0xFFFF) + (c >> 16);
+    c = (uint16_t)~c;
+    t[14] = (uint8_t)(nw >> 8); t[15] = (uint8_t)nw;
+    t[16] = (uint8_t)(c >> 8); t[17] = (uint8_t)c;
+    h->win_clamped++;
+    return true;
 }
 
 /* dcvoip: true if changed. from_dc: write public_ip, else the source address */
@@ -242,6 +265,7 @@ static inline bool ipf_packet(ipf_t *h, uint8_t *ip, size_t n, uint32_t now_ms) 
     }
     if (((ip[6] & 0x1F) | ip[7]) == 0) ipf__voip(h, ip, ihl, n, true);
     ipf__mss(h, ip, ihl, n);
+    ipf__win(h, ip, ihl, n);
     ipf__dnat(h, ip, ihl, n, true);
     dnr_in(h->dnr, ip, n, h->dns_box, now_ms);
     if (ip[8] != IPF_TTL_OUT) {

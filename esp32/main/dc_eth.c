@@ -291,6 +291,7 @@ void dc_eth_start(void) {
     dcside_nat_on(eth_if);                                /* NAT out through the Wi-Fi */
     ipf.dnr = ipf_in.dnr = dnsd_redirect_table();         /* every DNS question to this box (dnsd.c's switch) */
     ipf.dns_box = ipf_in.dns_box = ETH_IP;
+    ipf.win_max = 8760;                  /* 6 full segments: below the cable W5500's 16 KB of frames (ipf__win) */
     ipf.tcp_ports = ipf_in.tcp_ports = dcside_ports();
     dnsd_set_listen(1, true, ETH_IP);
     xTaskCreate(watch_task, "dc_eth", 4096, NULL, 4, NULL);   /* 2 KB left 16 bytes (field log 2026-12-08: crash at start with openMenu) */

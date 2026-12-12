@@ -178,6 +178,34 @@ int main(void) {
         ipf_to_dc(&g, ip, m);
         CHECK(ipf__get32(ip + 12) == 0x01020304 && sums_ok(ip) && g.dnat_in == 2 && g.dnat_out == 2);
     }
+    {   /* window clamp (the W5500 path): every TCP segment from the Dreamcast, checksum still right */
+        ipf_t m = { 0 }; m.win_max = 8760;
+        uint8_t ip[200];
+        uint8_t a[20] = { 0x04, 0x01, 0x00, 0x50, 1, 2, 3, 4, 5, 6, 7, 8, 0x50, 0x10, 0xFF, 0xFF, 0, 0, 0, 0 };   /* ACK, window 65535 */
+        size_t k = pkt(ip, 0xC0A86202, 0xC0A86201, 6, a, 20);
+        CHECK(ipf_packet(&m, ip, k, 1) && (ip[20 + 14] << 8 | ip[20 + 15]) == 8760 && sums_ok(ip) && m.win_clamped == 1);
+        uint8_t sy[24] = { 0x04, 0x01, 0x00, 0x50, 1, 2, 3, 4, 0, 0, 0, 0, 0x60, 0x02, 0xFF, 0xFF, 0, 0, 0, 0, 2, 4, 0x05, 0xB4 };   /* SYN */
+        k = pkt(ip, 0xC0A86202, 0x08080808, 6, sy, 24);
+        CHECK(ipf_packet(&m, ip, k, 1) && (ip[20 + 14] << 8 | ip[20 + 15]) == 8760 && sums_ok(ip) && m.win_clamped == 2);
+        a[14] = 0x10; a[15] = 0x00;                                                          /* window 4096: kept */
+        k = pkt(ip, 0xC0A86202, 0xC0A86201, 6, a, 20);
+        ipf_packet(&m, ip, k, 1);
+        CHECK((ip[20 + 14] << 8 | ip[20 + 15]) == 4096 && m.win_clamped == 2);
+        a[14] = 0xFF; a[15] = 0xFF;                                                          /* off: kept */
+        ipf_t off = { 0 };
+        k = pkt(ip, 0xC0A86202, 0xC0A86201, 6, a, 20);
+        ipf_packet(&off, ip, k, 1);
+        CHECK((ip[20 + 14] << 8 | ip[20 + 15]) == 65535 && sums_ok(ip));
+        /* many random windows and payloads: the in-place checksum always matches a full one */
+        for (int r = 0; r < 2000; r++) {
+            uint8_t d[60]; for (int i = 0; i < 60; i++) d[i] = (uint8_t)(rand());
+            d[12] = 0x50; d[13] = 0x18;
+            k = pkt(ip, 0xC0A86202, (uint32_t)rand(), 6, d, (size_t)(20 + r % 40));
+            ipf_packet(&m, ip, k, 1);
+            CHECK(sums_ok(ip) && (ip[20 + 14] << 8 | ip[20 + 15]) <= 8760);
+        }
+        printf("PASS window clamp: from the Dreamcast at most 8760, checksums right (2000 random segments)\n");
+    }
     {   /* MSS clamp: SYNs only, checksum still right, smaller values and other options kept */
         ipf_t m = { 0 }; m.mss_max = 536;
         uint8_t ip[200];
