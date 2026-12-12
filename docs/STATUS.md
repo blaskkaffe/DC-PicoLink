@@ -27,7 +27,7 @@ first status line (it carries the firmware version). The step-by-step checklist 
 
 | Game / program | Serial | USB modem | BBA | W5500 | DreamPi |
 |---|:-:|:-:|:-:|:-:|:-:|
-| Alien Front Online | 🔧 |  | — | — | 🔶 serial |
+| Alien Front Online | ✅ |  | — | — | 🔶 serial |
 | ChuChu Rocket! | 🔧 |  | — | — |  |
 | Quake III Arena | ✅ | ✅ |  | ✅ | ✅ W5500<br>🔶 serial |
 | Unreal Tournament | ✅ |  |  | ✅ | 🔶 W5500 |
@@ -109,9 +109,9 @@ Serial, USB modem, BBA and W5500 are on the stack; the DreamPi column says which
 | Function | Stack | DreamPi | Notes |
 |---|:-:|:-:|---|
 | USB voice modem | ✅ | — | Quake III Arena |
-| W5500 module as the BBA socket | 🧪 | — |  |
-| W5500 module as wired Internet | 🧪 | — |  |
-| USB Ethernet adapter | — | — | not written yet ([to do](#to-do)) |
+| Wired port as the BBA socket (W5500 module or USB Ethernet adapter) | 🧪 | — | USB adapter: written, not on hardware yet |
+| Wired port as wired Internet (W5500 module or USB Ethernet adapter) | 🧪 | — | USB adapter: written, not on hardware yet |
+| Both wired ports at once (one the BBA socket, the other the Internet) | 🧪 | — | written, not on hardware yet |
 
 **Test programs and openMenu**
 
@@ -131,7 +131,7 @@ The game list, server status and each game's own connection come from
 [Wikipedia](https://en.wikipedia.org/wiki/List_of_Dreamcast_online_games) (both checked 2026-12-05).
 
 * **Serial / USB modem:** for games that use the modem. **BBA:** games with Broadband Adapter
-  support, through the ESP32's W5500 module. **W5500:** only W5500-patched versions of games and
+  support, through the box's wired port (the W5500 module or a USB Ethernet adapter). **W5500:** only W5500-patched versions of games and
   homebrew that supports the W5500; for a retail game a ✅ there means its W5500-patched version.
 * "—" means the game can't connect that way, or has no server to connect to.
 
@@ -147,7 +147,7 @@ The game list, server status and each game's own connection come from
 | Aero Dancing F (Todoroki Tsubasa no Hatsu Hikō) | JP |  |  | — | — |  |
 | Aero Dancing i | JP |  |  |  | — |  |
 | Aero Dancing i: Jikai Saku Made Matemasen | JP |  |  |  | — |  |
-| Alien Front Online | NA | 🔧 |  | — | — | 🔶 serial |
+| Alien Front Online | NA | ✅ |  | — | — | 🔶 serial |
 | Bomberman Online | NA |  |  |  | — |  |
 | ChuChu Rocket! | JP · NA · EU | 🔧 |  | — | — |  |
 | Culdcept II | JP |  |  |  | — |  |
@@ -300,7 +300,7 @@ Leaderboards, downloads and chat, over the modem.
 | Quake III Arena | W5500 (stack) | joined a server and played on DC_MAP02 and DC_MAP07 (Dec 2026) |
 | Quake III Arena | Serial (DreamPi) | server list works; map pictures not showing yet |
 | Unreal Tournament | W5500 (DreamPi) | the server's address has to be typed in |
-| Alien Front Online | Serial (stack) | the ESP32 ran out of memory during the call; fixed, retest |
+| Alien Front Online | Serial (stack) | works (0.5.0.2, 12 Dec 2026: a full match; one in-game network message, cause not yet known: the Wi-Fi watch in 0.5.0.4 will show) |
 | Alien Front Online | Serial (DreamPi) | drops while fetching the game information |
 | ChuChu Rocket! | Serial (stack) | the ESP32 ran out of memory while dialling; fixed, retest |
 | dccheck | all | Dreamcast Live's DNS has no `master.id-q3a.games.sega.net`; dccheck now shows that as information, not a failure |
@@ -308,8 +308,9 @@ Leaderboards, downloads and chat, over the modem.
 
 ## To do
 
-* **USB Ethernet adapters** on the ESP32's USB socket (CDC-ECM/NCM; Realtek RTL8152/8153 in ECM
-  mode), as wired Internet or a BBA socket.
+* **USB Ethernet adapters, NCM:** adapters and phones that only offer CDC-NCM (some RTL8156
+  2.5 GbE adapters, Android USB tethering in NCM mode). CDC-ECM adapters (Realtek RTL8152/8153 and
+  their relabels) are written; ASIX adapters (vendor protocol only) are not planned.
 * In-game ping on the web page (on hold).
 * **Online storage as an SD card** (Google Drive or another web service), after serial, W5500 and
   the modem are tested in many apps and games.

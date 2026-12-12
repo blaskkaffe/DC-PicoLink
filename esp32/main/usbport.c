@@ -61,6 +61,11 @@ static bool modem_moved;                  /* the modem closed for the cable: off
 static int64_t want_until;
 static volatile uint8_t boot_addr;        /* bus address of an RP2040 in BOOTSEL, 0 = none seen */
 bool usbmodem_yield(void);
+bool usbeth_is_ecm(const usb_config_desc_t *cd);
+void usbeth_offer(uint8_t addr);
+void usbeth_gone(usb_device_handle_t d);
+bool usbeth_ecm_config(uint16_t vid, uint16_t pid, uint8_t nconf, uint8_t *cfg);
+void usbeth_start(void);
 
 /* ---- to the cable ---- */
 size_t usbl_room(void) { return URING - (uwr - urd); }
@@ -214,6 +219,14 @@ static void look_at(uint8_t addr) {
         say_line("USB: an RP2040 in its USB bootloader is plugged in (a cable waiting for firmware: upload the .uf2 on the page)");
         return;
     }
+    const usb_config_desc_t *cd;
+    if (usb_host_get_active_config_descriptor(d, &cd) == ESP_OK && usbeth_is_ecm(cd)) {   /* a USB Ethernet adapter (usbeth.c) */
+        usb_host_device_close(client, d);
+        usbeth_offer(addr);
+        return;
+    }
+    if (dd->idVendor == 0x0B95)                                     /* ASIX: vendor protocol only */
+        say_line("USB: an ASIX Ethernet adapter (%04x:%04x) is plugged in: it has no standard (CDC-ECM) mode and cannot be used; Realtek RTL8152/8153 adapters can", dd->idVendor, dd->idProduct);
     uint32_t id = (uint32_t)dd->idVendor << 16 | dd->idProduct;
     usb_host_device_close(client, d);
     xQueueSend(otherq, &id, 0);
@@ -224,6 +237,7 @@ static void client_cb(const usb_host_client_event_msg_t *m, void *arg) {
     if (m->event == USB_HOST_CLIENT_EVENT_NEW_DEV) look_at(m->new_dev.address);
     else if (m->event == USB_HOST_CLIENT_EVENT_DEV_GONE) {
         if (active && m->dev_gone.dev_hdl == cdev) gone = true;
+        usbeth_gone(m->dev_gone.dev_hdl);
         if (want && m->dev_gone.dev_hdl == want) { usb_host_device_close(client, want); want = NULL; }
     }
 }
@@ -285,12 +299,26 @@ size_t usbport_bus_text(char *o, size_t cap) {
     return w;
 }
 
+#ifdef CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK
+/* Realtek USB Ethernet adapters: their second configuration (CDC-ECM, usbeth.c) instead of the
+   vendor mode in the first; everything else as it comes */
+static bool enum_filter(const usb_device_desc_t *dd, uint8_t *cfg) {
+    uint8_t c;
+    if (usbeth_ecm_config(dd->idVendor, dd->idProduct, dd->bNumConfigurations, &c)) *cfg = c;
+    return true;
+}
+#endif
+
 /* the USB host and this client; false = the port is off */
 bool usbport_start(char *why, size_t cap) {
     otherq = xQueueCreate(4, sizeof(uint32_t));
     rxs = xStreamBufferCreate(RXS, 1);
     kick_lk = xSemaphoreCreateMutex();
-    const usb_host_config_t hc = { .skip_phy_setup = false, .intr_flags = ESP_INTR_FLAG_LEVEL1 };
+    const usb_host_config_t hc = { .skip_phy_setup = false, .intr_flags = ESP_INTR_FLAG_LEVEL1,
+#ifdef CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK
+                                   .enum_filter_cb = enum_filter,
+#endif
+    };
     esp_err_t he = ESP_FAIL;
     for (int t = 0; t < 5 && (he = usb_host_install(&hc)) != ESP_OK; t++) vTaskDelay(pdMS_TO_TICKS(300));
     if (he != ESP_OK) {
@@ -304,6 +332,7 @@ bool usbport_start(char *why, size_t cap) {
                                           .async = { .client_event_callback = client_cb, .callback_arg = NULL } };
     if (usb_host_client_register(&cc, &client) != ESP_OK) { snprintf(why, cap, "the USB port client could not start"); return false; }
     xTaskCreate(client_task, "usb_port", 3072, NULL, 9, NULL);
+    usbeth_start();
     return true;
 }
 #endif

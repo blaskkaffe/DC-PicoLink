@@ -15,6 +15,15 @@
 #include "sdkconfig.h"
 #include "app.h"
 #include "wifiscan_model.h"
+#include "wifiq_model.h"
+#include "freertos/task.h"
+#include "freertos/idf_additions.h"
+#include "esp_timer.h"
+#include "lwip/sockets.h"
+#include "lwip/inet_chksum.h"
+#include "lwip/icmp.h"
+#include "lwip/prot/icmp.h"
+#include "lwip/prot/ip4.h"
 
 static esp_netif_t *sta_if, *ap_if;
 static char ap_name[33], sta_ssid[33];
@@ -136,6 +145,73 @@ const char *wifi_error_text(void) { return sta_up ? "" : wscan_reason_text(last_
 const char *wifi_saved_ssid(void) { return sta_ssid; }
 const char *wifi_ip_text(void) { return sta_up ? sta_ip : ""; }
 
+/* ---- the way out, watched (wifiq_model.h): the router and 1.1.1.1 pinged every 2 s, one at a time,
+   while Wi-Fi is the way out (owner, 2026-12-12: a game's network message with nothing in the log) */
+static wq_t wq_router, wq_inet;
+static int ping_once(int s, uint32_t to, uint16_t seq, uint32_t *rtt_ms) {
+    struct { struct icmp_echo_hdr h; uint8_t pad[24]; } req = { 0 };
+    ICMPH_TYPE_SET(&req.h, ICMP_ECHO); ICMPH_CODE_SET(&req.h, 0);
+    req.h.id = htons(0xDC51); req.h.seqno = htons(seq);
+    memcpy(req.pad, "DC-PicoLink way-out check", 24);
+    req.h.chksum = inet_chksum(&req, sizeof req);
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_addr.s_addr = to };
+    int64_t t0 = esp_timer_get_time();
+    if (sendto(s, &req, sizeof req, 0, (struct sockaddr *)&a, sizeof a) < 0) return 0;
+    uint8_t b[96];
+    while (esp_timer_get_time() - t0 < 1500000) {
+        int k = recv(s, b, sizeof b, 0);                   /* SO_RCVTIMEO: 300 ms */
+        if (k < (int)(IP_HLEN + sizeof(struct icmp_echo_hdr))) continue;
+        uint32_t ihl = (uint32_t)(b[0] & 15) * 4;
+        if ((uint32_t)k < ihl + sizeof(struct icmp_echo_hdr)) continue;
+        const struct icmp_echo_hdr *r = (const struct icmp_echo_hdr *)(b + ihl);
+        if (ICMPH_TYPE(r) == ICMP_ER && r->id == htons(0xDC51) && r->seqno == htons(seq)) {
+            *rtt_ms = (uint32_t)((esp_timer_get_time() - t0) / 1000);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void watch_task(void *arg) {
+    (void)arg;
+    uint32_t t = (uint32_t)(esp_timer_get_time() / 1000);
+    wq_init(&wq_router, "the router", t);
+    wq_init(&wq_inet, "the Internet (1.1.1.1)", t);
+    int s = -1; uint16_t seq = 0;
+    char line[200];
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        if (!sta_up || wired_uplink_up()) {               /* only while Wi-Fi is the way out */
+            if (s >= 0) { close(s); s = -1; }
+            continue;
+        }
+        if (s < 0) {
+            s = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
+            if (s < 0) continue;
+            struct timeval tv = { .tv_sec = 0, .tv_usec = 300000 };
+            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        }
+        esp_netif_ip_info_t ip = { 0 };
+        esp_netif_get_ip_info(sta_if, &ip);
+        int rssi = 0;
+        bool have_rssi = esp_wifi_sta_get_rssi(&rssi) == ESP_OK;
+        t = (uint32_t)(esp_timer_get_time() / 1000);
+        bool busy = dc_session_busy();
+        /* the router on even seconds, the Internet on odd: each every 2 s */
+        wq_t *q = (seq & 1) ? &wq_inet : &wq_router;
+        uint32_t to = (seq & 1) ? lwip_htonl(0x01010101) : ip.gw.addr;
+        if (have_rssi) { wq_rssi(&wq_router, rssi); wq_rssi(&wq_inet, rssi); }
+        if (to) {
+            uint32_t rtt = 0;
+            int ok = ping_once(s, to, seq, &rtt);
+            if (wq_ping(q, ok, rtt, t, line, sizeof line) > 0) say_line("%s", line);
+        }
+        seq++;
+        if (wq_tick(&wq_router, t, busy, line, sizeof line) > 0) say_line("%s", line);
+        if (wq_tick(&wq_inet, t, busy, line, sizeof line) > 0) say_line("%s", line);
+    }
+}
+
 void wifi_start(void) {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -181,4 +257,7 @@ void wifi_start(void) {
     esp_wifi_set_ps(WIFI_PS_NONE);                          /* no modem sleep: it adds 100-300 ms spikes to game traffic */
     note("Wi-Fi: setup network %s, page at http://" DCL_AP_IP, ap_name);
     if (!ssid[0]) note("Wi-Fi: no home network saved yet%s", " (Settings on the page)");
+    /* the watch on the way out (wifiq_model.h); its stack in PSRAM: it never touches the flash */
+    if (xTaskCreateWithCaps(watch_task, "wifiq", 3072, NULL, 3, NULL, MALLOC_CAP_SPIRAM) != pdPASS)
+        xTaskCreate(watch_task, "wifiq", 3072, NULL, 3, NULL);
 }
