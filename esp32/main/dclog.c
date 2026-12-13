@@ -45,11 +45,14 @@ esp_err_t dclog_post(httpd_req_t *r) {
     int o = snprintf(t, DCLOG_MAX, "== %s: received %llus after start; esp32 %s; cable %s; link %s, good %lu crc_bad %lu lost %lu\n",
                      sec, (unsigned long long)(esp_timer_get_time() / 1000000), esp_app_get_description()->version, cver,
                      link_is_up() ? "up" : "down", (unsigned long)ls.good, (unsigned long)ls.crc_bad, (unsigned long)ls.lost);
-    size_t got = 0;
+    size_t got = 0; int waits = 0;
     while (got < len) {
         int k = httpd_req_recv(r, t + o + got, len - got);
-        if (k == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        /* the web server's one task waits here: a Dreamcast that stops sending (its call ended,
+           KallistiOS's TCP stuck) must not hold the page for good; 3 timeouts (~15 s) end it */
+        if (k == HTTPD_SOCK_ERR_TIMEOUT) { if (++waits >= 3) break; continue; }
         if (k <= 0) break;
+        waits = 0;
         got += (size_t)k;
     }
     size_t n = (size_t)o + got;

@@ -72,7 +72,8 @@ const char *link_via(void) { return usb_on ? "usb" : WIRE_NAME; }
 #if CONFIG_DCL_LINK_SPI
 #define LSPI_HOST   SPI3_HOST          /* SPI2 (FSPI, IO-MUX pins 10-13) stays free for a W5500 */
 #define LSPI_NBUF   3                  /* transactions kept loaded/queued */
-#define RING_BITS   13                 /* 8 KiB of wire bytes for the cable: send_full stayed 0 at 16 KiB, and RAM is tight (the VPN) */
+#define RING_BITS   15                 /* 32 KiB of wire bytes for the cable, in PSRAM: with 8 KiB a W5500 line test at 50 KB/s
+                                          lost frames here whenever the cable paused ~100 ms (2026-12-13) */
 #define RING_SIZE   (1u << RING_BITS)
 static uint8_t *ring;                  /* RING_SIZE bytes, ext_alloc (PSRAM when there is some; the ISR only reads the counters) */
 static uint32_t ring_wr, ring_rd;      /* free-running; guarded by tx_lock */

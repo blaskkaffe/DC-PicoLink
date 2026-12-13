@@ -310,13 +310,23 @@ static void isp_checks(void) {
 
 static void sd_save_report(const char *text, size_t n) {
     if (!sd_there) return;
+    /* each step on the screen: the "all" SD test stopped somewhere here after sd.after_isp (2026-12-13) */
     kos_blockdev_t dev; uint8_t pt;
-    if (sd_init() != 0 || sd_blockdev_for_partition(0, &dev, &pt) != 0 || fs_fat_mount("/sd", &dev, FS_FAT_MOUNT_READWRITE) != 0) return;
+    progress("saving the report on the card: starting the card...");
+    if (sd_init() != 0) { show(C_BAD, "report not saved: the card did not start"); return; }
+    progress("saving the report on the card: mounting...");
+    if (sd_blockdev_for_partition(0, &dev, &pt) != 0 || fs_fat_mount("/sd", &dev, FS_FAT_MOUNT_READWRITE) != 0) {
+        show(C_BAD, "report not saved: no FAT on the card"); sd_shutdown(); return;
+    }
+    progress("saving the report on the card: DCCHECK.TXT (%u bytes)...", (unsigned)n);
     FILE *f = fopen("/sd/DCCHECK.TXT", "w");
     if (f) { sd_saved = fwrite(text, 1, n, f) == n; fclose(f); }
+    progress("saving the report on the card: DCISP.BIN...");
     if (isp_size > 0 && (f = fopen("/sd/DCISP.BIN", "w"))) { fwrite(isp_part, 1, (size_t)isp_size, f); fclose(f); }   /* the whole settings partition, to compare */
+    progress("saving the report on the card: unmounting...");
     fs_fat_unmount("/sd");
     sd_shutdown();
+    progress("saving the report on the card: done");
 }
 
 /* ---------- serial: AT commands to the ESP32's modem stub through the cable ---------- */
@@ -632,17 +642,26 @@ static int http(struct in_addr ip, const char *host, const char *method, const c
     struct sockaddr_in sa; memset(&sa, 0, sizeof sa);
     sa.sin_family = AF_INET; sa.sin_port = htons(80); sa.sin_addr = ip;
     uint64_t t0 = ms();
-    if (connect(s, (struct sockaddr *)&sa, sizeof sa) < 0) { close(s); return -2; }
+    /* nothing here may wait without an end: KallistiOS's blocking send waits for room for good, and a
+       report that stalled that way hung the second serial run after box.uplink (2026-12-13) */
+    fcntl(s, F_SETFL, O_NONBLOCK);
+    if (connect(s, (struct sockaddr *)&sa, sizeof sa) < 0 && errno != EINPROGRESS) { close(s); return -2; }
     char h[320];
     int hn = body ? snprintf(h, sizeof h, "%s %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: dccheck\r\nConnection: close\r\n"
                                       "Content-Type: text/plain\r\nContent-Length: %u\r\n\r\n", method, path, host, (unsigned)bn)
                   : snprintf(h, sizeof h, "%s %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: dccheck\r\nConnection: close\r\n\r\n", method, path, host);
-    if (send(s, h, (size_t)hn, 0) != hn) { close(s); return -3; }
-    for (size_t o = 0; body && o < bn; ) {
-        int k = send(s, body + o, bn - o < 1024 ? bn - o : 1024, 0);
-        if (k <= 0) { close(s); return -3; }
-        o += (size_t)k;
-    }
+    /* the header goes once the connection is up (ENOTCONN while the SYN is out), then the body,
+       each piece when there is room; 10 s for the connection, the caller's time for all of it */
+    const char *parts[2] = { h, body }; size_t lens[2] = { (size_t)hn, body ? bn : 0 };
+    for (int pi = 0; pi < 2; pi++)
+        for (size_t o = 0; o < lens[pi]; ) {
+            int k = send(s, parts[pi] + o, lens[pi] - o < 1024 ? lens[pi] - o : 1024, MSG_DONTWAIT);
+            if (k > 0) { o += (size_t)k; continue; }
+            bool wait = k < 0 && (errno == EWOULDBLOCK || errno == EAGAIN || (errno == ENOTCONN && pi == 0 && o == 0));
+            uint64_t lim = errno == ENOTCONN ? 10000 : (uint64_t)tmo_ms;
+            if (!wait || ms() - t0 > lim) { close(s); return errno == ENOTCONN ? -2 : -3; }
+            thd_sleep(10);
+        }
     static char b[2048]; int code = 0; char first[64] = "";
     while (ms() - t0 < (uint64_t)tmo_ms) {
         int k = recv(s, b, sizeof b, MSG_DONTWAIT);
@@ -1119,8 +1138,12 @@ static void send_report(const char *sec) {
     size_t n = rep_full(&rep, full, sizeof full);
     struct in_addr box; memcpy(&box.s_addr, box_ip, 4);
     char p[48]; snprintf(p, sizeof p, "/api/dclog?sec=%s", sec);
-    size_t by = 0; uint32_t tk = 0;
-    int c = http(box, "box", "POST", p, full, n, &by, &tk, 15000);
+    size_t by = 0; uint32_t tk = 0; int c = 0;
+    for (int tries = 1; tries <= 2 && c != 200; tries++) {
+        progress("report: sending %u bytes to the box (try %d)...", (unsigned)n, tries);
+        c = http(box, "box", "POST", p, full, n, &by, &tk, 20000);
+        if (c != 200) { rep_log(&rep, "report: try %d gave %d after %lu ms", tries, c, (unsigned long)tk); thd_sleep(2000); }
+    }
     report_sent = c == 200;
     show(report_sent ? C_OK : C_BAD, report_sent ? "report on the box's page (Dreamcast test reports)" : "report could not be sent to the box (HTTP %d)", c);
 }

@@ -1831,6 +1831,23 @@ static void board_check(void) {
 static void board_check(void) {}
 #endif
 
+/* the main loop's slowest step: the link to the ESP32 is only served between steps, so a step that
+   takes long lets the ESP32's queue to the cable fill and drop frames (W5500 line test, 2026-12-13:
+   every fifth datagram lost at 50 KB/s). Reported when a pass took more than 20 ms. */
+static uint32_t pass_max_us; static const char *pass_max_what;
+#define PASS_T(call) do { uint32_t t_ = time_us_32(); call; uint32_t d_ = time_us_32() - t_; \
+                          if (d_ > pass_max_us) { pass_max_us = d_; pass_max_what = #call; } } while (0)
+static void pass_report(void) {
+    static uint32_t last;
+    uint32_t now = time_us_32();
+    if (now - last < 5000000u) return;
+    last = now;
+    if (pass_max_us > 20000u && log_up())
+        status("cable: the slowest main-loop step in the last 5 s took %lu ms (%s): the ESP32 link waited",
+               (unsigned long)(pass_max_us / 1000u), pass_max_what);
+    pass_max_us = 0;
+}
+
 int main(void) {
 #ifdef DC_SYS_KHZ
     /* optional overclock for more SPI reply headroom, e.g. -DDC_SYS_KHZ=250000 */
@@ -1848,30 +1865,31 @@ int main(void) {
     tusb_init();
     multicore_launch_core1(core1_main);
     while (true) {
-        tud_task();
+        PASS_T(tud_task());
         track_mode();
         if (seen_mode == MODE_SERIAL) {
-            usb_to_dc();
-            dc_to_usb();
+            PASS_T(usb_to_dc());
+            PASS_T(dc_to_usb());
         } else {
             uint8_t junk[64];             /* serial port idle in W5500 mode */
             if (!ser_bridge())            /* (with no Dreamcast the computer's terminal talks to the ESP32 instead) */
                 while (tud_cdc_available()) tud_cdc_read(junk, sizeof(junk));
             ser_in_rd = ser_in_wr;
         }
-        link_task();
-        net_task();
-        ser_bridge_task();
-        spi_report();
-        console_task();
-        hello_task();
+        PASS_T(link_task());
+        PASS_T(net_task());
+        PASS_T(ser_bridge_task());
+        PASS_T(spi_report());
+        PASS_T(console_task());
+        PASS_T(hello_task());
         force_task();
-        capture_task();
-        sd_task();
-        autobaud_task();
+        PASS_T(capture_task());
+        PASS_T(sd_task());
+        PASS_T(autobaud_task());
         pins_offline_task();
         power_sense_task();
         sense_report_task();
-        led_task();
+        PASS_T(led_task());
+        pass_report();
     }
 }

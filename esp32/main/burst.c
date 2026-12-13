@@ -69,6 +69,7 @@ static void line_test(int s, uint8_t *b, unsigned n, unsigned sz, const struct s
     say_line("line test (%s): %u datagrams of %u bytes to the Dreamcast, one every %.1f ms", w, n, sz, (double)gap_us / 1000);
     int64_t t = esp_timer_get_time();
     unsigned failed = 0;
+    uint32_t drop0 = dc_eth_tx_drops();
     for (unsigned i = 0; i < n; i++) {
         wait_until(t);
         b[0] = (uint8_t)(i >> 8); b[1] = (uint8_t)i; b[2] = (uint8_t)(n >> 8); b[3] = (uint8_t)n;
@@ -77,6 +78,9 @@ static void line_test(int s, uint8_t *b, unsigned n, unsigned sz, const struct s
         t += (int64_t)gap_us;
     }
     if (failed) say_line("line test: %u of %u datagrams could not be sent here (no room in the box)", failed, n);
+    vTaskDelay(pdMS_TO_TICKS(200));
+    uint32_t dropped = dc_eth_tx_drops() - drop0;
+    if (dropped) say_line("line test: %lu frames to the W5500 cable dropped in the box (its link to the cable was full)", (unsigned long)dropped);
 }
 
 static void speed_down(int s, uint8_t *b, unsigned sz, unsigned step_ms, const struct sockaddr_in *to, socklen_t tl) {
@@ -102,7 +106,9 @@ static void speed_down(int s, uint8_t *b, unsigned sz, unsigned step_ms, const s
     uint16_t sent[SPEED_MAX_STEPS] = { 0 };
     say_line("speed test (%s): %u steps of %u ms to the Dreamcast, %u to %u KB/s", w, ns, step_ms,
              (unsigned)(kbs[0] / 1024), (unsigned)(kbs[ns - 1] / 1024));
+    uint32_t sdrop[SPEED_MAX_STEPS] = { 0 };
     for (unsigned st = 0; st < ns; st++) {
+        uint32_t d0 = dc_eth_tx_drops();
         uint64_t gap_us = (uint64_t)sz * 1000000ull / kbs[st];
         unsigned cnt = (unsigned)((uint64_t)kbs[st] * step_ms / 1000 / sz);
         if (cnt < 4) cnt = 4;
@@ -117,6 +123,12 @@ static void speed_down(int s, uint8_t *b, unsigned sz, unsigned step_ms, const s
             t += (int64_t)gap_us;
         }
         vTaskDelay(pdMS_TO_TICKS(line ? 400 : 100));   /* the queues empty between the steps */
+        sdrop[st] = dc_eth_tx_drops() - d0;
+    }
+    if (!line) {                                  /* where the W5500's losses were: here, or after the box */
+        char dl[96]; int dn = 0; uint32_t tot = 0;
+        for (unsigned st = 0; st < ns; st++) { tot += sdrop[st]; dn += snprintf(dl + dn, sizeof dl - (size_t)dn, "%s%lu", st ? " " : "", (unsigned long)sdrop[st]); }
+        if (tot && w[0] == 'W') say_line("speed test (W5500 cable): dropped in the box per step (its link to the cable full): %s", dl);
     }
     vTaskDelay(pdMS_TO_TICKS(line ? 1500 : 300));
     for (int k = 0; k < 3; k++) {                 /* what was sent per step, 3 times (one may be lost) */
