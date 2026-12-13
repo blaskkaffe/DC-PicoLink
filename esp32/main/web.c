@@ -23,6 +23,9 @@
 #include "freertos/semphr.h"
 #include "link_model.h"
 #include "esp_ota_ops.h"
+#include "freertos/idf_additions.h"
+#include "freertos/queue.h"
+#include "lwip/sockets.h"
 #include "app.h"
 
 static const char PAGE[] =
@@ -228,9 +231,48 @@ static const char PAGE[] =
 "let svT=0;svF();setInterval(()=>{svT++;if(svS&&svS.on&&(svS.gcode||svT%3==0))svF()},2000);"
 "tick();sdst();dcrl();</script></body></html>";
 
-static esp_err_t page(httpd_req_t *r) {
+/* ---- the Dreamcast's requests off the server's one task (owner, 2026-12-13: "the page lost the
+   ESP32" every time dccheck fetched a new version or the page itself over the serial line: the web
+   server has one task, and it sat for seconds, up to a minute, sending to the Dreamcast; with 2
+   sockets the Dreamcast's also pushed the phone's out). Such a request goes to a worker of its own
+   (stack in PSRAM); the server answers the phone meanwhile. */
+typedef struct { httpd_req_t *r; esp_err_t (*fn)(httpd_req_t *); } aj_t;
+static QueueHandle_t aq;
+static void async_task(void *a) {
+    (void)a;
+    for (;;) {
+        aj_t j;
+        if (xQueueReceive(aq, &j, portMAX_DELAY) != pdTRUE) continue;
+        j.fn(j.r);
+        httpd_req_async_handler_complete(j.r);
+    }
+}
+esp_err_t web_async(httpd_req_t *r, esp_err_t (*fn)(httpd_req_t *)) {
+    httpd_req_t *c = NULL;
+    if (!aq || httpd_req_async_handler_begin(r, &c) != ESP_OK) return fn(r);
+    aj_t j = { c, fn };
+    if (xQueueSend(aq, &j, 0) != pdTRUE) { httpd_req_async_handler_complete(c); return fn(r); }
+    return ESP_OK;
+}
+/* a request from the Dreamcast: its addresses, or anything on the Dreamcast network (192.168.98.0/24) */
+bool web_from_dc(httpd_req_t *r) {
+    struct sockaddr_in6 a; socklen_t l = sizeof a;
+    int fd = httpd_req_to_sockfd(r);
+    if (fd < 0 || getpeername(fd, (struct sockaddr *)&a, &l) != 0) return false;
+    uint32_t ip = 0;
+    if (a.sin6_family == AF_INET) ip = ((struct sockaddr_in *)&a)->sin_addr.s_addr;
+    else if (a.sin6_family == AF_INET6 && IN6_IS_ADDR_V4MAPPED(&a.sin6_addr)) ip = a.sin6_addr.un.u32_addr[3];
+    if (!ip) return false;
+    if ((lwip_ntohl(ip) & 0xFFFFFF00u) == 0xC0A86200u) return true;            /* 192.168.98.x */
+    return ip == ppp_dc_ip() || ip == dc_eth_dc_ip() || ip == wired_dc_ip();
+}
+
+static esp_err_t page_send(httpd_req_t *r) {
     httpd_resp_set_type(r, "text/html");
     return httpd_resp_send(r, PAGE, sizeof PAGE - 1);
+}
+static esp_err_t page(httpd_req_t *r) {
+    return web_from_dc(r) ? web_async(r, page_send) : page_send(r);
 }
 
 static uint32_t query_u32(httpd_req_t *r, const char *key) {
@@ -502,10 +544,13 @@ void web_start(void) {
     st_lk = xSemaphoreCreateMutex();
     httpd_config_t c = HTTPD_DEFAULT_CONFIG();
     c.stack_size = 8192;
-    c.max_open_sockets = 2;                 /* browsers keep connections open: at most 2 (RAM: each holds lwIP buffers), the oldest closed first */
+    c.max_open_sockets = 4;                 /* browsers keep connections open; the Dreamcast's must not push the phone's out (2 did) */
     c.lru_purge_enable = true;
     c.max_uri_handlers = WEB_HANDLERS;
     if (httpd_start(&h, &c) != ESP_OK) return;
+    aq = xQueueCreate(4, sizeof(aj_t));
+    if (aq && xTaskCreateWithCaps(async_task, "web_dc", 8192, NULL, 5, NULL, MALLOC_CAP_SPIRAM) != pdPASS &&
+        xTaskCreate(async_task, "web_dc", 8192, NULL, 5, NULL) != pdPASS) { vQueueDelete(aq); aq = NULL; }
     register_all(h);
     https_start(WEB_HANDLERS, register_all);   /* the same page on https:// (https.c) */
 }
