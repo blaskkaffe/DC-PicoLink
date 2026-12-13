@@ -74,10 +74,15 @@ static esp_err_t dl_ev(esp_http_client_event_t *e) {
     memcpy(dl.b + dl.n, e->data, (size_t)e->data_len); dl.n += (size_t)e->data_len;
     return ESP_OK;
 }
+/* -2: the server said 200 but the transfer broke off (the body is incomplete). Before 0.5.0.5 that
+   counted as a whole file: an ESP32 download cut before its app part (0x20000) said "no app in the
+   file" (owner, 2026-12-13). get_err: why. */
+static esp_err_t get_err;
 static int get(const char *url, int timeout_ms) {
-    esp_err_t e;
+    esp_err_t e = ESP_OK;
     int code = https_req(url, dl_ev, timeout_ms, UA, NULL, &e);
-    if (e != ESP_OK && !code) code = -1;
+    get_err = e;
+    if (e != ESP_OK) code = code == 200 ? -2 : code ? code : -1;
     return code;
 }
 
@@ -138,12 +143,27 @@ static bool update_esp(void) {
     memset(&ota, 0, sizeof ota);
     ota.to = esp_ota_get_next_update_partition(NULL);
     if (!ota.to) { snprintf(err, sizeof err, "this flash layout has no second app slot: flash the .bin over USB once"); return false; }
-    say_line("update: downloading the ESP32 firmware %s", offer.ver);
-    set_busy("ESP32: downloading %s...", offer.ver);
-    dl = (dl_t){ .sink = ota_sink };
-    int code = get(offer.esp_url, 120000);
-    const char *why = code != 200 ? "the download failed" : ota.bad ? ota.why : !ota.begun ? "no app in the file" : NULL;
-    if (ota.begun && why) esp_ota_abort(ota.h);
+    const char *why = NULL;
+    char whyb[120];
+    for (int t = 1; t <= 3; t++) {                    /* a download that breaks off is tried again (3 times) */
+        say_line("update: downloading the ESP32 firmware %s%s", offer.ver, t > 1 ? " (again)" : "");
+        set_busy("ESP32: downloading %s...", offer.ver);
+        memset(&ota, 0, sizeof ota);
+        ota.to = esp_ota_get_next_update_partition(NULL);
+        dl = (dl_t){ .sink = ota_sink };
+        int code = get(offer.esp_url, 120000);
+        if (code == 200 && !ota.bad && ota.begun) { why = NULL; break; }
+        if (ota.begun) esp_ota_abort(ota.h);
+        if (ota.bad) { why = ota.why; break; }      /* a wrong file: no second try */
+        if (code == 200) why = "no app in the file";
+        else {
+            snprintf(whyb, sizeof whyb, "the download %s after %u KB (%s)", code == -2 ? "broke off" : "failed",
+                     (unsigned)(dl.n >> 10), code > 0 ? "HTTP error" : esp_err_to_name(get_err));
+            why = whyb;
+        }
+        say_line("update: ESP32: %s%s", why, t < 3 ? "; trying again in 5 s" : "");
+        if (t < 3) vTaskDelay(pdMS_TO_TICKS(5000));
+    }
     if (!why && esp_ota_end(ota.h) != ESP_OK) why = "the image did not check out (damaged, or not for this board)";
     if (!why && esp_ota_set_boot_partition(ota.to) != ESP_OK) why = "could not switch to it";
     busy[0] = 0;
