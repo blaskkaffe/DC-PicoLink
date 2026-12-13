@@ -168,10 +168,110 @@ static esp_err_t bin_send(httpd_req_t *r) {
     return ret;
 }
 
+
+/* ---- dccheck's automatic test run ----
+   GET  /api/testplan          the plan for dccheck: "source <github|page>\nauto <0|1>\n" then one step a line.
+                               The plan is tools/dccheck/testplan.txt of the newest test build (CI puts it in
+                               ci-binaries' dctest/), unless the page set its own.
+   GET  /api/testplan?state=1  one line for the page: armed, running step i of n, done (no HTTPS).
+   POST /api/testplan?arm=1|0  the next dccheck start runs the plan on its own (once).
+   POST /api/testplan          with a body: the page's own plan (an empty body: back to GitHub's).
+   POST /api/testplan?started=<n>  dccheck starts the run: a new session, the plan disarmed.
+   POST /api/testplan?step=<i>&of=<n>&name=<step>  dccheck's progress.
+   dccheck's summary report (sec "auto") ends the run (dclog.c -> testplan_done). */
+#define TP_MAX 4096
+static char *tp_page;                         /* the page's plan (PSRAM), NULL = GitHub's */
+static bool tp_armed;
+static char tp_state[120] = "no automatic run yet";
+void testplan_done(const char *result) {
+    snprintf(tp_state, sizeof tp_state, "done: %s. Download the session log (or Copy log) for the results", result);
+    say_line("automatic test run: done (%s); the session log has every report", result);
+}
+static esp_err_t tp_send(httpd_req_t *r) {
+    if (!lk) lk = xSemaphoreCreateMutex();
+    char *b = ext_alloc(TP_MAX + 64);
+    if (!b) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "memory");
+    int o = 0; size_t n = 0; const char *src = "page";
+    if (tp_page) {
+        o = snprintf(b, TP_MAX + 64, "source page\nauto %d\n", tp_armed ? 1 : 0);
+        n = strlen(tp_page); if (n > TP_MAX) n = TP_MAX;
+        memcpy(b + o, tp_page, n);
+    } else {
+        src = "github";
+        o = snprintf(b, TP_MAX + 64, "source github\nauto %d\n", tp_armed ? 1 : 0);
+        xSemaphoreTake(lk, portMAX_DELAY);
+        int c = fetch(UPD_TEST_BASE "dctest/testplan.txt", (uint8_t *)b + o, TP_MAX, &n, 15000);
+        xSemaphoreGive(lk);
+        if (c != 200) { n = 0; o = snprintf(b, TP_MAX + 64, "none GitHub answered %d (no Internet, or no plan in the newest test build)\nauto %d\n", c, tp_armed ? 1 : 0); }
+    }
+    (void)src;
+    httpd_resp_set_type(r, "text/plain");
+    esp_err_t e = httpd_resp_send(r, b, (ssize_t)((size_t)o + n));
+    free(b);
+    return e;
+}
+static esp_err_t tp_get(httpd_req_t *r) {
+    char q[32] = "", v[4] = "";
+    if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK && httpd_query_key_value(q, "state", v, sizeof v) == ESP_OK) {
+        char t[200];
+        snprintf(t, sizeof t, "%s%s", tp_armed ? "armed: the next dccheck start runs the plan on its own. " : "", tp_state);
+        httpd_resp_set_type(r, "text/plain");
+        httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+        return httpd_resp_sendstr(r, t);
+    }
+    return web_async(r, tp_send);                /* GitHub: not on the server's task */
+}
+static esp_err_t tp_post(httpd_req_t *r) {
+    char q[96] = "", v[24] = "", nm[24] = "";
+    bool hq = httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK;
+    httpd_resp_set_type(r, "text/plain");
+    if (hq && httpd_query_key_value(q, "arm", v, sizeof v) == ESP_OK) {
+        tp_armed = v[0] == '1';
+        if (tp_armed) snprintf(tp_state, sizeof tp_state, "waiting for dccheck to start (plan from %s)", tp_page ? "the page" : "GitHub");
+        say_line("automatic test run: %s", tp_armed ? "armed; the next dccheck start runs the plan" : "disarmed");
+        return httpd_resp_sendstr(r, tp_armed ? "armed: start dccheck (or reset the Dreamcast) and it runs the plan on its own"
+                                              : "disarmed");
+    }
+    if (hq && httpd_query_key_value(q, "started", v, sizeof v) == ESP_OK) {
+        tp_armed = false;
+        session_clear();
+        say_line("automatic test run: started, %s steps; this session has its results", v);
+        snprintf(tp_state, sizeof tp_state, "running: %s steps", v);
+        return httpd_resp_sendstr(r, "ok\n");
+    }
+    if (hq && httpd_query_key_value(q, "step", v, sizeof v) == ESP_OK) {
+        char of[8] = "?";
+        httpd_query_key_value(q, "of", of, sizeof of);
+        httpd_query_key_value(q, "name", nm, sizeof nm);
+        for (char *c = nm; *c; c++) if (*c == '+') *c = ' ';
+        snprintf(tp_state, sizeof tp_state, "running: step %s of %s (%s)", v, of, nm);
+        say_line("automatic test run: step %s of %s: %s", v, of, nm);
+        return httpd_resp_sendstr(r, "ok\n");
+    }
+    /* the page's own plan */
+    size_t len = r->content_len < TP_MAX ? r->content_len : TP_MAX, got = 0;
+    char *p = len ? ext_alloc(len + 1) : NULL;
+    if (len && !p) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "memory");
+    int waits = 0;
+    while (got < len) {
+        int k = httpd_req_recv(r, p + got, len - got);
+        if (k == HTTPD_SOCK_ERR_TIMEOUT) { if (++waits >= 3) break; continue; }
+        if (k <= 0) break;
+        got += (size_t)k;
+    }
+    free(tp_page);
+    tp_page = NULL;
+    if (p && got) { p[got] = 0; tp_page = p; } else free(p);
+    say_line("automatic test run: %s", tp_page ? "the page's plan is used" : "GitHub's plan is used");
+    return httpd_resp_sendstr(r, tp_page ? "plan saved (until the box restarts)" : "GitHub's plan is used again");
+}
+
 void dcprog_register(void *h) {
     static const httpd_uri_t u[] = {
         { .uri = "/api/dccheck", .method = HTTP_GET, .handler = info_get },
         { .uri = "/api/dccheck.bin", .method = HTTP_GET, .handler = bin_get },
+        { .uri = "/api/testplan", .method = HTTP_GET, .handler = tp_get },
+        { .uri = "/api/testplan", .method = HTTP_POST, .handler = tp_post },
     };
     for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) web_reg((httpd_handle_t)h, &u[i]);
 }

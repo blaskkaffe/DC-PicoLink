@@ -1,0 +1,17 @@
+# dccheck's automatic test run. The box hands this to dccheck (GitHub's newest test build, unless the
+# page set its own plan); arm it with "Automatic test run" on the page, then start dccheck.
+# One step a line, # starts a comment:
+#   serial | w5500 | modem | bba             a path's tests (as A, B, X, Y in the menu)
+#   speed serial|w5500|modem|bba|all         the speed menu (serial: a call at every rate to 1562500)
+#   sd read | sd files | sd isp              the cable's SD slot (the parts that need no person)
+#   switch <rounds>                          the switching test (serial speeds, SD, W5500)
+#   wait <seconds>                           a pause (the box settles, a game's idle time)
+# A step that cannot run (no modem, no BBA) is skipped and said so.
+serial
+w5500
+speed serial
+speed w5500
+w5500
+sd read
+sd files
+switch 2

@@ -159,7 +159,7 @@ static void task(void *arg) {
         if (!from_dc(from.sin_addr.s_addr)) continue;
         if (k >= 9 && !memcmp(b, "DCUP", 4) && b[4] != 'E') {          /* the speed up: count, nothing else */
             int64_t t = esp_timer_get_time();
-            if (b[4] != up.sid || !up.n) { up.sid = b[4]; up.n = 0; up.bytes = 0; up.t0 = t; memset(ups, 0, sizeof ups); }
+            if (b[4] != up.sid || !up.n || t - up.t1 > 3000000) {   /* a new test (a restarted dccheck counts sids from 1 again) */ up.sid = b[4]; up.n = 0; up.bytes = 0; up.t0 = t; memset(ups, 0, sizeof ups); }
             up.n++; up.bytes += (uint32_t)k; up.t1 = t;
             if (k >= 11 && b[9] == 'S' && b[10] < SPEED_MAX_STEPS) {
                 unsigned st = b[10];
@@ -179,10 +179,15 @@ static void task(void *arg) {
                     an += snprintf(a + an, sizeof a - (size_t)an, " %u:%lu:%lu:%lu", st, (unsigned long)ups[st].n,
                                    (unsigned long)ups[st].bytes, (unsigned long)((ups[st].t1 - ups[st].t0) / 1000));
             sendto(s, a, (size_t)an, 0, (struct sockaddr *)&from, fl);
+            /* the answer may be lost (1562500 baud, 2026-12-13): dccheck asks again with the same
+               count and gets the same answer; the counts stay until its next test starts (another
+               sid). Clearing them here answered the second ask with "0 of 2905". */
             uint32_t ln; const char *w = way(from.sin_addr.s_addr, &ln);
-            if (n) say_line("speed test (%s): %lu of %u datagrams from the Dreamcast arrived, %lu KB/s", w, (unsigned long)up.n, n,
-                            (unsigned long)(span ? up.bytes / span : 0));
-            up.n = 0; memset(ups, 0, sizeof ups);
+            static uint8_t told_sid; static unsigned told_n;
+            if (n && (up.sid != told_sid || n != told_n))
+                say_line("speed test (%s): %lu of %u datagrams from the Dreamcast arrived, %lu KB/s", w, (unsigned long)up.n, n,
+                         (unsigned long)(span ? up.bytes / span : 0));
+            told_sid = up.sid; told_n = n;
         } else if (sscanf((const char *)b, "DCSPEED %u %u", &sz, &ms) == 2) {
             if (sz < 64) sz = 64;
             if (sz > BURST_MAX_SZ) sz = BURST_MAX_SZ;

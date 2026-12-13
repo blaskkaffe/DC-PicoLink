@@ -16,7 +16,7 @@
 #include "qrcodegen.h"
 
 #define REP_MAX_RES   64
-#define REP_LOG_MAX   12000
+#define REP_LOG_MAX   20000         /* a speed run at every serial rate logs ~15 KB; the box keeps 24 KB */
 #define REP_QR_MAXVER 30            /* 137 x 137 modules: 3 px each on a 480-line screen */
 #define REP_QR_EASYVER 20           /* 97 x 97: 4 px each */
 

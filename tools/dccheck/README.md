@@ -61,6 +61,19 @@ after a reset, test it first after a reset to compare. The page keeps the last r
 | `udp.ntp` | an NTP question to pool.ntp.org |
 | `tcp.box` / `tcp.internet` | the box's page over TCP twice (speed), and dreamcast.online |
 
+## Automatic test run (Right, or armed on the page)
+
+The box hands dccheck a test plan: `tools/dccheck/testplan.txt` of the newest test build (CI puts it
+in ci-binaries), or one pasted on the page. **Right** in the menu runs it; or press *Automatic test
+run* on the page (card *Copy for a report*) and start dccheck: after a 10 s countdown (any button
+stops it) it takes a newer dccheck without asking and runs every step on its own. The run starts a
+new session log, says each step on the page ("running: step 3 of 8"), sends every step's report as
+usual (the SD and switching steps over the W5500), and ends with a summary report `auto` that names
+each step's failed results. The page then says the results are ready: download the session log.
+With a disc image that starts dccheck by itself (an SD loader's auto-boot), a whole test run needs no
+one at the console. Plan lines: `serial`, `w5500`, `modem`, `bba`, `speed serial|w5500|modem|bba|all`,
+`sd read|files|isp`, `switch <rounds>`, `wait <seconds>`, `#` comments.
+
 ## Speed (Left)
 
 The speed of each way on its own: **A** serial (a call at 115200, 230400, 520833, 781250 and

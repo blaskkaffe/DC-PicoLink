@@ -124,6 +124,10 @@ jobs:
         if: steps.cdi.outcome == 'failure'
         run: echo "::warning::CDI image step failed; dctest.elf was still built and uploaded"
 
+      # dccheck's automatic test run: the box passes this plan on (dcprog.c, /api/testplan)
+      - name: Test plan
+        run: cp tools/dccheck/testplan.txt dist-dctest/testplan.txt
+
       - uses: actions/upload-artifact@v4
         with:
           name: dctest
