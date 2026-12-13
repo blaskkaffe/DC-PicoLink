@@ -10,6 +10,7 @@
 #define INIT_DEFAULT 0
 uint64_t timer_ms_gettime64(void);
 void thd_sleep(int ms);
+void thd_pass(void);
 void arch_menu(void) __attribute__((noreturn));
 extern uint16_t *vram_s;
 #define BFONT_HEIGHT 24

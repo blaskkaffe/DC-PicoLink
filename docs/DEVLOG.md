@@ -496,3 +496,19 @@ is not in PSRAM (with core locking, connect() runs lwIP in the caller's task). T
 TCP connections (portfwd, pubip via DNS over TCP, dnsd, dcnet, nl_cfg, usbmodem via Netlink, the
 dccheck download) are back on internal stacks, and every TCP connect asks tcp_ok_here() first, so
 a mistake gives a status line instead of a crash.
+
+## Speed tests, W5500 line test, a crash after a call (2026-12-13, 0.5.0.8)
+
+* 0.5.0.7 restarted once after a serial call: a packet from the home network was routed into the
+  PPP interface of the call that had just ended (dclan's in_nif still pointed at it; lwIP had freed
+  the PPP state). dclan_route and ppp_output_to_dc now refuse an interface that is down.
+* The W5500 line test failed 44/48: "one every 2 ms" was really one per 10 ms FreeRTOS tick, and the
+  first datagram went missing every run. burst.c paces on esp_timer now, the Ethernet ways at
+  50 KB/s (the integrity test, not the speed), and dccheck names every missing datagram.
+* Speed: dccheck asks the box for steps of rising rates (DCSPEED; serial and modem around the line
+  rate, Ethernet ways 25-1200 KB/s): the fastest step that arrives whole is speed.down; DCUP sends
+  as fast as KallistiOS can for speed.up; /api/speedtest measures the box's own Internet over the
+  uplink in use (Cloudflare's speed test), box.uplink in the report.
+* Auto-baud: a candidate at half the wire rate with 4 or more framing errors since it began follows
+  after 2 agreeing windows instead of 3 (dccheck's 57600 step took 6-9 tries).
+* memory: a status line within a second of each new low (PSRAM below 256 KB, internal below 48 KB).

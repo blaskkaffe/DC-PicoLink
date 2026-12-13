@@ -74,6 +74,9 @@ bool dclan_decided(void) { return (lan_dc && lan_this) || (why_none[0] && strcmp
 struct netif *dclan_route(const ip4_addr_t *dest) {
     struct netif *n = in_nif;
     if (!n || !dest || !inside) return NULL;
+    /* only while it is up: the PPP call's interface stays in_nif until track() runs, and a packet
+       from home routed into a call that had just ended crashed the box (0.5.0.7, after a dccheck run) */
+    if (!netif_is_up(n)) return NULL;
     return lwip_ntohl(ip4_addr_get_u32(dest)) == inside ? n : NULL;
 }
 

@@ -92,6 +92,7 @@ size_t link_last_answer(char *out, size_t cap, uint32_t *seq);
 /* status lines from the cable and the ESP32's own notes; each has a running number */
 void *ext_alloc(size_t n);                                /* main.c: zeroed memory in PSRAM (buffers that need no speed); NULL when it has no room */
 bool task_ext(TaskFunction_t fn, const char *name, uint32_t stack, void *arg, UBaseType_t prio, TaskHandle_t *h);   /* main.c: stack in PSRAM: never for a task that touches the flash */
+void speedtest_register(void *h);                         /* speedtest.c: the box's own Internet speed (/api/speedtest) */
 bool tcp_ok_here(const char *who);                       /* main.c: false (and a status line) in a PSRAM-stack task: no TCP connect there */
 void task_ext_end(void);                                  /* main.c: a task_ext task ends itself */
 void log_add(const char *src, const char *text, size_t n);

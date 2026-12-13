@@ -107,7 +107,12 @@ static bool abc_step(abc_t *c, float rate, float wire, bool clean, uint32_t fe_c
        the proof a window without 1-bit pulses cannot give: a DC really at half the wire rate damages
        its bytes. dccheck's 57600 test (wire 120192 after 115200, ~6 windows in 8 s of "AT") never
        reached 16 and failed every run (2026-12-11). */
-    if (ab_fraction(wire, rate) && c->n < 16 * AB_W32 && !(errors && c->n >= 3)) return false;
+    /* Many framing errors are the stronger proof (2026-12-13: 57600 took 2-3.3 s on the console,
+       6-9 tries, the other steps 1.6 s): a DC at half the wire rate breaks nearly every byte it
+       sends, so with 4 or more since the candidate began two agreeing windows are enough. A stray
+       error from noise or a boot message is one or two, and still needs the third window. */
+    uint32_t fe_new = fe_count - c->fe_mark;
+    if (ab_fraction(wire, rate) && c->n < 16 * AB_W32 && !(errors && c->n >= 3) && !(fe_new >= 4 && c->n >= 2)) return false;
     /* A window never reads too fast, only too slow: a clean rate well above the wire is the DC itself.
        Going up there are often no framing errors to prove it (a 3-byte "AT" at 260417 is over within
        one byte time at 57870, whose stop bit then samples the idle line): 57600 -> 230400 took 4.5-6.5 s

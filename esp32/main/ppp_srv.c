@@ -244,6 +244,7 @@ static void sq_sent(size_t n) { (void)n; }
 #endif
 
 static err_t ppp_output_to_dc(struct netif *nif, struct pbuf *p, const ip4_addr_t *dst) {
+    if (!pcb || !netif_is_up(nif)) return ERR_IF;              /* the call ended (lwIP's thread: pppapi_free runs here too) */
     leds_dc_data++;
     ipf_in.public_ip = pubip_get(); ipf_in.dnat = dnat_rules();
     if (carrier != 0) {                                        /* the USB modem has its own buffer */
