@@ -397,6 +397,27 @@ size_t ser_mon_since(uint32_t since, char *out, size_t cap, uint32_t *next) {
     return o;
 }
 
+/* a new low of free memory, within a second of it, so the status lines around it say what took
+   it (0.5.0.7: PSRAM's lowest was 23 KB at some point before the first report, nothing said when).
+   ESP-IDF keeps the exact low; this only notices it moved: every 16 KB below 256 KB of PSRAM, every
+   4 KB below 48 KB of internal RAM. */
+static void mem_watch(void *arg) {
+    (void)arg;
+    static size_t ext_logged = (size_t)-1, int_logged = (size_t)-1;
+    size_t e = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
+    if (e < 256 * 1024 && e + 16 * 1024 <= ext_logged) {
+        ext_logged = e;
+        say_line("memory: PSRAM went down to %u KB free (now %u KB free, largest block %u KB)", (unsigned)(e / 1024),
+                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    }
+    size_t i = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    if (i < 48 * 1024 && i + 4 * 1024 <= int_logged) {
+        int_logged = i;
+        say_line("memory: internal RAM went down to %u KB free (now %u KB free, largest block %u KB)", (unsigned)(i / 1024),
+                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+    }
+}
+
 /* memory report: 90 s after start, then every 5 minutes (the box restarts with the Dreamcast:
    sessions are short): how much RAM is left and how much of each task's stack was never used
    (what each stack can safely be cut to). Stacks marked * are in PSRAM. */
@@ -523,4 +544,7 @@ void app_main(void) {
     static esp_timer_handle_t m1;
     const esp_timer_create_args_t m1a = { .callback = mem_report, .name = "memrep1" };
     if (esp_timer_create(&m1a, &m1) == ESP_OK) esp_timer_start_once(m1, 90ULL * 1000000);
+    static esp_timer_handle_t mw;
+    const esp_timer_create_args_t mwa = { .callback = mem_watch, .name = "memwatch" };
+    if (esp_timer_create(&mwa, &mw) == ESP_OK) esp_timer_start_periodic(mw, 1000000);
 }

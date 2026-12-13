@@ -79,6 +79,15 @@ int main(void) {
         abc_t c6 = {0}; int f6 = -1; fe = 0;
         for (int i = 0; i < 16 && f6 < 0; i++) { fe += 3; if (abc_step(&c6, 57703.0f, 120192, true, fe)) f6 = i; }
         ok = ok && f6 == 2;
+        /* many framing errors (every byte breaks, 2026-12-13): 2 agreeing windows; one stray error a
+           window is not that proof: still 3 */
+        abc_t c10 = {0}; int f10 = -1; fe = 0;
+        for (int i = 0; i < 16 && f10 < 0; i++) { fe += 5; if (abc_step(&c10, 57703.0f, 120192, true, fe)) f10 = i; }
+        abc_t c11 = {0}; int f11 = -1; fe = 0;
+        for (int i = 0; i < 16 && f11 < 0; i++) { fe += 1; if (abc_step(&c11, 57703.0f, 120192, true, fe)) f11 = i; }
+        printf("%s auto-baud: half rate with many framing errors followed after %d windows, with one a window after %d\n",
+               f10 == 1 && f11 == 2 ? "PASS" : "FAIL", f10 + 1, f11 + 1);
+        ok = ok && f10 == 1 && f11 == 2;
         /* the same windows without framing errors (a DC at the wire rate sending no 1-bit pulses): 16 needed */
         abc_t c7 = {0}; int f7 = -1;
         for (int i = 0; i < 40 && f7 < 0; i++) if (abc_step(&c7, 57703.0f, 120192, true, 0)) f7 = i;
