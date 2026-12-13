@@ -10,7 +10,9 @@
  *        step ms; then "DCSE" datagrams with what was sent per step. dccheck counts what arrived
  *        per step: the fastest step without loss is the way's speed (2026-12-13).
  *   "DCUP" datagrams from the Dreamcast, then "DCUPEND <sent>": the speed up from it; answered
- *        with "DCUPRES <received> <bytes> <ms>".
+ *        with "DCUPRES <received> <bytes> <ms>", then " step:received:bytes:ms" for each step of a
+ *        stepped test (dccheck 0.5.0.10 on: byte 9 'S', byte 10 the step, the Dreamcast paces each
+ *        step; KallistiOS's sendto takes more than the way carries and drops the rest unseen).
  *
  * Pacing runs on the microsecond clock: FreeRTOS's 10 ms tick made the "every 2 ms" of the W5500
  * line test really one per tick (0.5.0.7: 44 of 48 arrived).
@@ -40,8 +42,9 @@ static const char *way(uint32_t a, uint32_t *line_bps) {
     if (a == ppp_dc_ip()) {
         bool su;
         if (ppp_led_way(&su) == 2) { *line_bps = 33600 / 10; return "modem"; }
-        uint32_t b = link_port_baud();
-        *line_bps = (b ? b : 115200) / 10;
+        uint32_t b = link_wire_baud();               /* the rate the Dreamcast really runs (the cable follows it) */
+        if (!b) b = link_port_baud();
+        *line_bps = b / 10;
         return "serial";
     }
     return a == dc_eth_dc_ip() ? "W5500 cable" : "BBA";
@@ -85,8 +88,14 @@ static void speed_down(int s, uint8_t *b, unsigned sz, unsigned step_ms, const s
         uint32_t r = line * 94 / 100;             /* payload share of PPP/IP/UDP on the wire */
         for (unsigned i = 0; i < sizeof pc / sizeof pc[0]; i++) kbs[ns++] = r * pc[i] / 100;   /* bytes a second here */
     } else {
-        static const uint16_t k[] = { 25, 50, 100, 150, 200, 300, 400, 600, 800, 1200 };
-        for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++) kbs[ns++] = (uint32_t)k[i] * 1024;
+        /* the W5500 cable: past what KallistiOS's bit-banged serial port can clock (~600-800 KB/s);
+           the BBA (100 Mbit): past what the box's wired side passes */
+        static const uint16_t kw[] = { 25, 50, 100, 150, 200, 300, 400, 600, 800, 1200 };
+        static const uint16_t kb[] = { 50, 100, 200, 400, 600, 800, 1200, 1600, 2400, 3200, 4800 };
+        bool bba = w[0] == 'B';
+        const uint16_t *k = bba ? kb : kw;
+        unsigned nk = bba ? sizeof kb / sizeof kb[0] : sizeof kw / sizeof kw[0];
+        for (unsigned i = 0; i < nk; i++) kbs[ns++] = (uint32_t)k[i] * 1024;
     }
     static uint8_t sid;
     sid++;
@@ -130,6 +139,7 @@ static void task(void *arg) {
     if (bind(s, (struct sockaddr *)&me, sizeof me) < 0) { say_line("line test: port %d busy", BURST_PORT); close(s); task_ext_end(); return; }
     static uint8_t b[BURST_MAX_SZ + 1];
     struct { uint8_t sid; uint32_t n, bytes; int64_t t0, t1; } up = { 0 };
+    static struct { uint32_t n, bytes; int64_t t0, t1; } ups[SPEED_MAX_STEPS];
     for (;;) {
         struct sockaddr_in from; socklen_t fl = sizeof from;
         int k = recvfrom(s, b, sizeof b - 1, 0, (struct sockaddr *)&from, &fl);
@@ -137,21 +147,30 @@ static void task(void *arg) {
         if (!from_dc(from.sin_addr.s_addr)) continue;
         if (k >= 9 && !memcmp(b, "DCUP", 4) && b[4] != 'E') {          /* the speed up: count, nothing else */
             int64_t t = esp_timer_get_time();
-            if (b[4] != up.sid || !up.n) { up.sid = b[4]; up.n = 0; up.bytes = 0; up.t0 = t; }
+            if (b[4] != up.sid || !up.n) { up.sid = b[4]; up.n = 0; up.bytes = 0; up.t0 = t; memset(ups, 0, sizeof ups); }
             up.n++; up.bytes += (uint32_t)k; up.t1 = t;
+            if (k >= 11 && b[9] == 'S' && b[10] < SPEED_MAX_STEPS) {
+                unsigned st = b[10];
+                if (!ups[st].n) ups[st].t0 = t;
+                ups[st].n++; ups[st].bytes += (uint32_t)k; ups[st].t1 = t;
+            }
             continue;
         }
         b[k] = 0;
         unsigned n = 0, sz = 0, ms = 0;
         if (sscanf((const char *)b, "DCUPEND %u", &n) == 1) {
-            char a[64];
+            char a[64 + SPEED_MAX_STEPS * 40];
             uint32_t span = up.t1 > up.t0 ? (uint32_t)((up.t1 - up.t0) / 1000) : 0;
             int an = snprintf(a, sizeof a, "DCUPRES %lu %lu %lu", (unsigned long)up.n, (unsigned long)up.bytes, (unsigned long)span);
+            for (unsigned st = 0; st < SPEED_MAX_STEPS; st++)
+                if (ups[st].n)
+                    an += snprintf(a + an, sizeof a - (size_t)an, " %u:%lu:%lu:%lu", st, (unsigned long)ups[st].n,
+                                   (unsigned long)ups[st].bytes, (unsigned long)((ups[st].t1 - ups[st].t0) / 1000));
             sendto(s, a, (size_t)an, 0, (struct sockaddr *)&from, fl);
             uint32_t ln; const char *w = way(from.sin_addr.s_addr, &ln);
             if (n) say_line("speed test (%s): %lu of %u datagrams from the Dreamcast arrived, %lu KB/s", w, (unsigned long)up.n, n,
                             (unsigned long)(span ? up.bytes / span : 0));
-            up.n = 0;
+            up.n = 0; memset(ups, 0, sizeof ups);
         } else if (sscanf((const char *)b, "DCSPEED %u %u", &sz, &ms) == 2) {
             if (sz < 64) sz = 64;
             if (sz > BURST_MAX_SZ) sz = BURST_MAX_SZ;

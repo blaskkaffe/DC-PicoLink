@@ -22,7 +22,8 @@ part itself changes. Needs box firmware with `/api/dccheck` (dcprog.c) and Inter
 
 1. Pick the path with the controller:
    **A** serial cable, **B** W5500 over the cable, **X** the Dreamcast's modem to a USB modem on
-   the box, **Y** a broadband adapter on the box's wired port.
+   the box, **Y** a broadband adapter on the box's wired port. **Left** is the speed menu (below),
+   **Up** the SD card, **Down** the switching test.
 2. The SD card checks run first when a card answers in the cable's slot.
 3. Then that network path, then the network checks.
 4. The QR code: scan it with the phone and paste the text into the chat, or use *Copy reports* on
@@ -43,7 +44,12 @@ after a reset, test it first after a reset to compare. The page keeps the last r
 | `sd.init` / `sd.read0` / `sd.readspeed` | the slot card answers; block 0 (`55AA`); 1 MB read speed |
 | `sd.fat` / `sd.write` / `sd.readback` / `sd.delete` | FAT mounted read-write; 256 KB file written, read back and compared, removed |
 | `sd.shared` | by hand (press **X** when asked): 60 s of the Dreamcast reading the card (4 s on, 6 s quiet) while you list, download and upload on the page; errors and the slowest read. Writes from the page go in during the quiet parts. KallistiOS caches the folder, so "root changed" may stay 0 even when the page added a file: that is the Dreamcast's view, not an error |
-| `ser.at` | serial path: `AT` → `OK` from the box's modem stub at 115200, 57600, 230400 and 115200 again: the cable following the Dreamcast's rate, and how long it took |
+| `ser.at` | serial path: `AT` → `OK` from the box's modem stub at 115200, 57600, 230400 (260417 on the Dreamcast), 520833, 781250, 1562500 (the Dreamcast's fastest) and 115200 again: the cable following the Dreamcast's rate, and how long it took |
+| `ser.call@1.5M` and `…@1.5M` | after the network checks at 115200, the serial path calls again at 1562500 and runs `udp.burst`, `speed.down` and `speed.up` there; the report goes out on that call |
+| `udp.burst` | 48 datagrams of 1 KB from the box at a steady rate the way can carry: every one must arrive, every byte right |
+| `speed.down` / `speed.steps` | the box sends in steps of rising rates (serial and modem: 50-125 % of the line rate; W5500: 25-1200 KB/s; BBA: 50-4800 KB/s): the fastest step that arrived whole (98 %), the most that arrived in any step, and each step's share |
+| `speed.up` / `speed.upsteps` | the same from the Dreamcast: it paces each step itself (KallistiOS's send takes more than the way carries and drops the rest unseen), the box counts what arrived per step |
+| `box.uplink` | the box's own Internet speed (down, up, an HTTPS request) on the uplink in use |
 | `ser.dial` / `ppp.connect` | `ATDT1111111` → `CONNECT`, then a PPP call |
 | `modem.dial` | the Dreamcast's modem dialling the box's USB modem (fails without a USB modem on the box and a line between them) |
 | `w5500.found` / `bba.found` / `dhcp` | the adapter answers; an address from the box |
@@ -54,6 +60,14 @@ after a reset, test it first after a reset to compare. The page keeps the last r
 | `q3.master` / `q3.servers` | the Quake III master's server list over UDP, and `getinfo` to four of the servers (times); only when `q3.dns` found the master |
 | `udp.ntp` | an NTP question to pool.ntp.org |
 | `tcp.box` / `tcp.internet` | the box's page over TCP twice (speed), and dreamcast.online |
+
+## Speed (Left)
+
+The speed of each way on its own: **A** serial (a call at 115200, 230400, 520833, 781250 and
+1562500, each with `udp.burst`, `speed.down` and `speed.up`, names ending in the rate, e.g.
+`speed.down@781k`; `ser.fastest` names the fastest rate whose tests all passed), **B** the W5500,
+**X** the modem, **Y** the BBA, or **Start** for all of them in a row (names ending in `@w55`,
+`@mdm`, `@bba`; a way that is not there is skipped). The report goes out on the last way that is up.
 
 Comparing the reports of the four paths shows whether every path gets the same treatment
 (addresses, DNS, the master list).

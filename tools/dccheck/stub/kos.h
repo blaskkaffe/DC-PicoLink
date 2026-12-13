@@ -27,6 +27,7 @@ void *maple_dev_status(maple_device_t *d);
 #define CONT_START 8
 #define CONT_DPAD_UP 0x10
 #define CONT_DPAD_DOWN 0x20
+#define CONT_DPAD_LEFT 0x40
 typedef uint32_t irq_mask_t;
 irq_mask_t irq_disable(void);
 void irq_restore(irq_mask_t m);

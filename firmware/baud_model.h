@@ -37,6 +37,8 @@ static bool abw_usable(const uint32_t *w, int n) {
 #define AB_WIN 16
 #endif
 #define AB_W32 (32 / AB_WIN)
+/* the fastest rate followed: the Dreamcast's SCIF tops out at 1562500 (Pclk/32) */
+#define AB_MAX_RATE 1640000.0f
 
 /* One window of n low-pulse widths (system clocks) -> the DC's rate. false: not usable (equal pulses,
    too few 1-bit pulses, or the pulses are not whole bit counts). clean: >= 25% of them are 1-bit. */

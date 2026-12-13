@@ -138,7 +138,7 @@ static void ab_run(ab_t *a, rx_t *r, const line_t *l, double until, uint32_t fe_
         a->wn = 0;
         float rate; bool clean;
         if (!abw_measure(a->win, AB_WIN, (float)SYS_HZ, &rate, &clean)) continue;
-        if (rate > 400000.0f || r->wire > 400000.0) { a->abc.cand = 0; a->abc.n = 0; continue; }
+        if (rate > AB_MAX_RATE) { a->abc.cand = 0; a->abc.n = 0; continue; }
         if (l->t[a->done] < a->holdoff_until) continue;
         if (!abc_step(&a->abc, rate, (float)r->wire, clean, fe_count)) continue;
         r->wire = snap_dc_rate(rate);
@@ -327,6 +327,42 @@ int main(void) {
         bool ok = !failed && worst < 3000;
         printf("%s dccheck speed steps x5: %d of %d answered, average %.0f ms, slowest %.0f ms (window %d pulses)\n",
                ok ? "PASS" : "FAIL", n - failed, n, sum / n, worst, AB_WIN);
+        fails += !ok;
+        free(s);
+    }
+    {   /* dccheck from 0.5.0.10: the ladder up to the Dreamcast's fastest rate and straight back down
+           (57870, 260417, 520833, 781250, 1562500, 120192), then PPP at 1562500 */
+        sim_t *s = calloc(1, sizeof *s); dc_t = 0;
+        sim_init(s, rates[1], 115200);
+        s->t = 0.1;
+        dc_send(s, "AT\r", 3); dc_wait(s, "OK", 600);
+        const double steps[] = { 50e6 / (32 * 27), 50e6 / (32 * 6), 50e6 / (32 * 3), 50e6 / (32 * 2), 50e6 / 32, 50e6 / (32 * 13) };
+        enum { NST = sizeof steps / sizeof steps[0] };
+        double worst = 0; int n = 0, failed = 0;
+        for (int round = 0; round < 3; round++)
+            for (int k = 0; k < NST; k++) {
+                s->dc_rate = steps[k]; s->srx.rate = steps[k];
+                double t0 = s->t; bool ok = false;
+                for (int tries = 0; tries < 22 && !ok; tries++) { dc_send(s, "AT\r", 3); ok = dc_wait(s, "OK", 375); }
+                double ms = (s->t - t0) * 1000;
+                if (!ok || fabs(s->rx.wire - steps[k]) > 1) failed++;
+                if (getenv("SIMV")) printf("  round %d step %.0f: %.0f ms (wire %.0f)\n", round, steps[k], ms, s->rx.wire);
+                if (ms > worst) worst = ms;
+                n++;
+            }
+        bool ok = !failed && worst < 3000;
+        printf("%s dccheck ladder to 1562500 and back x3: %d of %d answered at the right rate, slowest %.0f ms\n",
+               ok ? "PASS" : "FAIL", n - failed, n, worst);
+        fails += !ok;
+        s->dc_rate = s->srx.rate = 50e6 / 32;
+        for (int tries = 0; tries < 22; tries++) { dc_send(s, "AT\r", 3); if (dc_wait(s, "OK", 375)) break; }
+        dc_send(s, "ATDT1\r", 6);
+        bool conn = dc_wait(s, "CONNECT", 1000);
+        uint32_t up = 0, down = 0;
+        if (conn) ppp_traffic(s, 200, &up, &down);
+        ok = conn && s->esp_good == up && s->dc_good == down && fabs(s->rx.wire - 50e6 / 32) < 1;
+        printf("%s PPP at 1562500: %u/%u frames to the ESP32, %u/%u to the Dreamcast (wire %.0f)\n",
+               ok ? "PASS" : "FAIL", s->esp_good, up, s->dc_good, down, s->rx.wire);
         fails += !ok;
         free(s);
     }

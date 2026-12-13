@@ -17,6 +17,8 @@ Cross-repo plan, vocabulary, decisions and licenses of the DC- family: `docs/uni
 ## Rules learned the hard way
 - core1's W5500 header path (`w5_header`, `w5_frames` in spi_slave.c) is timing-critical: after a change, compare its disassembly with the previous build and run pio_sim. Diagnostics must never run before the answer.
 - SEND/RECV written to Sn_CR run after the next frame's answer (w5_pend in spi_slave.c): KallistiOS reads Sn_CR back ~0.6 us later and a command run in that gap made the read late. Any frame other than Sn_CR, and the bookkeeping, runs a pending command first; tests/test_w5500_defer.c must pass.
+- The cable follows the Dreamcast's serial rate up to 1562500 (AB_MAX_RATE, baud_model.h; it stopped at 400000 before 0.5.0.10); tests/test_serial_sim.c walks dccheck's ladder to 1562500 and back and runs PPP there.
+- A link packet the cable refuses holds the whole link, both ways. A full emulated W5500 receive buffer is waited on for at most 20 ms, then the frame is dropped (as a real W5500 does); waiting longer let the cable's own packets to the ESP32 stall until the ESP32 took the link for down.
 - KOS samples RXD right after raising the clock: MISO changes right after the rising edge, and GPIO4 stays at the default pad (slow slew, 4 mA). Fast slew/8 mA broke cable→DC data (DEVLOG, net7).
 - SD detection: only while the W5500 socket is closed (`sd_locked` while it is open; openMenu closes it around SD access); ≥ 2 leading 0xFF; armed only after the SD shifter realign.
 - W5500 RECV with a bad RX_RD resyncs to rx_wr (drop buffered frames); never put back a position that may be inside a frame.
