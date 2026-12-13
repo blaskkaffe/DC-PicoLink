@@ -1,0 +1,16 @@
+# Static variables of this component in PSRAM (zeroed .bss only; .data stays internal).
+# Internal RAM is what Wi-Fi, DMA and the stacks of flash-writing tasks need; 0.5.0.2 went down
+# to 8 KB of it. The SPI link's interrupt (link.c), the crash text (main.c), the LEDs' RMT data
+# and the USB files stay internal: interrupts may run while the flash has the cache (and PSRAM) off.
+[mapping:dcl_main_extram]
+archive: libmain.a
+entries:
+    if SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        * (extram_bss)
+        link (default)
+        main (default)
+        leds (default)
+        usbport (default)
+        usbmodem (default)
+        usbeth (default)
+        cableflash (default)

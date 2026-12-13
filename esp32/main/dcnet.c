@@ -221,5 +221,5 @@ void dcnet_start(void) {
     if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "dcnet", &v); nvs_get_u8(h, "dcnet_pre", &pre); nvs_close(h); }
     if (v <= DCNET_ALWAYS) mode = v;
     star69 = pre == 255 ? v != DCNET_OFF : pre != 0;
-    xTaskCreate(task, "dcnet", 3584, NULL, 6, &task_h);
+    task_ext(task, "dcnet", 3584, NULL, 6, &task_h);
 }

@@ -4,9 +4,8 @@
  * 0x8c010000) through the box and starts it, so a new test needs no new disc image on the SD card.
  *
  *   GET /api/dccheck       plain text: "version <ver>\nsize <bytes>\n", or "none <why>\n"
- *   GET /api/dccheck.bin   the program (Content-Length set). The box fetches it from GitHub's
- *                          ci-binaries (update_model.h, latest.json's "dccheck") into PSRAM, sends it
- *                          and frees it again.
+ *   GET /api/dccheck.bin   the program (Content-Length set). The box passes it on from GitHub's
+ *                          ci-binaries (update_model.h, latest.json's "dccheck") as it arrives.
  *
  * The Dreamcast has no TLS: the box does the HTTPS part, the Dreamcast plain HTTP on the cable's
  * network (192.168.98.1).
@@ -25,49 +24,69 @@
 
 #define DCP_JSON_MAX 2048
 #define DCP_BIN_MAX  (640u * 1024u)             /* the most a dccheck may be (it is ~380 KB) */
-#define DCP_BIN_GUESS (512u * 1024u)            /* when GitHub gives no length */
 
 static SemaphoreHandle_t lk;
-/* b NULL with alloc set: the buffer is taken at the first byte, as big as GitHub's Content-Length
-   says (the traffic log, the VPN and the save backups share PSRAM: 640 KB in one piece was often
-   not there, 2026-12-11) */
-static struct { uint8_t *b; size_t n, cap; bool over, alloc, nomem, sized; } dl;
+/* small answers (latest.json) go into a buffer */
+static struct { uint8_t *b; size_t n, cap; bool over; } dl;
 static esp_err_t dl_ev(esp_http_client_event_t *e) {
     if (e->event_id != HTTP_EVENT_ON_DATA || esp_http_client_get_status_code(e->client) != 200) return ESP_OK;   /* redirects' bodies */
-    if (!dl.b && dl.alloc && !dl.nomem && !dl.over) {
-        int64_t cl = esp_http_client_get_content_length(e->client);
-        size_t want = cl > 0 ? (size_t)cl : DCP_BIN_GUESS;
-        if (want > DCP_BIN_MAX) { dl.over = true; return ESP_OK; }
-        dl.b = heap_caps_malloc(want, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!dl.b) { dl.nomem = true; dl.cap = want; return ESP_OK; }
-        dl.cap = want; dl.sized = cl > 0;
-    }
-    if (!dl.b) return ESP_OK;
     if (dl.n + (size_t)e->data_len > dl.cap) { dl.over = true; return ESP_OK; }
     memcpy(dl.b + dl.n, e->data, (size_t)e->data_len); dl.n += (size_t)e->data_len;
     return ESP_OK;
 }
-/* HTTPS runs in a task of its own: TLS needs more stack than the web server's task has left */
-static struct { const char *url; int tmo, code; esp_err_t err; SemaphoreHandle_t done; } job;
+/* the program goes straight on to the Dreamcast as it comes from GitHub: no copy of it in the box.
+   Holding all ~390 KB in PSRAM first took PSRAM down to 12 KB (0.5.0.2) and failed when it had no
+   piece that big (0.5.0.5: "largest free block 90 KB"). The answer's head goes out with GitHub's
+   Content-Length at the first byte; dccheck refuses a body shorter than that (http_get_buf: -5). */
+static struct { httpd_req_t *r; char ver[48]; int64_t len; size_t n; bool head, dc_gone, bad_len; } sm;
+static bool dc_send(const void *p, size_t n) {
+    const char *c = p;
+    while (n) {
+        int k = httpd_send(sm.r, c, n);
+        if (k <= 0) return false;
+        c += k; n -= (size_t)k;
+    }
+    return true;
+}
+static esp_err_t st_ev(esp_http_client_event_t *e) {
+    if (e->event_id != HTTP_EVENT_ON_DATA || esp_http_client_get_status_code(e->client) != 200) return ESP_OK;
+    if (sm.dc_gone || sm.bad_len) return ESP_OK;
+    if (!sm.head) {
+        int64_t cl = esp_http_client_get_content_length(e->client);
+        if (cl < 1024 || cl > DCP_BIN_MAX) { sm.bad_len = true; sm.len = cl; return ESP_OK; }
+        char h[200];
+        int k = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %lu\r\n"
+                         "X-Dccheck-Version: %s\r\nConnection: close\r\n\r\n", (unsigned long)cl, sm.ver);
+        sm.head = true; sm.len = cl;
+        if (!dc_send(h, (size_t)k)) { sm.dc_gone = true; return ESP_OK; }
+    }
+    if (!dc_send(e->data, (size_t)e->data_len)) { sm.dc_gone = true; return ESP_OK; }
+    sm.n += (size_t)e->data_len;
+    return ESP_OK;
+}
+/* HTTPS runs in a task of its own (stack in PSRAM: TLS only, no flash): the worker's stack has
+   room for the answer, not for TLS too */
+static struct { const char *url; int tmo, code; esp_err_t err; http_event_handle_cb ev; SemaphoreHandle_t done; } job;
 static void job_task(void *a) {
     (void)a;
     esp_err_t e = ESP_OK;
-    job.code = https_req(job.url, dl_ev, job.tmo, "DC-PicoLink", NULL, &e);
+    job.code = https_req(job.url, job.ev, job.tmo, "DC-PicoLink", NULL, &e);
     job.err = e;
     xSemaphoreGive(job.done);
-    vTaskDelete(NULL);
+    task_ext_end();
+}
+static int run(const char *url, http_event_handle_cb ev, int tmo) {
+    if (!job.done) job.done = xSemaphoreCreateBinary();
+    job.url = url; job.tmo = tmo; job.code = 0; job.ev = ev;
+    if (!job.done || !task_ext(job_task, "dcprog", 8192, NULL, 3, NULL)) return -3;
+    xSemaphoreTake(job.done, portMAX_DELAY);
+    return job.code ? job.code : -1;
 }
 static int fetch(const char *url, uint8_t *b, size_t cap, size_t *n, int tmo) {
-    dl.b = b; dl.n = 0; dl.cap = cap; dl.over = false; dl.alloc = !b; dl.nomem = false; dl.sized = false;
-    if (!job.done) job.done = xSemaphoreCreateBinary();
-    job.url = url; job.tmo = tmo; job.code = 0;
-    if (!job.done || xTaskCreate(job_task, "dcprog", 8192, NULL, 3, NULL) != pdPASS) return -3;
-    xSemaphoreTake(job.done, portMAX_DELAY);
+    dl.b = b; dl.n = 0; dl.cap = cap; dl.over = false;
+    int c = run(url, dl_ev, tmo);
     *n = dl.n;
-    if (!job.code) return -1;
-    if (job.code == 200 && dl.over) return -2;
-    if (job.code == 200 && dl.nomem) return -4;
-    return job.code;
+    return c == 200 && dl.over ? -2 : c;
 }
 
 /* what the newest test build offers: 0 = ok (ver, url), else why is set */
@@ -96,9 +115,9 @@ static esp_err_t info_get(httpd_req_t *r) {
     return httpd_resp_send(r, t, HTTPD_RESP_USE_STRLEN);
 }
 
-/* why a download came out short, with the memory a TLS record needs (internal RAM) */
+/* why GitHub's answer came out short, with the memory TLS needs */
 static const char *why_short(void) {
-    static char t[120];
+    static char t[140];
     snprintf(t, sizeof t, "%s; internal RAM %u KB free, %u KB in one piece; PSRAM %u KB in one piece",
              job.err == ESP_OK ? "the connection ended early" : esp_err_to_name(job.err),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
@@ -119,36 +138,32 @@ static esp_err_t bin_send(httpd_req_t *r) {
         return ESP_FAIL;
     }
     say_line("dccheck: fetching %s for the Dreamcast", ver);
-    size_t n = 0;
-    int c = fetch(url, NULL, 0, &n, 60000);              /* the buffer is taken at the right size */
-    /* 200 with nothing or a part (2026-12-13: 0 bytes, then 15 of 387 KB: GitHub's 16 KB TLS records
-       need 16 KB of internal RAM each with mbedTLS's buffers there; esp_http_client then says ESP_OK
-       for the part. The buffers are in PSRAM since 0.5.0.6): once more */
-    if (c == 200 && !dl.nomem && !dl.over && (n == 0 || (dl.sized && n != dl.cap))) {
-        say_line("dccheck: GitHub's answer ended after %u of %u bytes (%s); trying again", (unsigned)n, (unsigned)dl.cap, why_short());
-        free(dl.b); dl.b = NULL;
-        c = fetch(url, NULL, 0, &n, 60000);
+    memset(&sm, 0, sizeof sm);
+    sm.r = r; snprintf(sm.ver, sizeof sm.ver, "%s", ver);
+    int c = run(url, st_ev, 60000);
+    if (!sm.head && !sm.bad_len) {                       /* nothing came (2026-12-13): nothing sent yet either, once more */
+        say_line("dccheck: GitHub's answer had no data (%d, %s); trying again", c, why_short());
+        c = run(url, st_ev, 60000);
     }
-    uint8_t *b = dl.b;
-    esp_err_t ret;
-    if (c == -4) {
-        say_line("dccheck: no memory for the program (%u KB wanted, %u KB the largest free block)",
-                 (unsigned)(dl.cap / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) / 1024));
-        httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory for the program");
-        ret = ESP_FAIL;
-    } else if (c != 200 || n < 1024 || (dl.sized && n != dl.cap)) {
-        say_line("dccheck: the download failed (%d, %u of %u bytes, %s)", c, (unsigned)n, (unsigned)dl.cap, why_short());
+    esp_err_t ret = ESP_OK;
+    if (sm.bad_len) {
+        say_line("dccheck: GitHub gave no usable length (%ld bytes); nothing sent", (long)sm.len);
         httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "download from GitHub failed");
         ret = ESP_FAIL;
+    } else if (!sm.head) {
+        say_line("dccheck: the download failed (%d, %s)", c, why_short());
+        httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "download from GitHub failed");
+        ret = ESP_FAIL;
+    } else if (sm.dc_gone) {
+        say_line("dccheck: the Dreamcast stopped taking the program after %u of %lu KB", (unsigned)(sm.n / 1024), (unsigned long)(sm.len / 1024));
+        ret = ESP_FAIL;
+    } else if ((int64_t)sm.n != sm.len) {               /* the head is out: the connection closes short, dccheck refuses it */
+        say_line("dccheck: GitHub's answer ended after %u of %lu KB (%s); the Dreamcast gets it short and keeps its version",
+                 (unsigned)(sm.n / 1024), (unsigned long)(sm.len / 1024), why_short());
+        ret = ESP_FAIL;
     } else {
-        char v[64]; snprintf(v, sizeof v, "%s", ver);
-        httpd_resp_set_type(r, "application/octet-stream");
-        httpd_resp_set_hdr(r, "X-Dccheck-Version", v);
-        ret = httpd_resp_send(r, (const char *)b, (ssize_t)n);
-        say_line("dccheck: %s (%u KB) %s", ver, (unsigned)(n / 1024), ret == ESP_OK ? "sent to the Dreamcast" : "not fully sent");
+        say_line("dccheck: %s (%u KB) sent to the Dreamcast", ver, (unsigned)(sm.n / 1024));
     }
-    free(b);
-    dl.b = NULL;
     xSemaphoreGive(lk);
     return ret;
 }

@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 /* ---- link to the cable (link.c) ---- */
 void link_start(void);
@@ -88,7 +90,9 @@ size_t link_last_answer(char *out, size_t cap, uint32_t *seq);
 
 /* ---- logs kept for the web page (main.c) ---- */
 /* status lines from the cable and the ESP32's own notes; each has a running number */
-void *ext_alloc(size_t n);                                /* main.c: zeroed memory, in PSRAM when the board has it (buffers that need no speed) */
+void *ext_alloc(size_t n);                                /* main.c: zeroed memory in PSRAM (buffers that need no speed); NULL when it has no room */
+bool task_ext(TaskFunction_t fn, const char *name, uint32_t stack, void *arg, UBaseType_t prio, TaskHandle_t *h);   /* main.c: stack in PSRAM: never for a task that touches the flash */
+void task_ext_end(void);                                  /* main.c: a task_ext task ends itself */
 void log_add(const char *src, const char *text, size_t n);
 void session_put(const char *t, size_t n);              /* main.c: text into the testing session's file */
 size_t session_read(uint32_t off, char *out, size_t cap, uint32_t *left);

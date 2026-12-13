@@ -164,4 +164,4 @@ static void task(void *arg) {
     }
 }
 
-void pubip_start(void) { xTaskCreate(task, "pubip", 4096, NULL, 3, NULL); }
+void pubip_start(void) { task_ext(task, "pubip", 4096, NULL, 3, NULL); }

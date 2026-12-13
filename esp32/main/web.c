@@ -598,8 +598,7 @@ void web_start(void) {
     c.max_uri_handlers = WEB_HANDLERS;
     if (httpd_start(&h, &c) != ESP_OK) return;
     aq = xQueueCreate(4, sizeof(aj_t));
-    if (aq && xTaskCreateWithCaps(async_task, "web_dc", 8192, NULL, 5, NULL, MALLOC_CAP_SPIRAM) != pdPASS &&
-        xTaskCreate(async_task, "web_dc", 8192, NULL, 5, NULL) != pdPASS) { vQueueDelete(aq); aq = NULL; }
+    if (aq && !task_ext(async_task, "web_dc", 8192, NULL, 5, NULL)) { vQueueDelete(aq); aq = NULL; }
     register_all(h);
     https_start(WEB_HANDLERS, register_all);   /* the same page on https:// (https.c) */
 }

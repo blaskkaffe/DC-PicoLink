@@ -667,5 +667,5 @@ void vpn_start(void) {
     { uint8_t va = 0; if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "vpn_all", &va); nvs_close(h); } all_dc = va != 0; }                           /* on by default when there are profiles, as on DreamPi 2.1 */
     if (nprof && v == 2) { const char *m = "VPN: on (the default with profiles; switch it off on the page if you do not want it)"; log_add("esp32", m, strlen(m)); }
     ESP_LOGI(TAG, "%d VPN profile(s) in this firmware, VPN %s", nprof, enabled ? "on" : "off");
-    if (nprof) xTaskCreate(vpn_task, "vpn", 9216, NULL, 5, NULL);   /* 9 KB of stack (5.5 KB of 12 were never used) only when there is a VPN */
+    if (nprof) task_ext(vpn_task, "vpn", 9216, NULL, 5, NULL);   /* 9 KB of stack (5.5 KB of 12 were never used) only when there is a VPN */
 }

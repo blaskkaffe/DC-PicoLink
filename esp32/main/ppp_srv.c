@@ -571,7 +571,7 @@ void ppp_srv_start(void) {
     ctl_q = xQueueCreate(8, sizeof(ctl_t));
     hayes_init(&hay);
     hdlc_init(&flt, emit_to_lwip, NULL);
-    xTaskCreate(ctl_task, "ppp_ctl", 4096, NULL, 6, NULL);
+    task_ext(ctl_task, "ppp_ctl", 4096, NULL, 6, NULL);
     dnsd_start();
     dcnow_start();
     dcnet_start();

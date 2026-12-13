@@ -30,8 +30,12 @@
 #include "tracelog_model.h"
 #include "app.h"
 
-#define RING_PSRAM   (1024u * 1024u)
-#define RING_INTERNAL (48u * 1024u)
+/* PSRAM budget (2 MB, 2026-12-13): this ring, the session's 384 KB, the save backups' buffers
+   (~300 KB when on), TLS (all in PSRAM), task stacks and Wi-Fi/lwIP buffers. 1 MB here left too
+   little at peaks (0.5.0.2: 12 KB free); 768 KB still holds minutes of a game with every serial
+   byte, and the SD card gets it every minute. */
+#define RING_PSRAM   (768u * 1024u)
+#define RING_SMALL   (256u * 1024u)
 #define SD_EVERY_US  (60LL * 1000000)
 #define SD_QUIET_US  (5LL * 1000000)     /* the Dreamcast left the card alone this long: between its card jobs */
 #define SD_RETRY_US  (30LL * 1000000)
@@ -61,7 +65,7 @@ static bool ring_alloc(void) {
     uint32_t cap = RING_PSRAM;
     if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= cap + 256 * 1024)
         ring = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!ring) { cap = RING_INTERNAL; ring = heap_caps_malloc(cap, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
+    if (!ring) { cap = RING_SMALL; ring = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }   /* never internal RAM */
     if (!ring) return false;
     ring_cap = cap;
     taskENTER_CRITICAL(&mx);

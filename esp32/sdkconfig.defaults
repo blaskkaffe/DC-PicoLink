@@ -27,24 +27,16 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y
 CONFIG_ESP_TLS_USING_MBEDTLS=y
 # E-7: OpenVPN client: TLS buffers are freed after the handshake
 CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
-# TLS buffers from malloc: with PSRAM the big ones (a 16 KB record) go there. In internal RAM
-# (near its floor) GitHub's records often found no 16 KB: downloads ended early (2026-12-13)
-CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC=y
 CONFIG_ETH_USE_SPI_ETHERNET=y
 CONFIG_ETH_SPI_ETHERNET_W5500=y
 
-# RAM is tight (no PSRAM): the serial speeds here need little Wi-Fi buffering
-CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=10
-CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16
 # secure connections: we only send small requests, so a small send buffer (saves about 12 KB per connection)
 CONFIG_MBEDTLS_ASYMMETRIC_CONTENT_LEN=y
 CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=4096
-# RAM (no PSRAM): on the S3, code kept in IRAM comes out of the same RAM as the heap. The game
-# traffic is small, so the Wi-Fi fast paths stay in flash, and fewer fixed receive buffers.
+# on the S3, code kept in IRAM comes out of the same RAM as the heap: the Wi-Fi fast paths stay
+# in flash (internal RAM is the scarce one, see the memory plan below)
 CONFIG_ESP_WIFI_IRAM_OPT=n
 CONFIG_ESP_WIFI_RX_IRAM_OPT=n
-CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
-CONFIG_ESP_WIFI_RX_BA_WIN=4
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 
 # lwIP core locking: makes LOCK_TCPIP_CORE() in dclan.c, portfwd.c and vpn.c real (without it they
@@ -73,15 +65,35 @@ CONFIG_LWIP_IPV6=y
 # switch right after "starting PPP")
 CONFIG_LWIP_TCPIP_TASK_STACK_SIZE=6144
 
-# PSRAM (the ESP32-S3FH4R2 SuperMini has 2 MB, quad): the box ran down to 3 KB of free internal RAM in a
-# serial call with the VPN up (field log 2026-12-03) and then stopped answering. Buffers over 4 KB,
-# Wi-Fi's and lwIP's go there; DMA buffers (the SPI link) and task stacks stay internal. A board
-# without PSRAM starts as before (IGNORE_NOTFOUND); mbedTLS keeps plain malloc so it works on both.
+# ---- memory plan (2026-12-13, from the field logs' memory reports) ----
+# The box is the ESP32-S3FH4R2 SuperMini: 2 MB of PSRAM is required (docs/GUIDE.md), so ESP-IDF's
+# PSRAM-first settings apply. Internal RAM (~320 KB, shared with IRAM code) is the scarce one:
+# 0.5.0.2 went down to 8 KB of it (two TLS handshakes in internal RAM, big buffers falling back
+# there when PSRAM was short) while PSRAM fell to 12 KB (1 MB traffic log + a 390 KB dccheck copy).
+#   internal: Wi-Fi's DMA buffers, the SPI link's, interrupts' data, and the stacks of tasks that
+#             touch the flash (NVS, OTA, partitions: ESP-IDF asserts their stack is internal)
+#   PSRAM:    everything else: TLS (all of mbedTLS), Wi-Fi's and lwIP's packets, the static
+#             variables of main/ (linker.lf), the stacks of flash-free tasks (task_ext), the
+#             traffic log (768 KB), the session ring (384 KB), save backups' buffers
+# main.c's memory report (5 min after start, then every 30) says what is left of both.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_QUAD=y
 CONFIG_SPIRAM_SPEED_80M=y
-CONFIG_SPIRAM_IGNORE_NOTFOUND=y
 CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+# for DMA and explicitly internal requests (task stacks among them)
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+# TLS: GitHub's 16 KB records found no 16 KB of internal RAM (downloads ended early, 2026-12-13)
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# Wi-Fi: packets in PSRAM; fixed internal copies for sending (8, not on demand: the worst case is
+# what ran internal RAM out), 8 receive buffers for a block-ack window of 8 (the wired port's top
+# speed goes out over Wi-Fi), up to 24 received packets queued in PSRAM
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_RX_BA_WIN=8
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=24
+# mDNS (dreampi.local): its task and data never touch the flash
+CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
+CONFIG_MDNS_MEMORY_ALLOC_SPIRAM=y
