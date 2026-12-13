@@ -164,4 +164,5 @@ static void task(void *arg) {
     }
 }
 
-void pubip_start(void) { task_ext(task, "pubip", 4096, NULL, 3, NULL); }
+void pubip_start(void) { /* internal stack: it opens TCP connections (lwIP asserts in tcp_isn otherwise) */
+    xTaskCreate(task, "pubip", 4096, NULL, 3, NULL); }

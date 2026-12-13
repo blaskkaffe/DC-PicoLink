@@ -64,8 +64,8 @@ static esp_err_t st_ev(esp_http_client_event_t *e) {
     sm.n += (size_t)e->data_len;
     return ESP_OK;
 }
-/* HTTPS runs in a task of its own (stack in PSRAM: TLS only, no flash): the worker's stack has
-   room for the answer, not for TLS too */
+/* HTTPS runs in a task of its own (internal stack: TCP connects assert on a PSRAM stack): the
+   worker's stack has room for the answer, not for TLS too */
 static struct { const char *url; int tmo, code; esp_err_t err; http_event_handle_cb ev; SemaphoreHandle_t done; } job;
 static void job_task(void *a) {
     (void)a;
@@ -78,7 +78,7 @@ static void job_task(void *a) {
 static int run(const char *url, http_event_handle_cb ev, int tmo) {
     if (!job.done) job.done = xSemaphoreCreateBinary();
     job.url = url; job.tmo = tmo; job.code = 0; job.ev = ev;
-    if (!job.done || !task_ext(job_task, "dcprog", 8192, NULL, 3, NULL)) return -3;
+    if (!job.done || xTaskCreate(job_task, "dcprog", 8192, NULL, 3, NULL) != pdPASS) return -3;
     xSemaphoreTake(job.done, portMAX_DELAY);
     return job.code ? job.code : -1;
 }

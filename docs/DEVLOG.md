@@ -490,3 +490,9 @@ and 15 KB: a 16 KB TLS record found no 16 KB of internal RAM. The plan, with PSR
   ext_alloc no longer falls back to internal RAM, and the traffic log never does.
 * The memory report now comes 90 s after start and every 5 minutes (sessions are short: the box
   restarts with the Dreamcast), with PSRAM's largest block and a * on stacks in PSRAM.
+
+0.5.0.6 crashed at start and rolled back to 0.5.0.5: lwIP's TCP ISN hook asserts that the stack
+is not in PSRAM (with core locking, connect() runs lwIP in the caller's task). The tasks that open
+TCP connections (portfwd, pubip via DNS over TCP, dnsd, dcnet, nl_cfg, usbmodem via Netlink, the
+dccheck download) are back on internal stacks, and every TCP connect asks tcp_ok_here() first, so
+a mistake gives a status line instead of a crash.

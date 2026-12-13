@@ -88,6 +88,7 @@ static void nat_maps(uint32_t me, uint32_t dc) {
    UPnP "secure mode" that only map ports to the address that asks */
 static bool as_home;
 static int http_req(uint32_t ip, uint16_t port, const char *req, size_t rn, char *ans, size_t cap) {
+    if (!tcp_ok_here("port forwarding")) return -1;
     int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) return -1;
     bool marked = false;
@@ -129,6 +130,7 @@ static bool parse_url(const char *u, uint32_t *ip, uint16_t *port, char *path, s
 /* the router's description: the control URL of WANIPConnection (or WANPPPConnection), read
    in pieces so a large description needs little RAM */
 static bool find_control(uint32_t ip, uint16_t port, const char *path, char *ctl, size_t cc, char *svc, size_t sc) {
+    if (!tcp_ok_here("port forwarding")) return false;
     int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) return false;
     struct timeval tv = { .tv_sec = 4 };
@@ -412,5 +414,6 @@ void portfwd_start(void) {
     nvs_handle_t h; uint8_t v = 1;
     if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "portfwd", &v); nvs_close(h); }
     enabled = v;
-    task_ext(task, "portfwd", 4096, NULL, 3, NULL);
+    /* internal stack: it opens TCP connections (lwIP asserts in tcp_isn otherwise) */
+    xTaskCreate(task, "portfwd", 4096, NULL, 3, NULL);
 }

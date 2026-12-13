@@ -47,6 +47,7 @@ static int *g_ls;                                /* the listening sockets (dns_t
 /* One DNS question over TCP (RFC 1035 4.2.2): 2-byte length, then the message. Returns the
    answer's length, or -1. Blocks up to ms. Also used by pubip.c. */
 int dns_tcp_ask(uint32_t server_host_order, const uint8_t *q, size_t qn, uint8_t *a, size_t cap, int ms) {
+    if (!tcp_ok_here("DNS over TCP")) return -1;
     int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) return -1;
     struct timeval tv = { .tv_sec = ms / 1000, .tv_usec = (ms % 1000) * 1000 };
@@ -368,5 +369,6 @@ void dnsd_start(void) {
     { uint8_t v = 1; nvs_handle_t h; if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "dns_redir", &v); nvs_close(h); } redir.on = v != 0; }
     dns_ip(DNS_REVIVAL_1, strlen(DNS_REVIVAL_1), &def_up[0]);
     dns_ip(DNS_REVIVAL_2, strlen(DNS_REVIVAL_2), &def_up[1]);
-    task_ext(dns_task, "dnsd", 5120, NULL, 5, NULL);   /* 4 KB left 344 bytes (field log 2026-12-09) */
+    /* internal stack: it opens TCP connections (lwIP asserts in tcp_isn otherwise) */
+    xTaskCreate(dns_task, "dnsd", 5120, NULL, 5, NULL);   /* 4 KB left 344 bytes (field log 2026-12-09) */
 }

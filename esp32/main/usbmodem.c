@@ -507,7 +507,8 @@ void usbmodem_start(void) {
     if (!usbport_start(why, sizeof why)) { say("USB port: %s; port off", why); state = "USB host failed to start"; return; }
     const cdc_acm_host_driver_config_t dc = { .driver_task_stack_size = 6144, .driver_task_priority = 9, .xCoreID = 0 };
     if (cdc_acm_host_install(&dc) != ESP_OK) { say("USB modem port: the modem driver could not start; port off"); state = "modem driver failed to start"; return; }
-    task_ext(modem_task, "usbmodem", 4096, NULL, 5, NULL);
+    /* internal stack: it opens TCP connections (lwIP asserts in tcp_isn otherwise) */
+    xTaskCreate(modem_task, "usbmodem", 4096, NULL, 5, NULL);
     say("USB port: on (a modem or a DC-PicoLink cable can be plugged in, also through a hub; the console is on UART0)");
     ESP_LOGI(TAG, "USB host started");
 }
