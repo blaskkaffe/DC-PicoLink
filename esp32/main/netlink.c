@@ -562,10 +562,10 @@ static void cfg_task(void *arg) {
         }
         free(nsv); nsv = NULL;
     }
-    vTaskDelete(NULL);
+    task_ext_end();
 }
 
 void netlink_start(void) {
     nl_servers_defaults(&servers);
-    xTaskCreate(cfg_task, "nl_cfg", 6144, NULL, 3, NULL);
+    task_ext(cfg_task, "nl_cfg", 6144, NULL, 3, NULL);
 }

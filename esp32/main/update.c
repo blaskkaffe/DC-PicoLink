@@ -65,10 +65,11 @@ static void set_busy(const char *fmt, ...) {
 }
 
 /* ---- downloads: whole into a buffer (answers, the .uf2), or streamed (the ESP32 image) ---- */
-typedef struct { uint8_t *b; size_t n, cap; bool over; void (*sink)(const uint8_t *, size_t); } dl_t;
+typedef struct { uint8_t *b; size_t n, cap; bool over; void (*sink)(const uint8_t *, size_t); int64_t want; } dl_t;
 static dl_t dl;
 static esp_err_t dl_ev(esp_http_client_event_t *e) {
     if (e->event_id != HTTP_EVENT_ON_DATA || esp_http_client_get_status_code(e->client) != 200) return ESP_OK;   /* redirects' bodies */
+    if (!dl.n && !dl.want) dl.want = esp_http_client_get_content_length(e->client);
     if (dl.sink) { dl.sink(e->data, (size_t)e->data_len); dl.n += (size_t)e->data_len; return ESP_OK; }
     if (dl.n + (size_t)e->data_len > dl.cap) { dl.over = true; return ESP_OK; }
     memcpy(dl.b + dl.n, e->data, (size_t)e->data_len); dl.n += (size_t)e->data_len;
@@ -83,6 +84,9 @@ static int get(const char *url, int timeout_ms) {
     int code = https_req(url, dl_ev, timeout_ms, UA, NULL, &e);
     get_err = e;
     if (e != ESP_OK) code = code == 200 ? -2 : code ? code : -1;
+    /* esp_http_client says ESP_OK also when the connection ends before Content-Length (a TLS
+       record it could not take, 2026-12-13): short is broken off too */
+    else if (code == 200 && dl.want > 0 && (int64_t)dl.n < dl.want) { code = -2; get_err = ESP_ERR_INVALID_SIZE; }
     return code;
 }
 
@@ -158,7 +162,7 @@ static bool update_esp(void) {
         if (code == 200) why = "no app in the file";
         else {
             snprintf(whyb, sizeof whyb, "the download %s after %u KB (%s)", code == -2 ? "broke off" : "failed",
-                     (unsigned)(dl.n >> 10), code > 0 ? "HTTP error" : esp_err_to_name(get_err));
+                     (unsigned)(dl.n >> 10), code > 0 ? "HTTP error" : get_err == ESP_ERR_INVALID_SIZE ? "the connection ended early" : esp_err_to_name(get_err));
             why = whyb;
         }
         say_line("update: ESP32: %s%s", why, t < 3 ? "; trying again in 5 s" : "");

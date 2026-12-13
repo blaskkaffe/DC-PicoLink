@@ -294,6 +294,6 @@ void dc_eth_start(void) {
     ipf.win_max = 8760;                  /* 6 full segments: below the cable W5500's 16 KB of frames (ipf__win) */
     ipf.tcp_ports = ipf_in.tcp_ports = dcside_ports();
     dnsd_set_listen(1, true, ETH_IP);
-    xTaskCreate(watch_task, "dc_eth", 4096, NULL, 4, NULL);   /* 2 KB left 16 bytes (field log 2026-12-08: crash at start with openMenu) */
+    task_ext(watch_task, "dc_eth", 4096, NULL, 4, NULL);   /* 2 KB left 16 bytes (field log 2026-12-08: crash at start with openMenu) */
     ESP_LOGI(TAG, "Ethernet side up: 192.168.98.1/24, DHCP, NAT");
 }

@@ -327,11 +327,11 @@ bool usbport_start(char *why, size_t cap) {
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
         return false;
     }
-    xTaskCreate(lib_task, "usb_lib", 4096, NULL, 10, NULL);
+    task_ext(lib_task, "usb_lib", 4096, NULL, 10, NULL);
     const usb_host_client_config_t cc = { .is_synchronous = false, .max_num_event_msg = 8,
                                           .async = { .client_event_callback = client_cb, .callback_arg = NULL } };
     if (usb_host_client_register(&cc, &client) != ESP_OK) { snprintf(why, cap, "the USB port client could not start"); return false; }
-    xTaskCreate(client_task, "usb_port", 3072, NULL, 9, NULL);
+    task_ext(client_task, "usb_port", 3072, NULL, 9, NULL);
     usbeth_start();
     return true;
 }

@@ -258,6 +258,5 @@ void wifi_start(void) {
     note("Wi-Fi: setup network %s, page at http://" DCL_AP_IP, ap_name);
     if (!ssid[0]) note("Wi-Fi: no home network saved yet%s", " (Settings on the page)");
     /* the watch on the way out (wifiq_model.h); its stack in PSRAM: it never touches the flash */
-    if (xTaskCreateWithCaps(watch_task, "wifiq", 3072, NULL, 3, NULL, MALLOC_CAP_SPIRAM) != pdPASS)
-        xTaskCreate(watch_task, "wifiq", 3072, NULL, 3, NULL);
+    task_ext(watch_task, "wifiq", 3072, NULL, 3, NULL);
 }

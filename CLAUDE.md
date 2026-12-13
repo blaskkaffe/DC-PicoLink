@@ -32,6 +32,9 @@ Cross-repo plan, vocabulary, decisions and licenses of the DC- family: `docs/uni
 - The Dreamcast's ways to the network share one address plan: TCP to it passes only to ports it sent from in this session (ipfilter_model.h tcp_ports, cleared by dcside_new_session on a call, a DHCP request or another interface), so an older program's answers never reach the next one.
 - PPP to the Dreamcast: frame headers go out raw (7E FF 03), as DreamPi 2.1's patched ppp_async; lwIP escapes the 03 during LCP, out_cb rewrites it (pppout_model.h, tests/test_pppout.c).
 - DNS: KallistiOS asks every 500 ms from port 1024 and takes any answer; the box answers each question once (dns_model.h dns_once) or the extra answer lands in the next query.
+- Web handlers register through web_reg (web.c): IDF's server ignores "Connection: close", and the Dreamcast's HTTP/1.0 programs read until the box closes (httpclose_model.h); a request on the web_async worker is closed by the worker, never under it.
+- PPP server is silent (lwIP waits for the Dreamcast's LCP request, retries after 3 s as pppd): a request sent with CONNECT was lost and the call waited 6 s.
+- esp_http_client returns ESP_OK for a body cut short: compare with Content-Length.
 - The web server has one task: anything slow for the Dreamcast (the page over serial, dccheck.bin) goes through web_async (web.c's worker), or the phone's page loses the box.
 - Port numbers of the box's own servers: http 80/32768, DCNow! 1998/32769, https 443/32770 (ctrl ports must differ or httpd_start fails with ESP_FAIL), dccheck's line test UDP 32771 (burst.c, answers only the Dreamcast's addresses).
 - dccheck judges the link with what games depend on: UDP/ICMP through the line (udp.burst). KallistiOS's TCP is no game's stack (its FIN handling acks out of order): tcp.* results there are information unless the request itself fails.
@@ -39,7 +42,7 @@ Cross-repo plan, vocabulary, decisions and licenses of the DC- family: `docs/uni
 - Session log in flash (sesslog_model.h, main.c): partition subtype 0x40 (found by subtype, the label differs on older boxes); during `dc_session_busy()` at most 1 KB of writes a second and one sector erase every 30 s; "New session" erases only outside a session. tests/test_sesslog.c (power cuts) must pass.
 - Save backups (cloudsave.c, in testing): never before the main code; no flash write or sync while `dc_session_busy()`; the store's flash is 0x320000-0x3FFFFF (partition vmusave, registered at run time when the table is older); OAuth client IDs/secrets are the user's, never committed.
 
-- ESP32 internal RAM is near its floor (lowest ever ~8 KB on 0.5.0.2): new tasks that never touch the flash get PSRAM stacks (xTaskCreateWithCaps, MALLOC_CAP_SPIRAM, falling back to xTaskCreate); USB transfers (internal, DMA) are allocated only while their device is plugged in (usbeth.c).
+- ESP32 memory plan (sdkconfig.defaults, DEVLOG 2026-12-13): PSRAM is required; internal RAM only for DMA, interrupt data and the stacks of tasks that touch the flash (NVS, OTA, partitions: ESP-IDF asserts). Every other task starts with task_ext (stack in PSRAM; task_ext_end to end itself); a task_ext task must never reach a flash call, directly or through another module. main/'s static variables are in PSRAM (linker.lf) except link.c, main.c, leds.c and the USB files: a variable an interrupt touches goes in one of those. Big buffers: ext_alloc (PSRAM or NULL, never internal); nothing big is held whole (dccheck streams). USB transfers are allocated only while their device is plugged in (usbeth.c). Check the memory report (90 s after start) after a change.
 
 ## Conventions
 - Status lines are plain English, read by users in `journalctl`; keep them short and specific.

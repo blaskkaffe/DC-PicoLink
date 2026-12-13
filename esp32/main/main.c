@@ -17,6 +17,8 @@
 #include "esp_heap_caps.h"
 #include "esp_ota_ops.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
+#include "esp_memory_utils.h"
 #include "esp_system.h"
 #include "esp_attr.h"
 #include "esp_app_desc.h"
@@ -125,10 +127,23 @@ int https_req(const char *url, http_event_handle_cb ev, int timeout_ms, const ch
     return code;
 }
 
-/* zeroed memory for buffers that need no speed: PSRAM when the board has it, else internal RAM */
+/* zeroed memory for buffers that need no speed: PSRAM only. Falling back to internal RAM when
+   PSRAM was short put big buffers into the internal RAM the stacks and Wi-Fi need (0.5.0.2: PSRAM
+   down to 12 KB and internal RAM to 8 KB in the same session); NULL is the honest answer. */
 void *ext_alloc(size_t n) {
-    void *p = heap_caps_calloc(1, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    return p ? p : calloc(1, n);
+    return heap_caps_calloc(1, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
+/* a task with its stack in PSRAM, for tasks that never touch the flash: no NVS, no OTA, no
+   partition writes, nothing that calls them (ESP-IDF asserts: the flash switches the cache, and so
+   PSRAM, off while it works). Internal RAM if PSRAM has no room. task_ext_end: such a task ends. */
+bool task_ext(TaskFunction_t fn, const char *name, uint32_t stack, void *arg, UBaseType_t prio, TaskHandle_t *h) {
+    if (xTaskCreateWithCaps(fn, name, stack, arg, prio, h, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS) return true;
+    return xTaskCreate(fn, name, stack, arg, prio, h) == pdPASS;
+}
+void task_ext_end(void) {
+    if (esp_ptr_external_ram(pxTaskGetStackStart(NULL))) vTaskDeleteWithCaps(NULL);
+    else vTaskDelete(NULL);
 }
 
 /* ---- the testing session: every status line, every Dreamcast test report and (with "Record
@@ -372,26 +387,29 @@ size_t ser_mon_since(uint32_t since, char *out, size_t cap, uint32_t *next) {
     return o;
 }
 
-/* memory report: 5 minutes after start, then every 30: how much RAM is left and how much of each
-   task's stack was never used (what each stack can safely be cut to) */
+/* memory report: 90 s after start, then every 5 minutes (the box restarts with the Dreamcast:
+   sessions are short): how much RAM is left and how much of each task's stack was never used
+   (what each stack can safely be cut to). Stacks marked * are in PSRAM. */
 static void mem_report(void *arg) {
     (void)arg;
     static const char *const names[] = { "vpn", "dcnow", "dnsd", "ppp_ctl", "link_rx", "link_hello", "portfwd", "pubip",
-                                         "dclan", "dc_eth", "usbmodem", "usb_lib", "wired", "dcnet", "tiT", "mdns", "httpd",
-                                         "esp_timer", "sys_evt", "wifi" };
+                                         "dclan", "dc_eth", "usbmodem", "usb_lib", "usb_port", "usbeth", "wired", "dcnet",
+                                         "web_dc", "wifiq", "linetest", "tracelog", "sesslog", "leds", "update", "cloudsave",
+                                         "tiT", "mdns", "httpd", "esp_timer", "sys_evt", "wifi" };
     char m[LOG_LEN];
-    int k = snprintf(m, sizeof m, "memory: internal free %u, largest block %u, lowest ever %u; PSRAM free %u of %u, lowest ever %u",
+    int k = snprintf(m, sizeof m, "memory: internal free %u, largest block %u, lowest ever %u; PSRAM free %u of %u, largest block %u, lowest ever %u",
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                      (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_total_size(MALLOC_CAP_SPIRAM),
-                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
     log_add("esp32", m, (size_t)k);
     k = snprintf(m, sizeof m, "unused stack (bytes):");
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
         TaskHandle_t t = xTaskGetHandle(names[i]);
         if (!t) continue;
         if (k > (int)sizeof m - 24) { log_add("esp32", m, (size_t)k); k = snprintf(m, sizeof m, "unused stack, more:"); }
-        k += snprintf(m + k, sizeof m - (size_t)k, " %s %u", names[i], (unsigned)uxTaskGetStackHighWaterMark(t));
+        k += snprintf(m + k, sizeof m - (size_t)k, " %s%s %u", names[i], esp_ptr_external_ram(pxTaskGetStackStart(t)) ? "*" : "",
+                      (unsigned)uxTaskGetStackHighWaterMark(t));
     }
     log_add("esp32", m, (size_t)k);
 }
@@ -491,8 +509,8 @@ void app_main(void) {
     if (esp_timer_create(&oa, &ota_t) == ESP_OK) esp_timer_start_periodic(ota_t, 5ULL * 1000000);
     static esp_timer_handle_t mt;
     const esp_timer_create_args_t ma = { .callback = mem_report, .name = "memrep" };
-    if (esp_timer_create(&ma, &mt) == ESP_OK) esp_timer_start_periodic(mt, 30ULL * 60 * 1000000);
+    if (esp_timer_create(&ma, &mt) == ESP_OK) esp_timer_start_periodic(mt, 5ULL * 60 * 1000000);
     static esp_timer_handle_t m1;
     const esp_timer_create_args_t m1a = { .callback = mem_report, .name = "memrep1" };
-    if (esp_timer_create(&m1a, &m1) == ESP_OK) esp_timer_start_once(m1, 5ULL * 60 * 1000000);
+    if (esp_timer_create(&m1a, &m1) == ESP_OK) esp_timer_start_once(m1, 90ULL * 1000000);
 }

@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 /* ---- link to the cable (link.c) ---- */
 void link_start(void);
@@ -88,13 +90,16 @@ size_t link_last_answer(char *out, size_t cap, uint32_t *seq);
 
 /* ---- logs kept for the web page (main.c) ---- */
 /* status lines from the cable and the ESP32's own notes; each has a running number */
-void *ext_alloc(size_t n);                                /* main.c: zeroed memory, in PSRAM when the board has it (buffers that need no speed) */
+void *ext_alloc(size_t n);                                /* main.c: zeroed memory in PSRAM (buffers that need no speed); NULL when it has no room */
+bool task_ext(TaskFunction_t fn, const char *name, uint32_t stack, void *arg, UBaseType_t prio, TaskHandle_t *h);   /* main.c: stack in PSRAM: never for a task that touches the flash */
+void task_ext_end(void);                                  /* main.c: a task_ext task ends itself */
 void log_add(const char *src, const char *text, size_t n);
 void session_put(const char *t, size_t n);              /* main.c: text into the testing session's file */
 size_t session_read(uint32_t off, char *out, size_t cap, uint32_t *left);
 void session_clear(void);
 void burst_start(void);                                 /* burst.c: dccheck's line test, UDP 32771 */
 esp_err_t web_async(httpd_req_t *r, esp_err_t (*fn)(httpd_req_t *));   /* web.c: a slow answer from a worker, not the server's task */
+esp_err_t web_reg(httpd_handle_t h, const httpd_uri_t *u);  /* web.c: register a handler (closes after the answer when asked) */
 bool web_from_dc(httpd_req_t *r);                       /* web.c: the request comes from the Dreamcast */
 void session_register(void *httpd_handle);               /* session.c: GET /api/session.txt, POST /api/session (clear) */
 void say_line(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   /* a status line */

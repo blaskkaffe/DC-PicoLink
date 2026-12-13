@@ -233,8 +233,7 @@ void usbeth_start(void) {
     fq = xQueueCreate(16, sizeof(fr_t));
     ctl_done = xSemaphoreCreateBinary();
     if (!q || !fq || !ctl_done) return;
-    if (xTaskCreateWithCaps(task, "usbeth", 3072, NULL, 8, NULL, MALLOC_CAP_SPIRAM) != pdPASS)   /* never touches the flash */
-        xTaskCreate(task, "usbeth", 3072, NULL, 8, NULL);
+    task_ext(task, "usbeth", 3072, NULL, 8, NULL);          /* never touches the flash */
 }
 #else
 void usbeth_start(void) { }

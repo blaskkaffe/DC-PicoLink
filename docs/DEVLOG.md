@@ -469,3 +469,24 @@ is kept; voice mode comes from the modem's own `AT+VSM=?` list (`usbm_vsm_pick`,
 usual codes (1, 128, with and without the extra fields) as fallbacks and `AT+FCLASS=8.0` after `8`;
 the log names the modem (`AT+GMI`/`AT+GMM`). Host-tested parsers and a firmware build only: no other
 modem was available, so modems with odd voice commands (e.g. USR) may still need a log from a user.
+
+## ESP32 memory plan (2026-12-13)
+
+The memory reports of 0.5.0.1/0.5.0.2 (5 min into a Quake III session): internal RAM lowest 16 KB
+and 8 KB, PSRAM lowest 108 KB and 12 KB. On 0.5.0.5 dccheck's download from GitHub ended after 0
+and 15 KB: a 16 KB TLS record found no 16 KB of internal RAM. The plan, with PSRAM now required
+(the S3FH4R2, docs/GUIDE.md), so that ESP-IDF's PSRAM-first defaults apply:
+
+* Internal RAM keeps only what must be there: Wi-Fi's DMA buffers (8 receive, 8 fixed send copies:
+  before, up to 16 send buffers were taken on demand), the SPI link's buffers and interrupt data,
+  and the stacks of tasks that touch the flash (http/https servers, update, sesslog, tracelog,
+  leds, dcnow via the DNAT rules, cloudsave, link_rx for speed).
+* PSRAM: all of mbedTLS; the static variables of main/ except link.c, main.c, leds.c and the USB
+  files (linker.lf, CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY; lwIP's and Wi-Fi's own too); the
+  stacks of 19 flash-free tasks (task_ext in main.c); mDNS. Static internal RAM went from 157 KB
+  to 105 KB at the build; about 57 KB of stacks and every TLS buffer leave it at run time.
+* PSRAM budget: the traffic log 768 KB (was 1 MB), the session ring 384 KB, save backups' buffers
+  (~300 KB when on), dccheck no longer held: it goes from GitHub to the Dreamcast as it comes.
+  ext_alloc no longer falls back to internal RAM, and the traffic log never does.
+* The memory report now comes 90 s after start and every 5 minutes (sessions are short: the box
+  restarts with the Dreamcast), with PSRAM's largest block and a * on stacks in PSRAM.

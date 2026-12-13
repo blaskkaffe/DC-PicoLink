@@ -412,5 +412,5 @@ void portfwd_start(void) {
     nvs_handle_t h; uint8_t v = 1;
     if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "portfwd", &v); nvs_close(h); }
     enabled = v;
-    xTaskCreate(task, "portfwd", 4096, NULL, 3, NULL);
+    task_ext(task, "portfwd", 4096, NULL, 3, NULL);
 }

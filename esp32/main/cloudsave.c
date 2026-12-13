@@ -884,7 +884,7 @@ void cloudsave_register(void *h) {
         { .uri = "/api/saves", .method = HTTP_POST, .handler = post_saves },
         { .uri = "/api/save", .method = HTTP_GET, .handler = get_save },
     };
-    for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) httpd_register_uri_handler((httpd_handle_t)h, &u[i]);
+    for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) web_reg((httpd_handle_t)h, &u[i]);
 }
 
 void cloudsave_start(void) {

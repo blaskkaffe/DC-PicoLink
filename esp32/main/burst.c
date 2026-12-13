@@ -27,9 +27,9 @@ static bool from_dc(uint32_t a) {                     /* network order */
 static void task(void *arg) {
     (void)arg;
     int s = socket(AF_INET, SOCK_DGRAM, 0);
-    if (s < 0) { say_line("line test: no socket"); vTaskDelete(NULL); return; }
+    if (s < 0) { say_line("line test: no socket"); task_ext_end(); return; }
     struct sockaddr_in me = { .sin_family = AF_INET, .sin_port = htons(BURST_PORT), .sin_addr.s_addr = htonl(INADDR_ANY) };
-    if (bind(s, (struct sockaddr *)&me, sizeof me) < 0) { say_line("line test: port %d busy", BURST_PORT); close(s); vTaskDelete(NULL); return; }
+    if (bind(s, (struct sockaddr *)&me, sizeof me) < 0) { say_line("line test: port %d busy", BURST_PORT); close(s); task_ext_end(); return; }
     static uint8_t b[BURST_MAX_SZ];
     for (;;) {
         struct sockaddr_in from; socklen_t fl = sizeof from;
@@ -56,6 +56,5 @@ static void task(void *arg) {
 }
 
 void burst_start(void) {                             /* stack in PSRAM: it never touches the flash */
-    if (xTaskCreateWithCaps(task, "linetest", 3072, NULL, 4, NULL, MALLOC_CAP_SPIRAM) != pdPASS)
-        xTaskCreate(task, "linetest", 3072, NULL, 4, NULL);
+    task_ext(task, "linetest", 3072, NULL, 4, NULL);
 }

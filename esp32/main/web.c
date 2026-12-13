@@ -26,6 +26,7 @@
 #include "freertos/idf_additions.h"
 #include "freertos/queue.h"
 #include "lwip/sockets.h"
+#include "httpclose_model.h"
 #include "app.h"
 
 static const char PAGE[] =
@@ -236,22 +237,70 @@ static const char PAGE[] =
    server has one task, and it sat for seconds, up to a minute, sending to the Dreamcast; with 2
    sockets the Dreamcast's also pushed the phone's out). Such a request goes to a worker of its own
    (stack in PSRAM); the server answers the phone meanwhile. */
-typedef struct { httpd_req_t *r; esp_err_t (*fn)(httpd_req_t *); } aj_t;
+typedef struct { httpd_req_t *r; esp_err_t (*fn)(httpd_req_t *); bool close; int fd; httpd_handle_t h; } aj_t;
 static QueueHandle_t aq;
+
+/* closing after the answer (httpclose_model.h): IDF's server ignores "Connection: close", and the
+   Dreamcast's HTTP/1.0 programs read until the box closes (dccheck's page over serial got its FIN
+   26 s late, 2026-12-13). Every handler runs through wrap(); a request handed to the worker is
+   closed there, after its answer, never by wrap() (closing it under the worker would cut it). */
+static bool wants_close(httpd_req_t *r) {
+    char v[48];
+    bool has = httpd_req_get_hdr_value_str(r, "Connection", v, sizeof v) == ESP_OK;
+    return http_close_after(has ? v : NULL, web_from_dc(r));
+}
+/* one slot per server task (http and https): did the handler it is running go to the worker? */
+static struct { TaskHandle_t t; bool async; } slot[4];
+static portMUX_TYPE slot_mux = portMUX_INITIALIZER_UNLOCKED;
+static bool *my_async(void) {
+    TaskHandle_t me = xTaskGetCurrentTaskHandle();
+    bool *a = NULL;
+    taskENTER_CRITICAL(&slot_mux);
+    for (int i = 0; i < 4 && !a; i++) if (slot[i].t == me) a = &slot[i].async;
+    for (int i = 0; i < 4 && !a; i++) if (!slot[i].t) { slot[i].t = me; a = &slot[i].async; }
+    taskEXIT_CRITICAL(&slot_mux);
+    return a;
+}
+typedef struct { esp_err_t (*fn)(httpd_req_t *); void *ctx; } wrap_t;
+static esp_err_t wrap(httpd_req_t *r) {
+    const wrap_t *w = r->user_ctx;
+    r->user_ctx = w->ctx;
+    bool close = wants_close(r), *a = my_async();
+    int fd = httpd_req_to_sockfd(r);
+    if (a) *a = false;
+    esp_err_t e = w->fn(r);
+    if (e == ESP_OK && close && a && !*a && fd >= 0) httpd_sess_trigger_close(r->handle, fd);   /* ESP_FAIL: the server closes it anyway */
+    return e;
+}
+esp_err_t web_reg(httpd_handle_t h, const httpd_uri_t *u) {
+    static wrap_t pool[64];
+    static int used;
+    if (used >= 64) return httpd_register_uri_handler(h, u);
+    wrap_t *w = &pool[used++];
+    w->fn = u->handler; w->ctx = u->user_ctx;
+    httpd_uri_t c = *u;
+    c.handler = wrap; c.user_ctx = w;
+    return httpd_register_uri_handler(h, &c);
+}
+
 static void async_task(void *a) {
     (void)a;
     for (;;) {
         aj_t j;
         if (xQueueReceive(aq, &j, portMAX_DELAY) != pdTRUE) continue;
         j.fn(j.r);
+        if (j.close) httpd_sess_trigger_close(j.h, j.fd);     /* queued: the server closes it after this */
         httpd_req_async_handler_complete(j.r);
     }
 }
 esp_err_t web_async(httpd_req_t *r, esp_err_t (*fn)(httpd_req_t *)) {
     httpd_req_t *c = NULL;
+    bool close = wants_close(r);
     if (!aq || httpd_req_async_handler_begin(r, &c) != ESP_OK) return fn(r);
-    aj_t j = { c, fn };
+    aj_t j = { c, fn, close, httpd_req_to_sockfd(r), r->handle };
     if (xQueueSend(aq, &j, 0) != pdTRUE) { httpd_req_async_handler_complete(c); return fn(r); }
+    bool *as = my_async();                                   /* wrap() must not close it now */
+    if (as) *as = true;
     return ESP_OK;
 }
 /* a request from the Dreamcast: its addresses, or anything on the Dreamcast network (192.168.98.0/24) */
@@ -549,8 +598,7 @@ void web_start(void) {
     c.max_uri_handlers = WEB_HANDLERS;
     if (httpd_start(&h, &c) != ESP_OK) return;
     aq = xQueueCreate(4, sizeof(aj_t));
-    if (aq && xTaskCreateWithCaps(async_task, "web_dc", 8192, NULL, 5, NULL, MALLOC_CAP_SPIRAM) != pdPASS &&
-        xTaskCreate(async_task, "web_dc", 8192, NULL, 5, NULL) != pdPASS) { vQueueDelete(aq); aq = NULL; }
+    if (aq && !task_ext(async_task, "web_dc", 8192, NULL, 5, NULL)) { vQueueDelete(aq); aq = NULL; }
     register_all(h);
     https_start(WEB_HANDLERS, register_all);   /* the same page on https:// (https.c) */
 }
@@ -571,7 +619,7 @@ static void register_all(httpd_handle_t h) {
         { .uri = "/api/dclog", .method = HTTP_GET, .handler = dclog_get },
         { .uri = "/api/dclog", .method = HTTP_POST, .handler = dclog_post },
     };
-    for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) httpd_register_uri_handler(h, &u[i]);
+    for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) web_reg(h, &u[i]);
     tracelog_register(h);
     cloudsave_register(h);
     dcprog_register(h);

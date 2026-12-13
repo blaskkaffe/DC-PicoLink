@@ -441,7 +441,7 @@ void wired_start(void) {
     }
     esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID, on_eth, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_AP_STAIPASSIGNED, on_lease, NULL);
-    xTaskCreate(manager, "wired", 4096, NULL, 5, NULL);
+    task_ext(manager, "wired", 4096, NULL, 5, NULL);
     if (!eth || !P[0].up_if) return;
     P[0].present = true;
     if (esp_eth_start(eth) != ESP_OK) { say_p(&P[0], "the W5500 did not start"); return; }
