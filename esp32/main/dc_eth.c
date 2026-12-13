@@ -235,6 +235,8 @@ static void watch_task(void *arg) {
     }
 }
 
+uint32_t dc_eth_tx_drops(void) { return cnt.tx_drop; }
+
 size_t eth_info_json(char *out, size_t cap) {
     return (size_t)snprintf(out, cap,
         "{\"up\":%s,\"active\":%s,\"frames_in\":%lu,\"frames_out\":%lu,\"out_dropped\":%lu,\"in_dropped\":%lu,"

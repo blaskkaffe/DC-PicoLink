@@ -200,6 +200,7 @@ int vpn_profiles_n(void);
 uint32_t vpn_dc_addr(void);                             /* the Dreamcast's address in the VPN (host order), 0 = no tunnel */
 uint32_t ppp_dc_ip(void);                               /* network order, 0 = no PPP call */
 uint32_t dc_eth_dc_ip(void);
+uint32_t dc_eth_tx_drops(void);                     /* frames to the W5500 cable dropped here (the link to it full) */
 bool dc_eth_is_active(void);                           /* the Dreamcast is using the cable's network right now */
 uint32_t wired_dc_ip(void);
 struct netif;

@@ -630,7 +630,8 @@ static void console_task(void) {
 
 /* ---- W5500 <-> USB network (CDC-NCM) ----------------------------------- */
 static bool net_rx_retry;
-static uint32_t net_in, net_in_drop, net_out, net_in_full;
+static uint32_t net_in, net_in_drop, net_out, net_in_full, net_in_full_drop;
+static uint32_t eth_full_since;                 /* the W5500 receive buffer full since (time_us_32 | 1), 0 = room */
 
 bool tud_network_recv_cb(const uint8_t *src, uint16_t size) {
     if (un_is_answer(&usbnet, src, size)) {       /* the computer answered our DHCP question: it serves the Dreamcast */
@@ -1007,9 +1008,10 @@ static void spi_report(void) {
     }
 #endif
     if (net_out || net_in)
-        status("w5500: USB network %s; frames to Pi %lu, from Pi %lu (dropped while socket closed/not W5500: %lu, buffer-full waits %lu)",
+        status("w5500: USB network %s; frames to Pi %lu, from Pi %lu (dropped while socket closed/not W5500: %lu, buffer-full waits %lu, "
+               "dropped after 20 ms full: %lu)",
                usb_pc() ? "up" : "down", (unsigned long)net_out, (unsigned long)net_in,
-               (unsigned long)net_in_drop, (unsigned long)net_in_full);
+               (unsigned long)net_in_drop, (unsigned long)net_in_full, (unsigned long)net_in_full_drop);
 }
 
 /* ---- follow the Dreamcast's real TX rate (auto-baud) --------------------- */
@@ -1143,7 +1145,9 @@ static void autobaud_task(void) {
              (a mis-measured window can't re-tune a working link).
            At 4% off (115200 vs the DC's 120192) most bytes still decode, but ~1%
            are damaged: enough to lose most large PPP frames. */
-        if (rate > 400000.0f || wire_baud > 400000.0f) { abc.cand = 0; abc.n = 0; continue; }
+        /* every SCIF rate up to the Dreamcast's fastest, 1562500 (1 Mbaud and up for games and
+           dccheck since 0.5.0.10; it stopped at 400000 before). Faster than that is a glitch. */
+        if (rate > AB_MAX_RATE) { abc.cand = 0; abc.n = 0; continue; }
         if ((int32_t)(now - baud_holdoff_until) < 0) continue;
         /* framing errors are counted from the first window of this candidate on,
            so slow traffic (a game retrying "AT" once a second) still adds up (baud_model.h) */
@@ -1506,7 +1510,19 @@ static bool link_deliver(void) {
             return true;
         }
         if (!eth_to_link() || dc_mode != MODE_W5500 || !w5.sock_open || n > 1514) { link_eth_drop++; return true; }
-        if (!w5_net_rx(p, (uint16_t)n)) { net_in_full++; return false; }
+        /* a full receive buffer (the Dreamcast is not reading: busy sending, or more comes than it
+           takes) held the whole link: the cable's own packets to the ESP32 waited too, its W5500
+           send buffer filled, and after 3 s the ESP32 took the link for down (dccheck's speed.up,
+           2026-12-13: 115 of 35000 datagrams arrived). A real W5500 drops what does not fit; the
+           cable waits up to 20 ms for room (a burst the Dreamcast is about to read), then drops. */
+        if (!w5_net_rx(p, (uint16_t)n)) {
+            uint32_t now = time_us_32();
+            if (!eth_full_since) eth_full_since = now | 1u;
+            if (now - eth_full_since < 20000u) { net_in_full++; return false; }
+            eth_full_since = 0; net_in_full_drop++;
+            return true;
+        }
+        eth_full_since = 0;
         net_in++;
         return true;
     case LINK_CH_TEST:
@@ -1815,6 +1831,23 @@ static void board_check(void) {
 static void board_check(void) {}
 #endif
 
+/* the main loop's slowest step: the link to the ESP32 is only served between steps, so a step that
+   takes long lets the ESP32's queue to the cable fill and drop frames (W5500 line test, 2026-12-13:
+   every fifth datagram lost at 50 KB/s). Reported when a pass took more than 20 ms. */
+static uint32_t pass_max_us; static const char *pass_max_what;
+#define PASS_T(call) do { uint32_t t_ = time_us_32(); call; uint32_t d_ = time_us_32() - t_; \
+                          if (d_ > pass_max_us) { pass_max_us = d_; pass_max_what = #call; } } while (0)
+static void pass_report(void) {
+    static uint32_t last;
+    uint32_t now = time_us_32();
+    if (now - last < 5000000u) return;
+    last = now;
+    if (pass_max_us > 20000u && log_up())
+        status("cable: the slowest main-loop step in the last 5 s took %lu ms (%s): the ESP32 link waited",
+               (unsigned long)(pass_max_us / 1000u), pass_max_what);
+    pass_max_us = 0;
+}
+
 int main(void) {
 #ifdef DC_SYS_KHZ
     /* optional overclock for more SPI reply headroom, e.g. -DDC_SYS_KHZ=250000 */
@@ -1832,30 +1865,31 @@ int main(void) {
     tusb_init();
     multicore_launch_core1(core1_main);
     while (true) {
-        tud_task();
+        PASS_T(tud_task());
         track_mode();
         if (seen_mode == MODE_SERIAL) {
-            usb_to_dc();
-            dc_to_usb();
+            PASS_T(usb_to_dc());
+            PASS_T(dc_to_usb());
         } else {
             uint8_t junk[64];             /* serial port idle in W5500 mode */
             if (!ser_bridge())            /* (with no Dreamcast the computer's terminal talks to the ESP32 instead) */
                 while (tud_cdc_available()) tud_cdc_read(junk, sizeof(junk));
             ser_in_rd = ser_in_wr;
         }
-        link_task();
-        net_task();
-        ser_bridge_task();
-        spi_report();
-        console_task();
-        hello_task();
+        PASS_T(link_task());
+        PASS_T(net_task());
+        PASS_T(ser_bridge_task());
+        PASS_T(spi_report());
+        PASS_T(console_task());
+        PASS_T(hello_task());
         force_task();
-        capture_task();
-        sd_task();
-        autobaud_task();
+        PASS_T(capture_task());
+        PASS_T(sd_task());
+        PASS_T(autobaud_task());
         pins_offline_task();
         power_sense_task();
         sense_report_task();
-        led_task();
+        PASS_T(led_task());
+        pass_report();
     }
 }

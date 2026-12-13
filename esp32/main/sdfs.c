@@ -393,10 +393,13 @@ static esp_err_t sdfs_post_u(httpd_req_t *r) {
         if (fr != FR_OK) { free(x); return reply(r, fr_text(fr)); }
         uint8_t *b = x->b;
         size_t left = r->content_len;
-        UINT w = 0;
+        UINT w = 0; int waits = 0;
         while (left && fr == FR_OK) {
             int k = httpd_req_recv(r, (char *)b, left < XFER_BUF ? left : XFER_BUF);
-            if (k == HTTPD_SOCK_ERR_TIMEOUT) continue;
+            /* a phone that stops sending must not keep the card (the Dreamcast's writes wait) nor the
+               web server's one task: 4 timeouts (~20 s) end the upload */
+            if (k == HTTPD_SOCK_ERR_TIMEOUT) { if (++waits >= 4) { fr = FR_INT_ERR; break; } continue; }
+            waits = 0;
             if (k <= 0) { fr = FR_INT_ERR; break; }
             fr = f_write(f, b, (UINT)k, &w);
             if (fr == FR_OK && w != (UINT)k) fr = FR_DENIED;      /* full */

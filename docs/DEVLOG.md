@@ -532,3 +532,42 @@ a mistake gives a status line instead of a crash.
 * tests/test_w5500_defer.c: KallistiOS's receive and send loops with random arrivals give the
   Dreamcast the same bytes with the command deferred as with it run at once; running it only at
   the bookkeeping fails (bad RX_RD).
+
+## 2026-12-13: speed up to 1562500 on serial, a speed menu, the W5500 speed up
+
+* The cable's auto-baud stopped at 400000, so a Dreamcast at 520833, 781250 or 1562500 (the SCIF's
+  fastest, Pclk/32) was never followed. It now follows every SCIF rate up to 1562500. The
+  simulation (test_serial_sim) walks 57870, 260417, 520833, 781250, 1562500, 120192 three times
+  (each step under 2 s) and runs 200 PPP frames each way at 1562500 without a loss.
+* dccheck: the serial test's AT ladder goes to 1562500 and back to 115200, and after the network
+  checks it calls again at 1562500 for the line test and the speed down and up. A speed menu
+  (Left) runs each way's speed on its own (serial: a call at each of 115200 to 1562500) or all of
+  them; the switching test changes to 1562500 too.
+* speed.up over the W5500 said 949 KB/s with 115 of 36828 datagrams arrived: KallistiOS's
+  sendto returns success when the W5500's send buffer has no room (w5500_tx drops), so "as fast
+  as it sends" was no measure. The Dreamcast now paces steps of rising rates itself and the box
+  counts per step (DCUP byte 9 'S', byte 10 the step; DCUPRES lists step:count:bytes:ms).
+* In the same run the ESP32 lost the link for 3 s ("nothing heard for 3 s"): the cable refused
+  link packets while the emulated W5500's receive buffer was full (the Dreamcast sending, not
+  reading), and a refused packet holds the whole link, both ways, so the Dreamcast's datagrams
+  could not leave either. The cable now waits at most 20 ms for room, then drops the frame as a
+  real W5500 does ("dropped after 20 ms full" in the w5500 status line).
+* The box's line rate for serial tests is now the rate on the wire (the cable's report), not the
+  port's set 115200. The BBA's speed down steps go to 4800 KB/s.
+* Still open: udp.burst over the W5500 loses 4-6 of 48 even at 50 KB/s, speed.down's first step
+  3 of 25, ping.box.512 1-2 of 5; the drops are not in the ESP32's counters yet, and the cable
+  reports no late reads in those runs.
+* Two hangs on 0.5.0.9 (sessions 4 and 5): the second serial run stopped after box.uplink, before
+  its report reached the box (KallistiOS's blocking send waits for room with no end), and the SD
+  "all" test stopped after sd.after_isp while saving DCCHECK.TXT. dccheck's HTTP now never blocks
+  (non-blocking socket, 10 s for the connection, a deadline for the rest), the report is tried
+  twice, and the report and SD save show each step on the screen. On the box, the report upload
+  and the page's SD upload give up after ~15-20 s of silence instead of holding the web server's
+  one task (and, for the upload, the card) for good.
+* The W5500 line test lost every fifth datagram at 20 ms spacing (16,21,26,36,41,46; 8,13,18):
+  a ~100 ms pause on the way. Most losses were the box's own drops (out_dropped 1411 after two
+  runs), the link queue to the cable being full. The queue is now 32 KiB (in PSRAM), the line and
+  speed tests say how many frames the box dropped, and the cable reports a main-loop step over
+  20 ms ("the slowest main-loop step ... took X ms (step)"), to find the pause.
+* With the Sn_CR fix (0.5.0.9) late reads fell from 107 in a Quake match to 1-9 per dccheck run,
+  all Sn_TX_FSR/Sn_RX_RSR safe double reads (0020, 0026) ~2700 cycles after the previous frame.

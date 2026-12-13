@@ -310,13 +310,23 @@ static void isp_checks(void) {
 
 static void sd_save_report(const char *text, size_t n) {
     if (!sd_there) return;
+    /* each step on the screen: the "all" SD test stopped somewhere here after sd.after_isp (2026-12-13) */
     kos_blockdev_t dev; uint8_t pt;
-    if (sd_init() != 0 || sd_blockdev_for_partition(0, &dev, &pt) != 0 || fs_fat_mount("/sd", &dev, FS_FAT_MOUNT_READWRITE) != 0) return;
+    progress("saving the report on the card: starting the card...");
+    if (sd_init() != 0) { show(C_BAD, "report not saved: the card did not start"); return; }
+    progress("saving the report on the card: mounting...");
+    if (sd_blockdev_for_partition(0, &dev, &pt) != 0 || fs_fat_mount("/sd", &dev, FS_FAT_MOUNT_READWRITE) != 0) {
+        show(C_BAD, "report not saved: no FAT on the card"); sd_shutdown(); return;
+    }
+    progress("saving the report on the card: DCCHECK.TXT (%u bytes)...", (unsigned)n);
     FILE *f = fopen("/sd/DCCHECK.TXT", "w");
     if (f) { sd_saved = fwrite(text, 1, n, f) == n; fclose(f); }
+    progress("saving the report on the card: DCISP.BIN...");
     if (isp_size > 0 && (f = fopen("/sd/DCISP.BIN", "w"))) { fwrite(isp_part, 1, (size_t)isp_size, f); fclose(f); }   /* the whole settings partition, to compare */
+    progress("saving the report on the card: unmounting...");
     fs_fat_unmount("/sd");
     sd_shutdown();
+    progress("saving the report on the card: done");
 }
 
 /* ---------- serial: AT commands to the ESP32's modem stub through the cable ---------- */
@@ -416,6 +426,17 @@ static int udp_ask(struct in_addr to, int port, const void *q, size_t qn, uint8_
 
 /* TCP: an HTTP request; returns the status code, *bytes = everything received */
 static const char *path_name = "?";
+/* the speed tests' names carry the way or the serial rate when one report has several ("speed.down@1.5M") */
+static char stag[8];
+static const char *nm(const char *base) {
+    static char b[4][24]; static int i;
+    i = (i + 1) & 3;
+    snprintf(b[i], sizeof b[i], "%s%s", base, stag);
+    return b[i];
+}
+static int ser_bps = 115200;                     /* the serial line's rate in this call (the SCIF's real rate) */
+static void set_box_ip(void);
+static void send_report(const char *sec);
 static int http_get_buf(struct in_addr ip, const char *path, uint8_t *buf, size_t cap, size_t *len, int tmo_ms, bool prog);
 /* dccheck's line test (box: burst.c, UDP 32771): 48 datagrams of 1024 bytes from the box, paced to
    the line. Games use their own network code, not KallistiOS's TCP (whose FIN handling made page
@@ -423,13 +444,13 @@ static int http_get_buf(struct in_addr ip, const char *path, uint8_t *buf, size_
 static void line_burst(void) {
     enum { N = 48, SZ = 1024 };
     int s = socket(AF_INET, SOCK_DGRAM, 0);
-    if (s < 0) { result("udp.burst", 'F', "no socket"); return; }
+    if (s < 0) { result(nm("udp.burst"), 'F', "no socket"); return; }
     struct sockaddr_in sa; memset(&sa, 0, sizeof sa);
     sa.sin_family = AF_INET; sa.sin_port = htons(32771); memcpy(&sa.sin_addr.s_addr, box_ip, 4);
     net_ipv4_stats_t st0 = net_ipv4_get_stats();
     char req[32]; int rn = snprintf(req, sizeof req, "DCBURST %d %d", N, SZ);
     uint64_t t0 = ms();
-    if (sendto(s, req, (size_t)rn, 0, (struct sockaddr *)&sa, sizeof sa) < 0) { close(s); result("udp.burst", 'F', "could not ask the box"); return; }
+    if (sendto(s, req, (size_t)rn, 0, (struct sockaddr *)&sa, sizeof sa) < 0) { close(s); result(nm("udp.burst"), 'F', "could not ask the box"); return; }
     static uint8_t b[1500]; static uint8_t seen[N];
     memset(seen, 0, sizeof seen);
     int ok = 0, wrong = 0, first_wrong = -1; uint64_t t_first = 0, t_last = 0;
@@ -460,8 +481,8 @@ static void line_burst(void) {
     uint32_t badck = st1.pkt_recv_bad_chksum - st0.pkt_recv_bad_chksum, badsz = st1.pkt_recv_bad_size - st0.pkt_recv_bad_size;
     rep_log(&rep, "udp.burst detail: missing %s; damaged %d (first %d); IP checksum errors %lu, bad sizes %lu; %lu ms",
             nmiss ? miss : "none", wrong, first_wrong, (unsigned long)badck, (unsigned long)badsz, (unsigned long)dt);
-    if (!t_first) { result("udp.burst", 'F', "nothing came back (a box older than 0.5.0.3 has no line test)"); return; }
-    result("udp.burst", ok == N && !wrong ? 'P' : 'F', "%d/%d arrived, %d damaged, %lu KB/s%s%s", ok, N, wrong,
+    if (!t_first) { result(nm("udp.burst"), 'F', "nothing came back (a box older than 0.5.0.3 has no line test)"); return; }
+    result(nm("udp.burst"), ok == N && !wrong ? 'P' : 'F', "%d/%d arrived, %d damaged, %lu KB/s%s%s", ok, N, wrong,
            (unsigned long)(dt ? (uint32_t)ok * SZ / dt : 0), nmiss ? "; missing " : "", nmiss ? miss : "");
 }
 
@@ -472,11 +493,11 @@ static bool serial_way(void) { return !strcmp(path_name, "serial") || !strcmp(pa
 static void speed_down(void) {
     const int SZ = serial_way() ? 512 : 1024, STEP = serial_way() ? 2000 : 1000;
     int s = socket(AF_INET, SOCK_DGRAM, 0);
-    if (s < 0) { result("speed.down", 'F', "no socket"); return; }
+    if (s < 0) { result(nm("speed.down"), 'F', "no socket"); return; }
     struct sockaddr_in sa; memset(&sa, 0, sizeof sa);
     sa.sin_family = AF_INET; sa.sin_port = htons(32771); memcpy(&sa.sin_addr.s_addr, box_ip, 4);
     char req[32]; int rn = snprintf(req, sizeof req, "DCSPEED %d %d", SZ, STEP);
-    if (sendto(s, req, (size_t)rn, 0, (struct sockaddr *)&sa, sizeof sa) < 0) { close(s); result("speed.down", 'F', "could not ask the box"); return; }
+    if (sendto(s, req, (size_t)rn, 0, (struct sockaddr *)&sa, sizeof sa) < 0) { close(s); result(nm("speed.down"), 'F', "could not ask the box"); return; }
     enum { MS = 12 };
     static uint8_t b[1500];
     static uint32_t got[MS]; static uint64_t f0[MS], f1[MS];
@@ -503,7 +524,7 @@ static void speed_down(void) {
         }
     }
     close(s);
-    if (!end) { result("speed.down", 'F', ns ? "the box's step list was lost" : "the box did not answer (older than 0.5.0.8?)"); return; }
+    if (!end) { result(nm("speed.down"), 'F', ns ? "the box's step list was lost" : "the box did not answer (older than 0.5.0.8?)"); return; }
     int clean = -1; uint32_t top = 0; char st[72]; int sn = 0;
     for (int i = 0; i < ns; i++) {
         uint32_t pc = sent[i] ? got[i] * 100 / sent[i] : 0;
@@ -515,52 +536,101 @@ static void speed_down(void) {
         rep_log(&rep, "speed.down step %d: %u KB/s offered, %u sent, %lu arrived, %lu KB/s as it arrived", i, kbs[i], sent[i],
                 (unsigned long)got[i], (unsigned long)kb);
     }
-    if (clean < 0) result("speed.down", 'F', "lost more than 2%% even at %u KB/s; top %lu KB/s", kbs[0], (unsigned long)top);
-    else result("speed.down", 'P', "%u KB/s without loss%s; top %lu KB/s", kbs[clean], clean == ns - 1 ? " (the box's top step)" : "",
+    if (clean < 0) result(nm("speed.down"), 'F', "lost more than 2%% even at %u KB/s; top %lu KB/s", kbs[0], (unsigned long)top);
+    else result(nm("speed.down"), 'P', "%u KB/s without loss%s; top %lu KB/s", kbs[clean], clean == ns - 1 ? " (the box's top step)" : "",
                 (unsigned long)top);
-    result("speed.steps", 'I', "%s", st);
+    result(nm("speed.steps"), 'I', "%s", st);
 }
 
-/* the speed up from the Dreamcast (box: burst.c "DCUP"): as fast as KallistiOS sends, for a few seconds */
+/* the speed up from the Dreamcast (box: burst.c "DCUP"), in steps of rising rates like the speed down.
+   KallistiOS's sendto takes more than the way carries and drops the rest unseen (0.5.0.8 over the
+   W5500: "sent" 36828 datagrams in 3 s, 115 arrived), so the Dreamcast paces each step itself and the
+   box counts what arrived per step: the fastest step that arrived whole is the speed up. */
 static void speed_up(void) {
-    const int SZ = serial_way() ? 512 : 1024, DUR = serial_way() ? 4000 : 3000;
+    const bool line = serial_way();
+    const int SZ = line ? 512 : 1024, STEP = line ? 2000 : 1000;
+    enum { MS = 12 };
+    uint32_t rate[MS]; int ns = 0;                       /* bytes a second offered per step */
+    if (line) {
+        uint32_t r = (uint32_t)(!strcmp(path_name, "modem") ? 33600 : ser_bps) / 10 * 94 / 100;   /* the payload share on the wire */
+        static const uint16_t pc[] = { 50, 75, 90, 100, 110, 125 };
+        for (unsigned i = 0; i < sizeof pc / sizeof pc[0]; i++) rate[ns++] = r * pc[i] / 100;
+    } else {
+        static const uint16_t kw[] = { 50, 100, 200, 300, 400, 500, 600, 800, 1000 };
+        static const uint16_t kb[] = { 100, 200, 400, 800, 1200, 1600, 2400, 3200, 4800 };
+        const uint16_t *k = !strcmp(path_name, "bba") ? kb : kw;
+        for (int i = 0; i < 9; i++) rate[ns++] = (uint32_t)k[i] * 1024;
+    }
     int s = socket(AF_INET, SOCK_DGRAM, 0);
-    if (s < 0) { result("speed.up", 'F', "no socket"); return; }
+    if (s < 0) { result(nm("speed.up"), 'F', "no socket"); return; }
     struct sockaddr_in sa; memset(&sa, 0, sizeof sa);
     sa.sin_family = AF_INET; sa.sin_port = htons(32771); memcpy(&sa.sin_addr.s_addr, box_ip, 4);
     static uint8_t b[1500];
     static uint8_t sid = 1;
     sid = (uint8_t)(sid + 1); if (sid == 'E' || !sid) sid = 1;
-    for (int j = 9; j < SZ; j++) b[j] = (uint8_t)(j * 13);
-    memcpy(b, "DCUP", 4); b[4] = sid;
-    progress("speed up: sending for %d s...", DUR / 1000);
-    uint32_t n = 0, refused = 0; uint64_t t0 = ms();
-    while (ms() - t0 < (uint64_t)DUR) {
-        b[5] = (uint8_t)(n >> 24); b[6] = (uint8_t)(n >> 16); b[7] = (uint8_t)(n >> 8); b[8] = (uint8_t)n;
-        if (sendto(s, b, (size_t)SZ, 0, (struct sockaddr *)&sa, sizeof sa) < 0) { refused++; thd_sleep(1); continue; }
-        n++;
-        if (!(n & 7)) thd_pass();
+    for (int j = 11; j < SZ; j++) b[j] = (uint8_t)(j * 13);
+    memcpy(b, "DCUP", 4); b[4] = sid; b[9] = 'S';
+    uint32_t sent[MS] = { 0 }, refused[MS] = { 0 }, n = 0;
+    for (int st = 0; st < ns; st++) {
+        progress("speed up: step %d of %d, %lu KB/s...", st + 1, ns, (unsigned long)(rate[st] / 1024));
+        b[10] = (uint8_t)st;
+        uint64_t t0 = ms();
+        for (;;) {
+            uint64_t el = ms() - t0;
+            if (el >= (uint64_t)STEP) break;
+            uint32_t due = (uint32_t)((uint64_t)rate[st] * el / 1000 / (uint32_t)SZ) + 1;
+            if (sent[st] + refused[st] >= due) { thd_sleep(1); continue; }       /* ahead: one tick (10 ms) */
+            b[5] = (uint8_t)(n >> 24); b[6] = (uint8_t)(n >> 16); b[7] = (uint8_t)(n >> 8); b[8] = (uint8_t)n;
+            if (sendto(s, b, (size_t)SZ, 0, (struct sockaddr *)&sa, sizeof sa) < 0) refused[st]++;
+            else { sent[st]++; n++; }
+        }
+        thd_sleep(line ? 1500 : 300);                          /* the line empties between the steps */
     }
-    uint32_t took = (uint32_t)(ms() - t0);
-    thd_sleep(serial_way() ? 3000 : 500);                    /* the line empties */
     char q[32]; int qn = snprintf(q, sizeof q, "DCUPEND %lu", (unsigned long)n);
-    unsigned long rn = 0, rb = 0, rms = 0; bool ans = false;
-    for (int tries = 0; tries < 5 && !ans; tries++) {
+    static char ans[600]; bool got_ans = false;
+    unsigned long rn = 0, rb = 0, rms = 0;
+    for (int tries = 0; tries < 5 && !got_ans; tries++) {
         sendto(s, q, (size_t)qn, 0, (struct sockaddr *)&sa, sizeof sa);
         uint64_t tw = ms();
         while (ms() - tw < 1000) {
-            int k = recvfrom(s, b, sizeof b - 1, MSG_DONTWAIT, NULL, NULL);
-            if (k > 0) { b[k] = 0; if (sscanf((const char *)b, "DCUPRES %lu %lu %lu", &rn, &rb, &rms) == 3) { ans = true; break; } }
+            int k = recvfrom(s, ans, sizeof ans - 1, MSG_DONTWAIT, NULL, NULL);
+            if (k > 0) { ans[k] = 0; if (sscanf(ans, "DCUPRES %lu %lu %lu", &rn, &rb, &rms) == 3) { got_ans = true; break; } }
             else thd_sleep(10);
         }
     }
     close(s);
-    rep_log(&rep, "speed.up: %lu sent in %lu ms (%lu refused by KallistiOS), %lu arrived, %lu bytes in %lu ms", (unsigned long)n,
-            (unsigned long)took, (unsigned long)refused, rn, rb, rms);
-    if (!ans) { result("speed.up", 'F', "the box did not answer (older than 0.5.0.8?)"); return; }
-    uint32_t pc = n ? (uint32_t)(rn * 100 / n) : 0;
-    result("speed.up", rn ? 'P' : 'F', "%lu KB/s arrived (%lu%% of %lu sent, KallistiOS %lu KB/s)", rms ? rb / rms : 0, (unsigned long)pc,
-           (unsigned long)n, (unsigned long)(took ? n * (uint32_t)SZ / took : 0));
+    if (!got_ans) { result(nm("speed.up"), 'F', "the box did not answer (older than 0.5.0.8?)"); return; }
+    uint32_t got[MS] = { 0 }, gb[MS] = { 0 }, gms[MS] = { 0 }; bool stepped = false;
+    for (char *p = strchr(ans + 8, ' '); p; p = strchr(p + 1, ' ')) {
+        unsigned st; unsigned long a1, a2, a3;
+        if (sscanf(p + 1, "%u:%lu:%lu:%lu", &st, &a1, &a2, &a3) == 4 && st < MS) { got[st] = (uint32_t)a1; gb[st] = (uint32_t)a2; gms[st] = (uint32_t)a3; stepped = true; }
+    }
+    if (!stepped) {                                             /* a box older than 0.5.0.10: the total only */
+        rep_log(&rep, "speed.up: %lu sent, %lu arrived, %lu bytes in %lu ms (the box counts no steps)", (unsigned long)n, rn, rb, rms);
+        result(nm("speed.up"), rn ? 'I' : 'F', "%lu KB/s arrived, %lu of %lu (update the box for steps)", rms ? rb / rms : 0, rn, (unsigned long)n);
+        return;
+    }
+    int clean = -1; uint32_t top = 0; char stl[72]; int sn = 0;
+    for (int i = 0; i < ns; i++) {
+        uint32_t pc = sent[i] ? got[i] * 100 / sent[i] : 0;
+        if (sent[i] && pc >= 98 && !refused[i] && clean == i - 1) clean = i;
+        uint32_t kb = gms[i] && got[i] > 1 ? (uint32_t)((uint64_t)gb[i] * (got[i] - 1) / got[i] / gms[i]) : 0;
+        if (kb > top) top = kb;
+        if (sn < (int)sizeof stl - 12) sn += snprintf(stl + sn, sizeof stl - (size_t)sn, "%s%lu:%lu%%", sn ? " " : "", (unsigned long)(rate[i] / 1024), (unsigned long)pc);
+        rep_log(&rep, "speed.up step %d: %lu KB/s offered, %lu sent, %lu refused by KallistiOS, %lu arrived, %lu KB/s as it arrived", i,
+                (unsigned long)(rate[i] / 1024), (unsigned long)sent[i], (unsigned long)refused[i], (unsigned long)got[i], (unsigned long)kb);
+    }
+    if (clean < 0) result(nm("speed.up"), 'F', "lost more than 2%% even at %lu KB/s; top %lu KB/s", (unsigned long)(rate[0] / 1024), (unsigned long)top);
+    else result(nm("speed.up"), 'P', "%lu KB/s without loss%s; top %lu KB/s", (unsigned long)(rate[clean] / 1024),
+                clean == ns - 1 ? " (the top step)" : "", (unsigned long)top);
+    result(nm("speed.upsteps"), 'I', "%s", stl);
+}
+
+/* the way's speed: integrity at a steady rate, then down and up in steps */
+static void speed_checks(void) {
+    line_burst();
+    speed_down();
+    speed_up();
 }
 
 static uint32_t http_data_ms;                    /* the last http(): when its last byte came (from the start) */
@@ -572,17 +642,26 @@ static int http(struct in_addr ip, const char *host, const char *method, const c
     struct sockaddr_in sa; memset(&sa, 0, sizeof sa);
     sa.sin_family = AF_INET; sa.sin_port = htons(80); sa.sin_addr = ip;
     uint64_t t0 = ms();
-    if (connect(s, (struct sockaddr *)&sa, sizeof sa) < 0) { close(s); return -2; }
+    /* nothing here may wait without an end: KallistiOS's blocking send waits for room for good, and a
+       report that stalled that way hung the second serial run after box.uplink (2026-12-13) */
+    fcntl(s, F_SETFL, O_NONBLOCK);
+    if (connect(s, (struct sockaddr *)&sa, sizeof sa) < 0 && errno != EINPROGRESS) { close(s); return -2; }
     char h[320];
     int hn = body ? snprintf(h, sizeof h, "%s %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: dccheck\r\nConnection: close\r\n"
                                       "Content-Type: text/plain\r\nContent-Length: %u\r\n\r\n", method, path, host, (unsigned)bn)
                   : snprintf(h, sizeof h, "%s %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: dccheck\r\nConnection: close\r\n\r\n", method, path, host);
-    if (send(s, h, (size_t)hn, 0) != hn) { close(s); return -3; }
-    for (size_t o = 0; body && o < bn; ) {
-        int k = send(s, body + o, bn - o < 1024 ? bn - o : 1024, 0);
-        if (k <= 0) { close(s); return -3; }
-        o += (size_t)k;
-    }
+    /* the header goes once the connection is up (ENOTCONN while the SYN is out), then the body,
+       each piece when there is room; 10 s for the connection, the caller's time for all of it */
+    const char *parts[2] = { h, body }; size_t lens[2] = { (size_t)hn, body ? bn : 0 };
+    for (int pi = 0; pi < 2; pi++)
+        for (size_t o = 0; o < lens[pi]; ) {
+            int k = send(s, parts[pi] + o, lens[pi] - o < 1024 ? lens[pi] - o : 1024, MSG_DONTWAIT);
+            if (k > 0) { o += (size_t)k; continue; }
+            bool wait = k < 0 && (errno == EWOULDBLOCK || errno == EAGAIN || (errno == ENOTCONN && pi == 0 && o == 0));
+            uint64_t lim = errno == ENOTCONN ? 10000 : (uint64_t)tmo_ms;
+            if (!wait || ms() - t0 > lim) { close(s); return errno == ENOTCONN ? -2 : -3; }
+            thd_sleep(10);
+        }
     static char b[2048]; int code = 0; char first[64] = "";
     while (ms() - t0 < (uint64_t)tmo_ms) {
         int k = recv(s, b, sizeof b, MSG_DONTWAIT);
@@ -634,7 +713,7 @@ static void q3_master(struct in_addr m, int *pk, uint32_t *first, int *servers, 
 static void net_checks(void) {
     netif_t *n = net_default_dev;
     if (!n || !n->ip_addr[0]) { result("net.addr", 'F', "no address"); return; }
-    memcpy(box_ip, n->dns[0] ? n->dns : n->gateway, 4);
+    set_box_ip();
     bool dcnet = n->ip_addr[0] == 192 && n->ip_addr[1] == 168 && n->ip_addr[2] == 98;
     result("net.addr", 'P', "%d.%d.%d.%d gw %d.%d.%d.%d dns %d.%d.%d.%d (%s)", n->ip_addr[0], n->ip_addr[1], n->ip_addr[2], n->ip_addr[3],
            n->gateway[0], n->gateway[1], n->gateway[2], n->gateway[3], n->dns[0], n->dns[1], n->dns[2], n->dns[3],
@@ -691,9 +770,7 @@ static void net_checks(void) {
 
     /* the line itself, without KallistiOS's TCP: the box sends numbered UDP datagrams as fast as the
        line takes them (burst.c); every one must arrive, byte for byte */
-    line_burst();
-    speed_down();
-    speed_up();
+    speed_checks();
 
     /* HTTP: the box's own page (TCP through the link), then the Internet */
     struct in_addr box; memcpy(&box.s_addr, box_ip, 4);
@@ -740,7 +817,8 @@ static bool path_serial(void) {
     if (loaded_serial()) { result("ser", 'S', "started through dcload-serial: the serial port is taken; start from a disc or SD"); return false; }
     show(C_DIM, "serial: AT to the box at several rates...");
     bool any = false;
-    static const int rates[] = { 115200, 57600, 230400, 115200 };
+    /* 230400 is 260417 on the Dreamcast, then the fastest SCIF rates up to 1562500 and straight back */
+    static const int rates[] = { 115200, 57600, 230400, 520833, 781250, 1562500, 115200 };
     for (unsigned i = 0; i < sizeof rates / sizeof rates[0]; i++) any |= at_rate(rates[i]);
     if (!any) { result("ser.dial", 'S', "the box never answered AT: is PPP over the cable on (page), the cable linked?"); return false; }
     char got[96];
@@ -753,6 +831,7 @@ static bool path_serial(void) {
     int pi = ppp_init();
     if (pi < 0) show(C_WARN, "ppp: ppp_init says %d (already started?)", pi);
     if (ppp_scif_init(115200) < 0) { result("ppp", 'F', "ppp_scif_init failed"); return false; }
+    ser_bps = 115200;
     ppp_set_login("dream", "cast");
     show(C_DIM, "ppp: calling (the box should see an LCP request within a second; up to ~30 s)");
     uint64_t t0 = ms();
@@ -794,7 +873,114 @@ static void ppp_hangup(bool serial) {
     }
     ppp_shutdown();
 }
+/* the box's address for the tests: its DNS address on the way (the box), else the gateway */
+static void set_box_ip(void) {
+    netif_t *n = net_default_dev;
+    if (n) memcpy(box_ip, n->dns[0] ? n->dns : n->gateway, 4);
+}
+/* a call at `rate` from a quiet line (no call up): AT until the cable follows, dial, PPP at that rate */
+static const char *rate_tag(int rate) {
+    static char t[8];
+    if (rate >= 1000000) snprintf(t, sizeof t, "@%d.%dM", rate / 1000000, rate / 100000 % 10);
+    else snprintf(t, sizeof t, "@%dk", (rate + 500) / 1000);
+    return t;
+}
+static bool ser_call(int rate) {
+    char got[96];
+    ser_open(rate);
+    uint64_t t0 = ms(); bool ok = false;
+    while (!ok && ms() - t0 < 8000) ok = at("AT", "OK", 400, got, sizeof got) == 1;
+    char tn[24]; snprintf(tn, sizeof tn, "ser.call%s", rate_tag(rate));
+    if (!ok) { result(tn, 'F', "%d baud: no OK in 8 s", rate); return false; }
+    uint32_t t_at = (uint32_t)(ms() - t0);
+    if (at("ATDT1111111", "CONNECT", 10000, got, sizeof got) != 1) { result(tn, 'F', "%d baud: no CONNECT (%.40s)", rate, got); return false; }
+    ppp_init();
+    if (ppp_scif_init(rate) < 0) { result(tn, 'F', "%d baud: ppp_scif_init failed", rate); return false; }
+    ppp_set_login("dream", "cast");
+    uint64_t t1 = ms();
+    int c = ppp_connect();
+    if (c != 0) { result(tn, 'F', "%d baud: PPP failed after %lu ms", rate, (unsigned long)(ms() - t1)); ppp_hangup(true); return false; }
+    net_init(0);
+    ser_bps = rate;
+    set_box_ip();
+    result(tn, 'P', "%d baud: AT in %lu ms, PPP up in %lu ms", rate, (unsigned long)t_at, (unsigned long)(ms() - t1));
+    return true;
+}
+/* the serial line's speed at each rate: a call each, the line test and the speed down and up */
+static int ser_speed_ladder(const int *rates, int n, bool keep_last, bool *up) {
+    int best = 0;
+    *up = false;
+    for (int i = 0; i < n; i++) {
+        show(C_DIM, "serial at %d baud: call, line test, speed down and up...", rates[i]);
+        snprintf(stag, sizeof stag, "%s", rate_tag(rates[i]));
+        if (ser_call(rates[i])) {
+            int f0 = rep.fail;
+            speed_checks();
+            if (rep.fail == f0) best = rates[i];
+            if (keep_last && i == n - 1) *up = true;       /* the report goes out on it */
+            else { ppp_hangup(true); net_shutdown(); }
+        }
+        stag[0] = 0;
+    }
+    return best;
+}
+static void ser_speed_summary(int best, int top) {
+    if (best == top) result("ser.fastest", 'P', "every rate up to %d baud carried its tests without loss", top);
+    else if (best) result("ser.fastest", 'F', "%d baud was the fastest without a failed test (the top is %d)", best, top);
+    else result("ser.fastest", 'F', "no rate passed all its tests");
+}
+
+/* ---------- the speed menu: each way's speed on its own, or all of them ---------- */
+enum { SP_SER = 1, SP_W55 = 2, SP_MDM = 4, SP_BBA = 8 };
+static unsigned sp_left_up;                        /* the way still up after the speed menu (for the end of the run) */
+static bool path_w5500(void); static bool path_bba(void); static bool path_modem(void); static void w5500_off(void);
+static void speed_menu(void) {
+    show(C_TXT, "Speed: which way?");
+    show(C_TXT, " A  serial cable: a call at each rate up to 1562500");
+    show(C_TXT, " B  W5500 over the cable");
+    show(C_TXT, " X  Dreamcast modem -> USB modem on the box");
+    show(C_TXT, " Y  broadband adapter -> the box's wired port");
+    show(C_TXT, " Start  all of them in a row");
+    uint32_t k = wait_button(CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START);
+    unsigned what = k & CONT_A ? SP_SER : k & CONT_B ? SP_W55 : k & CONT_X ? SP_MDM : k & CONT_Y ? SP_BBA : SP_SER | SP_W55 | SP_MDM | SP_BBA;
+    bool all = (what & (what - 1)) != 0;
+    rep_log(&rep, "speed test: %s", all ? "all" : what == SP_SER ? "serial" : what == SP_W55 ? "w5500" : what == SP_MDM ? "modem" : "bba");
+    unsigned up = 0;                                /* the way up now */
+    if (what & SP_SER) {
+        if (loaded_serial()) result("ser", 'S', "started through dcload-serial: the serial port is taken");
+        else {
+            static const int rates[] = { 115200, 230400, 520833, 781250, 1562500 };
+            path_name = "serial";
+            bool last = what == SP_SER, isup = false;
+            int best = ser_speed_ladder(rates, 5, last, &isup);
+            ser_speed_summary(best, 1562500);
+            if (isup) up = SP_SER;
+        }
+    }
+    /* the others one after another; each goes down before the next, the last stays up for the report */
+    static const unsigned order[] = { SP_MDM, SP_BBA, SP_W55 };
+    for (int i = 0; i < 3; i++) {
+        unsigned w = order[i];
+        if (!(what & w)) continue;
+        path_name = w == SP_MDM ? "modem" : w == SP_BBA ? "bba" : "w5500";
+        snprintf(stag, sizeof stag, "%s", !all ? "" : w == SP_MDM ? "@mdm" : w == SP_BBA ? "@bba" : "@w55");
+        show(C_DIM, "%s: speed...", path_name);
+        bool ok = w == SP_MDM ? path_modem() : w == SP_BBA ? path_bba() : path_w5500();
+        if (ok) { set_box_ip(); speed_checks(); }
+        stag[0] = 0;
+        bool later = false;
+        for (int j = i + 1; j < 3; j++) if (what & order[j]) later = true;
+        if (ok && !later) { up = w; break; }
+        if (w == SP_MDM) { if (ok) ppp_hangup(false); net_shutdown(); }
+        else if (w == SP_BBA) { net_shutdown(); if (ok) bba_shutdown(); }
+        else { net_shutdown(); w5500_off(); }
+    }
+    if (up) send_report("speed");
+    else result("net", 'S', "no way is up at the end: the report is on the screen (QR code) only");
+    sp_left_up = up;
+}
 static bool path_modem(void) {
+    ser_bps = 33600;
     show(C_DIM, "modem: dialling the box's USB modem...");
     if (!modem_init()) { result("modem", 'S', "no modem in this Dreamcast"); return false; }
     ppp_init();
@@ -952,8 +1138,12 @@ static void send_report(const char *sec) {
     size_t n = rep_full(&rep, full, sizeof full);
     struct in_addr box; memcpy(&box.s_addr, box_ip, 4);
     char p[48]; snprintf(p, sizeof p, "/api/dclog?sec=%s", sec);
-    size_t by = 0; uint32_t tk = 0;
-    int c = http(box, "box", "POST", p, full, n, &by, &tk, 15000);
+    size_t by = 0; uint32_t tk = 0; int c = 0;
+    for (int tries = 1; tries <= 2 && c != 200; tries++) {
+        progress("report: sending %u bytes to the box (try %d)...", (unsigned)n, tries);
+        c = http(box, "box", "POST", p, full, n, &by, &tk, 20000);
+        if (c != 200) { rep_log(&rep, "report: try %d gave %d after %lu ms", tries, c, (unsigned long)tk); thd_sleep(2000); }
+    }
     report_sent = c == 200;
     show(report_sent ? C_OK : C_BAD, report_sent ? "report on the box's page (Dreamcast test reports)" : "report could not be sent to the box (HTTP %d)", c);
 }
@@ -982,8 +1172,8 @@ static void show_qr(void) {
    Each step goes on the screen before it starts (a hang shows the step), and every change from one
    mode to the next is counted: works / fails and the slowest time. The cable decides the mode from
    what the Dreamcast does on the port (spi_slave.c) and follows its serial speed (baud_model.h). */
-enum { SW_SER115, SW_SER57, SW_SER230, SW_SD, SW_W55, SW_N };
-static const char *sw_name[SW_N] = { "serial 115200", "serial 57600", "serial 230400", "SD", "W5500" };
+enum { SW_SER115, SW_SER57, SW_SER230, SW_SER1M5, SW_SD, SW_W55, SW_N };
+static const char *sw_name[SW_N] = { "serial 115200", "serial 57600", "serial 230400", "serial 1562500", "SD", "W5500" };
 static struct { int ok, bad; uint32_t worst; } sw_t[SW_N][SW_N];
 static bool sw_serial(int baud, uint32_t *took) {
     char got[96];
@@ -1012,7 +1202,8 @@ static void switch_test(void) {
     if (loaded_serial()) { result("switch", 'S', "started through dcload-serial: the serial port is taken"); return; }
     /* one round: every change at least once, serial speeds between SD uses */
     static const int round[] = { SW_SER115, SW_SD, SW_SER115, SW_W55, SW_SER115, SW_W55, SW_SD, SW_SER57, SW_SD,
-                                 SW_SER230, SW_SD, SW_SER115, SW_W55, SW_SD, SW_SER57, SW_SER230, SW_SER115 };
+                                 SW_SER230, SW_SD, SW_SER115, SW_W55, SW_SD, SW_SER57, SW_SER230, SW_SER1M5, SW_SD,
+                                 SW_SER1M5, SW_W55, SW_SER1M5, SW_SER115 };
     const int rounds = 5, nst = (int)(sizeof round / sizeof round[0]);
     memset(sw_t, 0, sizeof sw_t);
     show(C_DIM, "switching: %d rounds of %d steps (a hang shows the step)", rounds, nst);
@@ -1028,6 +1219,7 @@ static void switch_test(void) {
             case SW_SER115: ok = sw_serial(115200, &took); break;
             case SW_SER57:  ok = sw_serial(57600, &took); break;
             case SW_SER230: ok = sw_serial(230400, &took); break;
+            case SW_SER1M5: ok = sw_serial(1562500, &took); break;
             case SW_SD:     ok = sw_sd(&took); break;
             default:        ok = sw_w5500(&took); break;
             }
@@ -1078,18 +1270,22 @@ int main(int argc, char **argv) {
     show(C_TXT, " Down  switching: serial, SD, W5500 and speeds");
     show(C_TXT, " X  Dreamcast modem -> USB modem on the box");
     show(C_TXT, " Y  broadband adapter -> the box's wired port");
+    show(C_TXT, " Left  speed: serial at every rate, W5500, modem, BBA");
     show(C_DIM, " Start  back to the Dreamcast menu.");
     show(C_DIM, " After a test, Start comes back here for the next one.");
     if (run > 1) show(C_DIM, " (run %d: if a test misbehaves now, reset the Dreamcast and try it first)", run);
     if (loaded_serial()) show(C_WARN, "loaded through dcload-serial: serial, W5500 and SD need a disc/SD start");
-    uint32_t b = wait_button(CONT_A | CONT_B | CONT_X | CONT_Y | CONT_DPAD_UP | CONT_DPAD_DOWN | CONT_START);
+    uint32_t b = wait_button(CONT_A | CONT_B | CONT_X | CONT_Y | CONT_DPAD_UP | CONT_DPAD_DOWN | CONT_DPAD_LEFT | CONT_START);
     if (b & CONT_START) arch_menu();                  /* the Dreamcast's own menu (returning from main left some loaders on a black screen) */
     path_name = b & CONT_A ? "serial" : b & CONT_B ? "w5500" : b & CONT_X ? "modem" : b & CONT_Y ? "bba"
-              : b & CONT_DPAD_UP ? "sd" : "switch";
+              : b & CONT_DPAD_UP ? "sd" : b & CONT_DPAD_LEFT ? "speed" : "switch";
     rep_init(&rep, DCC_BUILD, path_name);
     show(C_TXT, "testing: %s", path_name);
 
-    if (b & (CONT_DPAD_UP | CONT_DPAD_DOWN)) {
+    sp_left_up = 0;
+    if (b & CONT_DPAD_LEFT) {
+        speed_menu();
+    } else if (b & (CONT_DPAD_UP | CONT_DPAD_DOWN)) {
         /* no network: the report goes on the card (and the QR code) */
         if (b & CONT_DPAD_UP) {
             show(C_TXT, "SD card: which test?");
@@ -1123,7 +1319,19 @@ int main(int argc, char **argv) {
         if (sd_saved) show(C_OK, "report saved: /sd/DCCHECK.TXT");
     } else {
         bool up = b & CONT_A ? path_serial() : b & CONT_B ? path_w5500() : b & CONT_X ? path_modem() : path_bba();
-        if (up) { net_checks(); send_report(path_name); }
+        if (up) {
+            net_checks();
+            if (b & CONT_A) {
+                /* then the Dreamcast's fastest rate: a second call at 1562500 with the line test and the
+                   speed down and up; the report goes out on it (or on a new call at 115200) */
+                ppp_hangup(true); net_shutdown();
+                static const int fast[] = { 1562500 };
+                bool isup = false;
+                ser_speed_ladder(fast, 1, true, &isup);
+                if (!isup) { stag[0] = 0; up = ser_call(115200); }
+            }
+            if (up) send_report(path_name);
+        }
         else result("net", 'S', "the network path did not come up: no network checks, no report on the page");
         if (b & (CONT_A | CONT_X)) ppp_hangup(b & CONT_A);
     }
@@ -1137,9 +1345,10 @@ int main(int argc, char **argv) {
         if (qr_view) show_qr(); else { vid_clear(0, 0, 0); redraw(); }
     }
     /* everything this path started goes down again, so the next run starts as after a reset */
+    if (sp_left_up & (SP_SER | SP_MDM)) ppp_hangup(sp_left_up & SP_SER);
     net_shutdown();
-    if (b & CONT_B) w5500_off();
-    if (b & CONT_Y) bba_shutdown();
+    if ((b & CONT_B) || (sp_left_up & SP_W55)) w5500_off();
+    if ((b & CONT_Y) || (sp_left_up & SP_BBA)) bba_shutdown();
     memset(box_ip, 0, sizeof box_ip);
     }
     return 0;
