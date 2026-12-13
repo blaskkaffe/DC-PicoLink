@@ -19,6 +19,7 @@
 #include "freertos/task.h"
 #include "freertos/idf_additions.h"
 #include "esp_memory_utils.h"
+#include "esp_cpu.h"
 #include "esp_system.h"
 #include "esp_attr.h"
 #include "esp_app_desc.h"
@@ -108,6 +109,7 @@ int https_req(const char *url, http_event_handle_cb ev, int timeout_ms, const ch
                                    .crt_bundle_attach = esp_crt_bundle_attach, .buffer_size = 1024,
                                    .buffer_size_tx = 2048,     /* GitHub's download redirects carry long URLs */
                                    .method = post ? HTTP_METHOD_POST : HTTP_METHOD_GET };
+    if (!tcp_ok_here("https")) { if (er) *er = ESP_ERR_INVALID_STATE; return -1; }
     tls_lock();
     esp_http_client_handle_t h = esp_http_client_init(&c);
     esp_err_t e = ESP_ERR_NO_MEM;
@@ -140,6 +142,14 @@ void *ext_alloc(size_t n) {
 bool task_ext(TaskFunction_t fn, const char *name, uint32_t stack, void *arg, UBaseType_t prio, TaskHandle_t *h) {
     if (xTaskCreateWithCaps(fn, name, stack, arg, prio, h, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS) return true;
     return xTaskCreate(fn, name, stack, arg, prio, h) == pdPASS;
+}
+/* lwIP asserts (tcp_isn) when a TCP connection is opened from a task whose stack is in PSRAM,
+   and the box restarts (0.5.0.6 at start: the port forwarding task). Every TCP connect asks here
+   first: a mistake becomes a status line instead of a crash. */
+bool tcp_ok_here(const char *who) {
+    if (!esp_ptr_external_ram(esp_cpu_get_sp())) return true;
+    say_line("bug: %s opens a TCP connection from a task with its stack in PSRAM; skipped (send this line)", who);
+    return false;
 }
 void task_ext_end(void) {
     if (esp_ptr_external_ram(pxTaskGetStackStart(NULL))) vTaskDeleteWithCaps(NULL);

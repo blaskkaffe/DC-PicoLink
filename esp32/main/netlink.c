@@ -71,6 +71,7 @@ static bool resolve(const char *host, uint32_t *ip) {
 }
 
 static int tcp_connect(uint32_t ip, uint16_t port, int timeout_s) {
+    if (!tcp_ok_here("Netlink")) return -1;
     int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) return -1;
     struct timeval tv = { .tv_sec = timeout_s };
@@ -567,5 +568,6 @@ static void cfg_task(void *arg) {
 
 void netlink_start(void) {
     nl_servers_defaults(&servers);
-    task_ext(cfg_task, "nl_cfg", 6144, NULL, 3, NULL);
+    /* internal stack: it opens TCP connections (lwIP asserts in tcp_isn otherwise) */
+    xTaskCreate(cfg_task, "nl_cfg", 6144, NULL, 3, NULL);
 }

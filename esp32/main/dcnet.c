@@ -124,6 +124,7 @@ static uint32_t best_ap(void) {
 }
 
 static int connect_to(uint32_t ip, uint16_t port) {
+    if (!tcp_ok_here("DCNet")) return -1;
     int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) return -1;
     struct timeval tv = { .tv_sec = 8 };
@@ -221,5 +222,6 @@ void dcnet_start(void) {
     if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "dcnet", &v); nvs_get_u8(h, "dcnet_pre", &pre); nvs_close(h); }
     if (v <= DCNET_ALWAYS) mode = v;
     star69 = pre == 255 ? v != DCNET_OFF : pre != 0;
-    task_ext(task, "dcnet", 3584, NULL, 6, &task_h);
+    /* internal stack: it opens TCP connections (lwIP asserts in tcp_isn otherwise) */
+    xTaskCreate(task, "dcnet", 3584, NULL, 6, &task_h);
 }
