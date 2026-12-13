@@ -44,7 +44,28 @@
 #define W5_PUSH(b) (SPI_PIO->txf[SPI_SM] = (uint32_t)(b) << 24)
 static void w5_fast_reset(void);
 #define W5_RESET() w5_fast_reset()
+/* A command written to Sn_CR waits (bit 16 set, socket << 8 | command): KallistiOS reads Sn_CR back
+   ~0.6 us after writing it, and RECV's checks and the register refresh ran in that gap, so its
+   answer came late (0.5.0.7, Quake III over the W5500: all 8 recorded late reads). It runs right
+   after the next frame's answer when that frame reads Sn_CR (which always reads 0), before its
+   candidate answers otherwise, and in the bookkeeping when the bus goes idle. */
+static uint32_t w5_pend;
+/* only SEND and RECV wait: they change no buffer contents and no mask, so the candidate answers
+   of the next frame stay right; OPEN, CLOSE and the rest run at once (rare, and OPEN sets the masks) */
+static void w5_cmd_in(int s, uint8_t v);
+#define W5_CMD(s, v) w5_cmd_in((s), (v))
 #include "w5500_model.h"
+static void __attribute__((noinline)) w5_run_pend_now(void) {    /* out of line: the hot paths only test */
+    uint32_t p = w5_pend;
+    w5_pend = 0;
+    w5_command((int)(p >> 8 & 7), (uint8_t)p);
+}
+static inline __attribute__((always_inline)) void w5_run_pend(void) { if (w5_pend) w5_run_pend_now(); }
+static void __attribute__((noinline)) w5_cmd_in(int s, uint8_t v) {
+    if ((v == 0x20 || v == 0x40) && !w5_pend) { w5_pend = 0x10000u | (uint32_t)s << 8 | v; return; }
+    w5_run_pend();                                   /* a second command: the first runs first */
+    w5_command(s, v);
+}
 static void w5_map_init(void);
 
 /* MR.RST: the DC reads MR back in the very next frame, ~3 us later, so the
@@ -54,6 +75,7 @@ static void w5_map_init(void);
 static uint32_t w5_reset_img[W5_REG_BYTES / 4];
 static int w5_reset_dma;
 static void w5_fast_reset(void) {
+    w5_pend = 0;
     dma_channel_set_write_addr(w5_reset_dma, w5.common, false);
     dma_channel_transfer_from_buffer_now(w5_reset_dma, w5_reset_img, W5_REG_BYTES / 4);
     w5.sock_open = 0;
@@ -309,6 +331,9 @@ static void enter_spi(void) {
     w5_refresh();
 #if DC_DIAG
     spi_stats.cap_n = 0; spi_stats.cap_common = 0; spi_stats.late_n = 0; spi_stats.cap_seq++;
+#if DC_DIAG
+    memset((void *)spi_stats.late_by, 0, sizeof spi_stats.late_by); spi_stats.late_other = 0;
+#endif
 #endif
     dc_mode = MODE_W5500;
 }
@@ -443,6 +468,7 @@ static inline __attribute__((always_inline)) void w5_addr_dbg(uint32_t t, uint32
 
 static inline __attribute__((always_inline)) void w5_addr_word(uint32_t v) {
     uint32_t a = v & 0xFFFF;
+    if (w5_pend && (a & 63) != W5S_CR) w5_run_pend();   /* its answer may depend on the command */
     w5_cand4(a);                                     /* first: the answer depends on it */
 #if DC_DIAG
     w5_addr_dbg(cyc_now(), rx_level(), 1);           /* via the main loop */
@@ -468,6 +494,7 @@ static inline __attribute__((always_inline)) void w5_bsb_done(uint32_t bsb, uint
     (void)m;
 #endif
     cap_words = 2;
+    w5_run_pend();                                   /* the Sn_CR read-back is answered: now the command */
 }
 
 /* The control word is pushed one PIO instruction before byte 0 is pulled: if it
@@ -549,22 +576,33 @@ static void sd_restart(void) {
    and the SD shifter realign run later from the main loop (w5_book), when no
    header is coming in. */
 
+#if DC_DIAG
+/* a late read, after its frame: kept out of line so the marker stays short */
+static void __attribute__((noinline)) w5_note_late(void) {
+    uint32_t i = spi_stats.late_n;
+    if (i < 8) {
+        spi_stats.late_dbg[i].addr = w5.addr0; spi_stats.late_dbg[i].bsb = w5.bsb;
+        spi_stats.late_dbg[i].path = (uint8_t)dbg_path; spi_stats.late_dbg[i].waiting = (uint8_t)dbg_lvl;
+        spi_stats.late_dbg[i].cyc = (uint16_t)(dbg_cyc > 65535 ? 65535 : dbg_cyc);
+        spi_stats.late_dbg[i].since = dbg_since;
+        spi_stats.late_dbg[i].passes = (uint8_t)(dbg_p > 255 ? 255 : dbg_p);
+        spi_stats.late_dbg[i].booked = (uint8_t)(dbg_b > 255 ? 255 : dbg_b);
+        spi_stats.late_n = i + 1;
+    }
+    /* every late read by register (the first 8 above were all Sn_CR in 0.5.0.7, the ~100
+       others unknown): a short search, and only for a late frame */
+    uint32_t k = 0, key = (uint32_t)w5.addr0 | (uint32_t)w5.bsb << 16;
+    while (k < 8 && spi_stats.late_by[k].n && spi_stats.late_by[k].key != key) k++;
+    if (k < 8) { spi_stats.late_by[k].key = key; spi_stats.late_by[k].n++; if (dbg_b) spi_stats.late_by[k].booked++; }
+    else spi_stats.late_other++;
+}
+#endif
+
 static inline __attribute__((always_inline)) void w5_mark(bool aborted) {
     w5_tx_flush();
     uint32_t late = w5_late && w5.phase >= W5P_CTL && !w5.write;   /* late writes are harmless */
 #if DC_DIAG
-    if (late) {
-        uint32_t i = spi_stats.late_n;
-        if (i < 8) {
-            spi_stats.late_dbg[i].addr = w5.addr0; spi_stats.late_dbg[i].bsb = w5.bsb;
-            spi_stats.late_dbg[i].path = (uint8_t)dbg_path; spi_stats.late_dbg[i].waiting = (uint8_t)dbg_lvl;
-            spi_stats.late_dbg[i].cyc = (uint16_t)(dbg_cyc > 65535 ? 65535 : dbg_cyc);
-            spi_stats.late_dbg[i].since = dbg_since;
-            spi_stats.late_dbg[i].passes = (uint8_t)(dbg_p > 255 ? 255 : dbg_p);
-            spi_stats.late_dbg[i].booked = (uint8_t)(dbg_b > 255 ? 255 : dbg_b);
-            spi_stats.late_n = i + 1;
-        }
-    }
+    if (late) w5_note_late();
 #endif
     w5_late = false;
     uint32_t t = timer_hw->timerawl;
@@ -599,6 +637,7 @@ static void w5_book(void) {
 #if DC_DIAG
     dbg_booked++;
 #endif
+    w5_run_pend();                                   /* a command nobody read back yet: the bus is idle now */
     if (book_t == book_h) {
         if (!book_refresh) return;
         book_refresh = false;
@@ -612,7 +651,10 @@ static void w5_book(void) {
         }
         /* The SD shifter only listens in W5500 mode; realign it to the frame
            (only while CS is high, or it would start mid-byte). */
-        if (!dma_channel_is_busy(sd_dma) && cs_high()) {
+        /* Not while a game is online (sd_locked: no SD detection then anyway): the restart costs
+           a few hundred cycles, and a frame starting meanwhile was answered late (0.5.0.7: ~100
+           late reads in a Quake III match, 3 of them wrong RX pointers that dropped frames). */
+        if (!sd_locked && !dma_channel_is_busy(sd_dma) && cs_high()) {
             hw_clear_bits(&SD_PIO->ctrl, 1u << sd_sm);
             hw_xor_bits(&SD_PIO->sm[sd_sm].shiftctrl, PIO_SM0_SHIFTCTRL_FJOIN_RX_BITS);   /* clears both FIFOs */
             hw_xor_bits(&SD_PIO->sm[sd_sm].shiftctrl, PIO_SM0_SHIFTCTRL_FJOIN_RX_BITS);
@@ -710,6 +752,7 @@ static bool __attribute__((noinline)) w5_header(void) {
         uint32_t v = SPI_PIO->rxf[SPI_SM];
         if (v == W5_MARK) { frame_end(false); return true; }
         a = v & 0xFFFF;
+        if (w5_pend && (a & 63) != W5S_CR) w5_run_pend();   /* rare: a frame after Sn_CR that is not its read-back */
         w5_cand4(a);                                  /* the only work before the answer */
 #if DC_DIAG
         t_addr = cyc_now(); lvl = rx_level();         /* two loads; the stores wait */

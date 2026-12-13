@@ -512,3 +512,23 @@ a mistake gives a status line instead of a crash.
 * Auto-baud: a candidate at half the wire rate with 4 or more framing errors since it began follows
   after 2 agreeing windows instead of 3 (dccheck's 57600 step took 6-9 tries).
 * memory: a status line within a second of each new low (PSRAM below 256 KB, internal below 48 KB).
+
+## 2026-12-13: W5500 late reads in Quake 3 (cable)
+
+* Quake 3 over the W5500 had a worse lagometer than over serial with the same packet timing from
+  the box. The cable counted 107 late reads in the match and 3 RX resyncs (RX_RD beyond the data
+  or inside a frame: frames dropped). The first 8 late reads were all Sn_CR (0001 bsb1) right after
+  the Dreamcast wrote a command there: KallistiOS's exec_cmd writes CR and reads it back at once,
+  and the cable ran SEND/RECV (copy, pointer and RSR work) in the ~0.6 us between, so the read's
+  first byte missed its clock.
+* Fix: SEND and RECV are kept pending (w5_pend) and run after the next frame's answer has gone
+  out, or before any frame that is not Sn_CR, or in the bookkeeping. The Sn_CR read-back answers 0
+  either way, and every other register sees the command done. The header path gained one load and
+  branch before the answer (compared with objdump); OPEN/CLOSE and the rest still run at once.
+* The SD shifter realign in the bookkeeping now waits while the W5500 socket is open (sd_locked),
+  so it can not start as a header comes in.
+* Diagnostics: the late-read count is kept per register (8 slots, after the frame, out of line),
+  printed as "late reads by register" so the next log says which reads are still late.
+* tests/test_w5500_defer.c: KallistiOS's receive and send loops with random arrivals give the
+  Dreamcast the same bytes with the command deferred as with it run at once; running it only at
+  the bookkeeping fails (bad RX_RD).

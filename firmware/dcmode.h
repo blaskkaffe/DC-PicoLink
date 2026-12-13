@@ -93,6 +93,9 @@ typedef struct {
     volatile uint32_t cap_common;       /* common-block frames this session */
     volatile uint32_t late_n;           /* late reads recorded below (first 8 per session) */
     struct { uint16_t addr, cyc; uint8_t bsb, path, waiting, passes, booked; uint32_t since; } late_dbg[8];
+    /* every late read by register (addr | bsb << 16), how many had bookkeeping steps before them */
+    struct { uint32_t key; uint16_t n, booked; } late_by[8];
+    volatile uint32_t late_other;       /* late reads of a 9th or later register */
     /* path 0: CPU was waiting in the header loop; 1: address word taken by the main
        loop (CPU was busy when the frame began). since: CPU cycles from the previous
        frame end to reading the address word; passes/booked: main-loop housekeeping

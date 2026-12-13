@@ -990,6 +990,21 @@ static void spi_report(void) {
                    (unsigned long)spi_stats.late_dbg[i].since, spi_stats.late_dbg[i].passes, spi_stats.late_dbg[i].booked);
         late_shown = spi_stats.late_n;
     }
+    static uint32_t by_shown;
+    uint32_t by_sum = spi_stats.late_other;
+    for (int k = 0; k < 8; k++) by_sum += spi_stats.late_by[k].n;
+    if (by_sum != by_shown) {
+        by_shown = by_sum;
+        static const char *const blk[4] = { "common", "socket0", "TX buffer", "RX buffer" };
+        char t[220]; int n = snprintf(t, sizeof t, "late reads by register:");
+        for (int k = 0; k < 8 && spi_stats.late_by[k].n && n < (int)sizeof t - 40; k++) {
+            uint32_t key = spi_stats.late_by[k].key, b = key >> 16;
+            n += snprintf(t + n, sizeof t - (size_t)n, " %04lx %s x%u (%u after bookkeeping);", (unsigned long)(key & 0xFFFF),
+                          b < 4 ? blk[b] : "other", spi_stats.late_by[k].n, spi_stats.late_by[k].booked);
+        }
+        if (spi_stats.late_other && n < (int)sizeof t - 24) snprintf(t + n, sizeof t - (size_t)n, " others x%lu", (unsigned long)spi_stats.late_other);
+        status("%s", t);
+    }
 #endif
     if (net_out || net_in)
         status("w5500: USB network %s; frames to Pi %lu, from Pi %lu (dropped while socket closed/not W5500: %lu, buffer-full waits %lu)",

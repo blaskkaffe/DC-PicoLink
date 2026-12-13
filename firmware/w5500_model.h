@@ -27,6 +27,11 @@
 #ifndef W5_RESET
 #define W5_RESET() w5_reset()
 #endif
+/* A write to Sn_CR. The cable defers the command (spi_slave.c): KallistiOS reads Sn_CR back in the
+   very next frame, ~0.6 us later, and running RECV or SEND there made that answer late. */
+#ifndef W5_CMD
+#define W5_CMD(s, v) w5_command((s), (v))
+#endif
 /* VERSIONR as put on the wire. Diagnostic builds change it to find out where
    the Dreamcast samples MISO (one bit early or late turns 0x04 into 0x08/0x02). */
 #ifndef W5_VERSIONR_VALUE
@@ -264,7 +269,7 @@ static inline W5_FAST void w5_write(uint8_t bsb, uint16_t a, uint8_t v) {
         uint8_t *r = w5.sreg[s];
         a &= 0x3F;
         switch (a) {
-        case W5S_CR:  w5_command(s, v); return;          /* reads back 0 */
+        case W5S_CR:  W5_CMD(s, v); return;              /* reads back 0 */
         case W5S_IR:  r[a] &= (uint8_t)~v; return;       /* write-1-to-clear */
         case W5S_SR:
         case W5S_TX_FSR: case W5S_TX_FSR + 1:
