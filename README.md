@@ -46,9 +46,10 @@ the extras (SD card slot, USB modem, wired Ethernet: a W5500 module or a USB Eth
 
 | | Status |
 |---|---|
-| Online over the serial port (Wi-Fi, DNS, VPN, DCNow!) | ✅ tried with a Dreamcast: Quake III Arena, Unreal Tournament, Alien Front Online |
+| Online over the serial port (Wi-Fi, DNS, VPN, DCNow!) | ✅ tried with a Dreamcast: Quake III Arena, Unreal Tournament, Alien Front Online. Serial calls are clean at every speed up to 781250 baud; at the Dreamcast's fastest, 1562500, some data towards the Dreamcast is still lost |
 | Online with the Dreamcast's modem (USB modem in the box) | 🟡 connects (4x4 Evolution reaches its server); more games being tested |
-| W5500 network, SD card, updates from the page | 🟡 working in tests, still being checked |
+| W5500 network | 🟡 works (Quake III online, ~600 KB/s at most); a few percent of packets towards the Dreamcast are still lost, being worked on |
+| SD card, updates from the page | 🟡 working in tests, still being checked |
 | Broadband Adapter, wired ports (W5500 module, USB Ethernet adapter), DCNet, Netlink, save backups | ⚪ written, not tried on hardware yet |
 
 The full list, game by game: [docs/STATUS.md](docs/STATUS.md).
@@ -60,6 +61,10 @@ The full list, game by game: [docs/STATUS.md](docs/STATUS.md).
    the cable alone (with a DreamPi or computer), the box alone, or both stacked.
 2. **Download the firmware** from the [releases page](https://github.com/blaskkaffe/DC-PicoLink/releases)
    and put it on the boards (the guide shows how; you only need a USB cable the first time).
+   Two files: `dc-picolink-<version>-rp2040.uf2` for the cable and `dc-picolink-<version>-esp32.bin`
+   for the box. The newest test build (every change, not yet a release) is on the
+   [ci-binaries](https://github.com/blaskkaffe/DC-PicoLink/tree/ci-binaries) branch; the page's
+   update can use it too.
 3. **Connect to the box's own Wi-Fi** (`DC-PicoLink-XXXX`), open the page and enter your home Wi-Fi.
 4. **Set up the Dreamcast** like for a DreamPi: any user name and password, phone number
    `111-1111`. Then start a game and go online.
@@ -70,6 +75,18 @@ The colour shows how the Dreamcast is connected: **orange** modem, **green** ser
 **blue** W5500, **magenta** Broadband Adapter. Slow blinking means connecting, steady means
 online, dim white "breathing" means ready. **Red flashes** mean a problem; the number of flashes
 tells which one (see the [guide](docs/GUIDE.md#what-the-lights-mean)).
+
+## Testing it from the Dreamcast
+
+**dccheck** ([tools/dccheck](tools/dccheck/README.md)) is a Dreamcast program that tests the cable
+and the box by itself, no computer needed: the serial port at every speed up to 1562500 baud, the
+W5500, the modem, the Broadband Adapter, the SD card, switching between them, and how fast each way
+is in both directions. Get `dccheck-<version>.cdi` from ci-binaries (`dctest/`); once it runs, it
+updates itself through the box. Each test sends its report to the box's page.
+
+For hands-free testing, press **Automatic test run** on the page and start dccheck (an SD loader
+that boots it on its own makes it fully hands-free): it runs the test plan from the newest build,
+starts a new session log, and the page says when the results are ready to download.
 
 ## When something doesn't work
 
