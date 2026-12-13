@@ -571,3 +571,21 @@ a mistake gives a status line instead of a crash.
   20 ms ("the slowest main-loop step ... took X ms (step)"), to find the pause.
 * With the Sn_CR fix (0.5.0.9) late reads fell from 107 in a Quake match to 1-9 per dccheck run,
   all Sn_TX_FSR/Sn_RX_RSR safe double reads (0020, 0026) ~2700 cycles after the previous frame.
+
+## 2026-12-13: an automatic test run; serial up to 781250 clean, 1562500 loses toward the Dreamcast
+
+* Session 6 (0.5.0.10): serial calls at 115200, 230400, 520833 and 781250 carry the line test and
+  the speed down and up without loss (0-1 datagrams in a few runs). At 1562500 the Dreamcast's sends
+  arrive (speed.up 129 KB/s without loss) but 13-15 % of what goes to it is lost at every rate
+  offered, even at 71 KB/s: bytes lost in the Dreamcast's receiver (KallistiOS's SCIF at 8-byte
+  trigger leaves ~51 us to empty the FIFO), not the line's speed. Still open.
+* The box answered a repeated "DCUPEND" (its first answer lost at 1562500) with zeros: the counts
+  now stay until the next test, and the line is said once.
+* The box cut every Dreamcast report at ~5.5 KB (DCLOG_MAX 6144): a speed run's report was cut
+  short. Reports may now be 24 KB (PSRAM), 10 of them kept.
+* W5500 after the bigger link queue: udp.burst 48/48 and 47/48; the box drops frames only in the
+  overloaded top steps. speed.down still loses 4-16 % in the low steps with nothing dropped in the
+  box or the cable: the next place to look is the Dreamcast's side (KallistiOS's receive).
+* The owner asked for hands-free testing: dccheck's automatic test run (README), the box's
+  /api/testplan (dcprog.c) and a page button. The plan is tools/dccheck/testplan.txt, so the next
+  run's steps are chosen with the code that needs them.

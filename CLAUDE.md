@@ -41,6 +41,7 @@ Cross-repo plan, vocabulary, decisions and licenses of the DC- family: `docs/uni
 - esp_http_client returns ESP_OK for a body cut short: compare with Content-Length.
 - The web server has one task: anything slow for the Dreamcast (the page over serial, dccheck.bin) goes through web_async (web.c's worker), or the phone's page loses the box.
 - Port numbers of the box's own servers: http 80/32768, DCNow! 1998/32769, https 443/32770 (ctrl ports must differ or httpd_start fails with ESP_FAIL), dccheck's line test and speed tests UDP 32771 (burst.c: DCBURST, DCSPEED, DCUP; answers only the Dreamcast's addresses; paced on esp_timer, never on the 10 ms tick), the box's uplink speed /api/speedtest (speedtest.c).
+- dccheck's automatic test run reads tools/dccheck/testplan.txt (via CI's ci-binaries and the box's /api/testplan): put the steps a change needs there, so the owner can run them hands-free; keep steps that need a person (sd shared) out of it.
 - dccheck judges the link with what games depend on: UDP/ICMP through the line (udp.burst). KallistiOS's TCP is no game's stack (its FIN handling acks out of order): tcp.* results there are information unless the request itself fails.
 
 - Session log in flash (sesslog_model.h, main.c): partition subtype 0x40 (found by subtype, the label differs on older boxes); during `dc_session_busy()` at most 1 KB of writes a second and one sector erase every 30 s; "New session" erases only outside a session. tests/test_sesslog.c (power cuts) must pass.

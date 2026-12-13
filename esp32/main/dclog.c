@@ -13,10 +13,11 @@
 #include "esp_timer.h"
 #include "esp_app_desc.h"
 #include "esp_http_server.h"
+#include "esp_heap_caps.h"
 #include "app.h"
 
-#define DCLOG_SECS 6
-#define DCLOG_MAX  6144
+#define DCLOG_SECS 10                  /* serial, w5500, modem, bba, speed, sd, switch, auto ... */
+#define DCLOG_MAX  24576               /* a speed run's report is ~15 KB: 6 KB cut it short (2026-12-13); PSRAM */
 
 static struct { char sec[12]; char *txt; size_t n; } rep[DCLOG_SECS];
 static SemaphoreHandle_t lk;
@@ -35,7 +36,7 @@ esp_err_t dclog_post(httpd_req_t *r) {
         return ESP_FAIL;
     }
     size_t len = r->content_len < DCLOG_MAX - 600 ? r->content_len : DCLOG_MAX - 600;
-    char *t = malloc(DCLOG_MAX);
+    char *t = ext_alloc(DCLOG_MAX);
     if (!t) { httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "memory"); return ESP_FAIL; }
     char ci[512]; size_t cn = link_cable_info(ci, sizeof ci);
     const char *cv = strstr(ci, "hello.version ");
@@ -68,11 +69,12 @@ esp_err_t dclog_post(httpd_req_t *r) {
     for (int i = 0; i < DCLOG_SECS && slot < 0; i++) if (!rep[i].txt) slot = i;
     if (slot < 0) slot = 0;
     free(rep[slot].txt);
-    char *shrunk = realloc(t, n + 1);
+    char *shrunk = heap_caps_realloc(t, n + 1, MALLOC_CAP_SPIRAM);
     rep[slot].txt = shrunk ? shrunk : t; rep[slot].n = n;
     strlcpy(rep[slot].sec, sec, sizeof rep[slot].sec);
     xSemaphoreGive(lk);
     say_line("Dreamcast test report (%s) received: %s", sec, rl[0] ? rl + 7 : "no result line");
+    if (!strcmp(sec, "auto")) testplan_done(rl[0] ? rl + 7 : "no result line");   /* dcprog.c: the automatic run's summary */
     xSemaphoreTake(lk, portMAX_DELAY);                  /* the whole report into the session file */
     if (rep[slot].txt) { session_put("---- dccheck report ----\n", 25); session_put(rep[slot].txt, rep[slot].n); session_put("---- end of report ----\n", 25); }
     xSemaphoreGive(lk);

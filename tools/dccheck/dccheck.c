@@ -437,6 +437,7 @@ static const char *nm(const char *base) {
 static int ser_bps = 115200;                     /* the serial line's rate in this call (the SCIF's real rate) */
 static void set_box_ip(void);
 static void send_report(const char *sec);
+static void plan_fetch(struct in_addr box); static bool plan_armed;
 static int http_get_buf(struct in_addr ip, const char *path, uint8_t *buf, size_t cap, size_t *len, int tmo_ms, bool prog);
 /* dccheck's line test (box: burst.c, UDP 32771): 48 datagrams of 1024 bytes from the box, paced to
    the line. Games use their own network code, not KallistiOS's TCP (whose FIN handling made page
@@ -934,7 +935,7 @@ static void ser_speed_summary(int best, int top) {
 enum { SP_SER = 1, SP_W55 = 2, SP_MDM = 4, SP_BBA = 8 };
 static unsigned sp_left_up;                        /* the way still up after the speed menu (for the end of the run) */
 static bool path_w5500(void); static bool path_bba(void); static bool path_modem(void); static void w5500_off(void);
-static void speed_menu(void) {
+static unsigned speed_ask(void) {
     show(C_TXT, "Speed: which way?");
     show(C_TXT, " A  serial cable: a call at each rate up to 1562500");
     show(C_TXT, " B  W5500 over the cable");
@@ -942,7 +943,9 @@ static void speed_menu(void) {
     show(C_TXT, " Y  broadband adapter -> the box's wired port");
     show(C_TXT, " Start  all of them in a row");
     uint32_t k = wait_button(CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START);
-    unsigned what = k & CONT_A ? SP_SER : k & CONT_B ? SP_W55 : k & CONT_X ? SP_MDM : k & CONT_Y ? SP_BBA : SP_SER | SP_W55 | SP_MDM | SP_BBA;
+    return k & CONT_A ? SP_SER : k & CONT_B ? SP_W55 : k & CONT_X ? SP_MDM : k & CONT_Y ? SP_BBA : SP_SER | SP_W55 | SP_MDM | SP_BBA;
+}
+static void speed_run(unsigned what) {
     bool all = (what & (what - 1)) != 0;
     rep_log(&rep, "speed test: %s", all ? "all" : what == SP_SER ? "serial" : what == SP_W55 ? "w5500" : what == SP_MDM ? "modem" : "bba");
     unsigned up = 0;                                /* the way up now */
@@ -1097,6 +1100,7 @@ static void self_update(void) {
     netif_t *n;
     if (net_init(0) != 0 || !(n = net_default_dev) || !n->ip_addr[0]) { show(C_DIM, "no address from the box: staying with this dccheck"); goto down; }
     struct in_addr box; memcpy(&box.s_addr, n->gateway, 4);
+    plan_fetch(box);                                     /* the automatic test run's plan, and whether it is armed */
     char t[200]; size_t len = 0;
     int c = http_get_buf(box, "/api/dccheck", (uint8_t *)t, sizeof t - 1, &len, 30000, false);
     t[len] = 0;
@@ -1108,8 +1112,11 @@ static void self_update(void) {
     }
     if (!strcmp(ver, DCC_BUILD)) { show(C_OK, "this is the newest dccheck (%s)", ver); goto down; }
     show(C_WARN, "dccheck %s is the newest test build (this is %s)", ver, DCC_BUILD);
-    show(C_TXT, " A  download and start it     B  keep this one");
-    if (!(wait_button(CONT_A | CONT_B) & CONT_A)) goto down;
+    if (plan_armed) show(C_TXT, "the automatic test run is armed: taking it");
+    else {
+        show(C_TXT, " A  download and start it     B  keep this one");
+        if (!(wait_button(CONT_A | CONT_B) & CONT_A)) goto down;
+    }
     const size_t cap = 2u * 1024u * 1024u;
     img = memalign(32, cap);
     if (!img) { show(C_BAD, "no memory for the download"); goto down; }
@@ -1198,13 +1205,14 @@ static bool sw_w5500(uint32_t *took) {
     *took = (uint32_t)(ms() - t0);
     return ok;
 }
-static void switch_test(void) {
+static void switch_test(int rounds) {
     if (loaded_serial()) { result("switch", 'S', "started through dcload-serial: the serial port is taken"); return; }
     /* one round: every change at least once, serial speeds between SD uses */
     static const int round[] = { SW_SER115, SW_SD, SW_SER115, SW_W55, SW_SER115, SW_W55, SW_SD, SW_SER57, SW_SD,
                                  SW_SER230, SW_SD, SW_SER115, SW_W55, SW_SD, SW_SER57, SW_SER230, SW_SER1M5, SW_SD,
                                  SW_SER1M5, SW_W55, SW_SER1M5, SW_SER115 };
-    const int rounds = 5, nst = (int)(sizeof round / sizeof round[0]);
+    const int nst = (int)(sizeof round / sizeof round[0]);
+    if (rounds < 1) rounds = 5;
     memset(sw_t, 0, sizeof sw_t);
     show(C_DIM, "switching: %d rounds of %d steps (a hang shows the step)", rounds, nst);
     show(C_DIM, " ");
@@ -1245,6 +1253,195 @@ static void switch_test(void) {
         }
 }
 
+/* ---------- one test, from the menu or from the automatic run ----------
+   kind: 'A' serial, 'B' W5500, 'X' modem, 'Y' BBA (sub unused), 'U' SD (sub: SDT_* | SDT_ISP),
+   'D' switching (sub: rounds), 'L' speed (sub: SP_*). Everything it started goes down again at the end,
+   so the next test starts as after a reset. interactive: the QR code and Start at the end. */
+enum { SDT_ISP = 0x100 };
+static bool box_report_w5500(const char *sec);
+static void test_run(char kind, unsigned sub, bool interactive) {
+    path_name = kind == 'A' ? "serial" : kind == 'B' ? "w5500" : kind == 'X' ? "modem" : kind == 'Y' ? "bba"
+              : kind == 'U' ? "sd" : kind == 'L' ? "speed" : "switch";
+    const char *sec = path_name;
+    rep_init(&rep, DCC_BUILD, path_name);
+    report_sent = sd_saved = false;
+    show(C_TXT, "testing: %s", path_name);
+    sp_left_up = 0;
+    bool offline = kind == 'U' || kind == 'D';
+    if (kind == 'L') {
+        speed_run(sub);
+    } else if (kind == 'U') {                     /* no network: the report goes on the card (and the QR code) */
+        unsigned what = sub & SDT_ALL;
+        rep_log(&rep, "sd test:%s%s%s%s", what & SDT_READ ? " read" : "", what & SDT_FILE ? " files" : "", what & SDT_SHARED ? " shared" : "",
+                sub & SDT_ISP ? " isp" : "");
+        if (loaded_serial()) result("sd.init", 'S', "dcload-serial holds the serial port");
+        else if (what) sd_checks(what);
+        else sd_there = true;
+        if (sub & SDT_ISP) {
+            isp_checks();
+            if (sd_there && !loaded_serial()) {
+                static uint8_t b0[512] __attribute__((aligned(32)));
+                mk("starting the card after the flash reads");
+                if (sd_init() != 0) result("sd.after_isp", 'F', "the card did not start again after the flash reads");
+                else if (sd_read_blocks(0, 1, b0) != 0) result("sd.after_isp", 'F', "block 0 could not be read after the flash reads");
+                else result("sd.after_isp", 'P', "block 0 still reads after the flash reads");
+                sd_shutdown();
+            }
+        }
+    } else if (kind == 'D') {
+        sd_there = true;                          /* the switching test uses the card itself */
+        switch_test((int)sub);
+    } else {
+        bool up = kind == 'A' ? path_serial() : kind == 'B' ? path_w5500() : kind == 'X' ? path_modem() : path_bba();
+        if (up) {
+            net_checks();
+            if (kind == 'A') {
+                /* then the Dreamcast's fastest rate: a second call at 1562500 with the line test and the
+                   speed down and up; the report goes out on it (or on a new call at 115200) */
+                ppp_hangup(true); net_shutdown();
+                static const int fast[] = { 1562500 };
+                bool isup = false;
+                ser_speed_ladder(fast, 1, true, &isup);
+                if (!isup) { stag[0] = 0; up = ser_call(115200); }
+            }
+            if (up) send_report(sec);
+        }
+        else result("net", 'S', "the network path did not come up: no network checks, no report on the page");
+        if (kind == 'A' || kind == 'X') ppp_hangup(kind == 'A');
+    }
+    if (offline) {
+        size_t n = rep_full(&rep, full, sizeof full); sd_save_report(full, n);
+        if (sd_saved) show(C_OK, "report saved: /sd/DCCHECK.TXT");
+        if (!interactive) box_report_w5500(sec);   /* the automatic run: to the box too, over the W5500 */
+    }
+    if (interactive) {
+        bool qr_view = true;
+        show_qr();
+        for (;;) {
+            uint32_t k = wait_button(CONT_A | CONT_START);
+            if (k & CONT_START) break;
+            qr_view = !qr_view;
+            if (qr_view) show_qr(); else { vid_clear(0, 0, 0); redraw(); }
+        }
+    }
+    if (sp_left_up & (SP_SER | SP_MDM)) ppp_hangup(sp_left_up & SP_SER);
+    net_shutdown();
+    if (kind == 'B' || (sp_left_up & SP_W55)) w5500_off();
+    if (kind == 'Y' || (sp_left_up & SP_BBA)) bba_shutdown();
+    memset(box_ip, 0, sizeof box_ip);
+}
+
+/* ---------- the automatic test run ----------
+   The plan comes from the box at start (/api/testplan: tools/dccheck/testplan.txt of the newest test
+   build, or the page's own). Armed on the page ("Automatic test run"), dccheck runs it on its own after
+   a 10 s countdown (any button stops it) and takes a newer dccheck without asking first; Right in the
+   menu runs it any time. Each step sends its report as usual; the run ends with a summary (sec "auto")
+   that lists every step and its failed results, and the box says the session is ready. */
+static char plan[4096]; static bool plan_have;
+/* the W5500 up just for a word with the box (start, progress, a report of an offline step) */
+static bool w55_up_quiet(struct in_addr *box) {
+    if (loaded_serial() || w5500_adapter_init(NULL, true) < 0) return false;
+    netif_t *n;
+    if (net_init(0) != 0 || !(n = net_default_dev) || !n->ip_addr[0]) { net_shutdown(); w5500_off(); return false; }
+    memcpy(&box->s_addr, n->gateway, 4);
+    memcpy(box_ip, n->gateway, 4);
+    return true;
+}
+static void w55_down_quiet(void) { net_shutdown(); w5500_off(); memset(box_ip, 0, sizeof box_ip); }
+static void box_post(const char *path) {
+    struct in_addr box;
+    if (!w55_up_quiet(&box)) return;
+    size_t by = 0; uint32_t tk = 0;
+    http(box, "box", "POST", path, "", 0, &by, &tk, 8000);
+    w55_down_quiet();
+}
+static bool box_report_w5500(const char *sec) {
+    struct in_addr box;
+    progress("report: to the box over the W5500...");
+    if (!w55_up_quiet(&box)) { show(C_WARN, "report: no W5500 to send it on (it is on the card / QR code)"); return false; }
+    send_report(sec);
+    w55_down_quiet();
+    return report_sent;
+}
+static void plan_fetch(struct in_addr box) {
+    size_t len = 0;
+    int c = http_get_buf(box, "/api/testplan", (uint8_t *)plan, sizeof plan - 1, &len, 30000, false);
+    plan[c == 200 ? len : 0] = 0;
+    plan_have = c == 200 && !strncmp(plan, "source ", 7);
+    plan_armed = plan_have && strstr(plan, "\nauto 1\n");
+}
+typedef struct { char kind; unsigned sub; char name[24]; } step_t;
+static int plan_parse(step_t *st, int cap) {
+    int n = 0;
+    for (char *l = plan; l && *l && n < cap; ) {
+        char *e = strchr(l, '\n'); if (e) *e = 0;
+        char *h = strchr(l, '#'); if (h) *h = 0;
+        char w1[16] = "", w2[16] = ""; int k = sscanf(l, "%15s %15s", w1, w2);
+        step_t s = { 0, 0, "" };
+        if (k >= 1) {
+            if (!strcmp(w1, "serial")) s.kind = 'A';
+            else if (!strcmp(w1, "w5500")) s.kind = 'B';
+            else if (!strcmp(w1, "modem")) s.kind = 'X';
+            else if (!strcmp(w1, "bba")) s.kind = 'Y';
+            else if (!strcmp(w1, "switch")) { s.kind = 'D'; s.sub = k == 2 ? (unsigned)atoi(w2) : 2; }
+            else if (!strcmp(w1, "wait")) { s.kind = 'W'; s.sub = k == 2 ? (unsigned)atoi(w2) : 10; }
+            else if (!strcmp(w1, "sd")) { s.kind = 'U'; s.sub = !strcmp(w2, "files") ? SDT_FILE : !strcmp(w2, "isp") ? SDT_ISP : SDT_READ; }
+            else if (!strcmp(w1, "speed")) {
+                s.kind = 'L';
+                s.sub = !strcmp(w2, "w5500") ? SP_W55 : !strcmp(w2, "modem") ? SP_MDM : !strcmp(w2, "bba") ? SP_BBA
+                      : !strcmp(w2, "all") ? SP_SER | SP_W55 | SP_MDM | SP_BBA : SP_SER;
+            }
+            if (s.kind) { snprintf(s.name, sizeof s.name, "%s%s%s", w1, k == 2 ? " " : "", k == 2 ? w2 : ""); st[n++] = s; }
+        }
+        if (e) *e = '\n';
+        l = e ? e + 1 : NULL;
+    }
+    return n;
+}
+static void plan_run(void) {
+    static step_t st[40]; static char copy[sizeof plan];
+    memcpy(copy, plan, sizeof copy);
+    int n = plan_parse(st, 40);
+    memcpy(plan, copy, sizeof plan);
+    if (!n) { show(C_BAD, "the test plan has no steps"); return; }
+    static struct { int pass, fail, skip; char failed[64]; } res[40];
+    memset(res, 0, sizeof res);
+    char q[48]; snprintf(q, sizeof q, "/api/testplan?started=%d", n);
+    box_post(q);
+    uint64_t t0 = ms();
+    for (int i = 0; i < n; i++) {
+        memset(con, 0, sizeof con); memset(conc, 0, sizeof conc); vid_clear(0, 0, 0);
+        show(C_TXT, "automatic test run: step %d of %d: %s", i + 1, n, st[i].name);
+        char pq[96], nm[24]; snprintf(nm, sizeof nm, "%s", st[i].name);
+        for (char *c = nm; *c; c++) if (*c == ' ') *c = '+';
+        snprintf(pq, sizeof pq, "/api/testplan?step=%d&of=%d&name=%s", i + 1, n, nm);
+        box_post(pq);
+        if (st[i].kind == 'W') { thd_sleep(st[i].sub * 1000u); continue; }
+        test_run(st[i].kind, st[i].sub, false);
+        res[i].pass = rep.pass; res[i].fail = rep.fail; res[i].skip = rep.skip;
+        int fl = 0;
+        for (int k = 0; k < rep.n; k++) if (rep.r[k].st == 'F' && fl < (int)sizeof res[i].failed - 22)
+            fl += snprintf(res[i].failed + fl, sizeof res[i].failed - (size_t)fl, "%s%s", fl ? " " : "", rep.r[k].name);
+        thd_sleep(1000);
+    }
+    /* the summary: one line a step, the failed results named, so the next plan can be just those */
+    rep_init(&rep, DCC_BUILD, "auto");
+    rep_log(&rep, "automatic test run: %d steps in %lu s", n, (unsigned long)((ms() - t0) / 1000));
+    for (int i = 0; i < n; i++) {
+        char nm[20]; snprintf(nm, sizeof nm, "%d %s", i + 1, st[i].name);
+        if (st[i].kind == 'W') { rep_add(&rep, nm, 'I', "waited %u s", st[i].sub); continue; }
+        rep_add(&rep, nm, res[i].fail ? 'F' : res[i].pass ? 'P' : 'S', "pass=%d fail=%d skip=%d%s%s", res[i].pass, res[i].fail, res[i].skip,
+                res[i].failed[0] ? "; failed: " : "", res[i].failed);
+    }
+    memset(con, 0, sizeof con); memset(conc, 0, sizeof conc); vid_clear(0, 0, 0);
+    show(C_TXT, "automatic test run: done, %d steps", n);
+    box_report_w5500("auto");
+    show(report_sent ? C_OK : C_BAD, report_sent ? "the results are on the box: download the session log on the page"
+                                                 : "the summary did not reach the box: it is on the screen (QR code)");
+    show_qr();
+    wait_button(CONT_START);
+}
+
 int main(int argc, char **argv) {
     (void)argc; (void)argv;
     dbgio_dev_select("null");            /* KOS's own messages must not go out of the serial port (PPP) */
@@ -1256,8 +1453,16 @@ int main(int argc, char **argv) {
         if (d) snprintf(title, sizeof title, "dccheck %.*s (%s) - DC-PicoLink test", (int)(d - b), b, d + 1);
         else snprintf(title, sizeof title, "dccheck %s - DC-PicoLink test", b);
     }
-    self_update();
+    self_update();                        /* also fetches the test plan (plan_fetch) */
     thd_sleep(1500);
+    if (plan_armed) {                     /* armed on the page: hands free after a countdown */
+        bool go = true;
+        for (int s = 10; s > 0 && go; s--) {
+            progress("automatic test run starts in %d s (any button: the menu instead)", s);
+            for (int k = 0; k < 10 && go; k++) { thd_sleep(100); if (buttons() & (CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START)) go = false; }
+        }
+        if (go) plan_run();
+    }
     for (int run = 1; ; run++) {
     memset(con, 0, sizeof con); memset(conc, 0, sizeof conc);
     vid_clear(0, 0, 0);
@@ -1271,85 +1476,34 @@ int main(int argc, char **argv) {
     show(C_TXT, " X  Dreamcast modem -> USB modem on the box");
     show(C_TXT, " Y  broadband adapter -> the box's wired port");
     show(C_TXT, " Left  speed: serial at every rate, W5500, modem, BBA");
+    show(C_TXT, " Right automatic test run: the box's test plan, no buttons");
     show(C_DIM, " Start  back to the Dreamcast menu.");
     show(C_DIM, " After a test, Start comes back here for the next one.");
     if (run > 1) show(C_DIM, " (run %d: if a test misbehaves now, reset the Dreamcast and try it first)", run);
     if (loaded_serial()) show(C_WARN, "loaded through dcload-serial: serial, W5500 and SD need a disc/SD start");
-    uint32_t b = wait_button(CONT_A | CONT_B | CONT_X | CONT_Y | CONT_DPAD_UP | CONT_DPAD_DOWN | CONT_DPAD_LEFT | CONT_START);
+    uint32_t b = wait_button(CONT_A | CONT_B | CONT_X | CONT_Y | CONT_DPAD_UP | CONT_DPAD_DOWN | CONT_DPAD_LEFT | CONT_DPAD_RIGHT | CONT_START);
     if (b & CONT_START) arch_menu();                  /* the Dreamcast's own menu (returning from main left some loaders on a black screen) */
-    path_name = b & CONT_A ? "serial" : b & CONT_B ? "w5500" : b & CONT_X ? "modem" : b & CONT_Y ? "bba"
-              : b & CONT_DPAD_UP ? "sd" : b & CONT_DPAD_LEFT ? "speed" : "switch";
-    rep_init(&rep, DCC_BUILD, path_name);
-    show(C_TXT, "testing: %s", path_name);
-
-    sp_left_up = 0;
-    if (b & CONT_DPAD_LEFT) {
-        speed_menu();
-    } else if (b & (CONT_DPAD_UP | CONT_DPAD_DOWN)) {
-        /* no network: the report goes on the card (and the QR code) */
-        if (b & CONT_DPAD_UP) {
-            show(C_TXT, "SD card: which test?");
-            show(C_TXT, " A  read: start the card, block 0, 1 MB read speed");
-            show(C_TXT, " B  files: FAT, write 256 KB, read it back, delete");
-            show(C_TXT, " X  shared: 60 s of reads while you use the page");
-            show(C_TXT, " Y  ISP settings in the flash, then block 0 again");
-            show(C_TXT, " Start  all of them in a row");
-            uint32_t s2 = wait_button(CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START);
-            unsigned what = s2 & CONT_A ? SDT_READ : s2 & CONT_B ? SDT_FILE : s2 & CONT_X ? SDT_SHARED : s2 & CONT_Y ? 0 : SDT_ALL;
-            rep_log(&rep, "sd test: %s", s2 & CONT_A ? "read" : s2 & CONT_B ? "files" : s2 & CONT_X ? "shared" : s2 & CONT_Y ? "isp" : "all");
-            if (loaded_serial()) result("sd.init", 'S', "dcload-serial holds the serial port");
-            else if (what) sd_checks(what);
-            else sd_there = true;
-            if (!what || what == SDT_ALL) {
-                isp_checks();
-                if (sd_there && !loaded_serial()) {
-                    static uint8_t b0[512] __attribute__((aligned(32)));
-                    mk("starting the card after the flash reads");
-                    if (sd_init() != 0) result("sd.after_isp", 'F', "the card did not start again after the flash reads");
-                    else if (sd_read_blocks(0, 1, b0) != 0) result("sd.after_isp", 'F', "block 0 could not be read after the flash reads");
-                    else result("sd.after_isp", 'P', "block 0 still reads after the flash reads");
-                    sd_shutdown();
-                }
-            }
-        } else {
-            sd_there = true;                      /* the switching test uses the card itself */
-            switch_test();
-        }
-        size_t n = rep_full(&rep, full, sizeof full); sd_save_report(full, n);
-        if (sd_saved) show(C_OK, "report saved: /sd/DCCHECK.TXT");
-    } else {
-        bool up = b & CONT_A ? path_serial() : b & CONT_B ? path_w5500() : b & CONT_X ? path_modem() : path_bba();
-        if (up) {
-            net_checks();
-            if (b & CONT_A) {
-                /* then the Dreamcast's fastest rate: a second call at 1562500 with the line test and the
-                   speed down and up; the report goes out on it (or on a new call at 115200) */
-                ppp_hangup(true); net_shutdown();
-                static const int fast[] = { 1562500 };
-                bool isup = false;
-                ser_speed_ladder(fast, 1, true, &isup);
-                if (!isup) { stag[0] = 0; up = ser_call(115200); }
-            }
-            if (up) send_report(path_name);
-        }
-        else result("net", 'S', "the network path did not come up: no network checks, no report on the page");
-        if (b & (CONT_A | CONT_X)) ppp_hangup(b & CONT_A);
+    if (b & CONT_DPAD_RIGHT) {
+        struct in_addr box;
+        progress("asking the box for the test plan...");
+        if (w55_up_quiet(&box)) { plan_fetch(box); w55_down_quiet(); }
+        if (!plan_have) { show(C_BAD, "no test plan from the box (W5500, box 0.5.0.11 or newer, Internet for GitHub's plan)"); thd_sleep(4000); continue; }
+        plan_run();
+        continue;
     }
-
-    bool qr_view = true;
-    show_qr();
-    for (;;) {
-        uint32_t k = wait_button(CONT_A | CONT_START);
-        if (k & CONT_START) break;
-        qr_view = !qr_view;
-        if (qr_view) show_qr(); else { vid_clear(0, 0, 0); redraw(); }
-    }
-    /* everything this path started goes down again, so the next run starts as after a reset */
-    if (sp_left_up & (SP_SER | SP_MDM)) ppp_hangup(sp_left_up & SP_SER);
-    net_shutdown();
-    if ((b & CONT_B) || (sp_left_up & SP_W55)) w5500_off();
-    if ((b & CONT_Y) || (sp_left_up & SP_BBA)) bba_shutdown();
-    memset(box_ip, 0, sizeof box_ip);
+    if (b & CONT_DPAD_UP) {
+        show(C_TXT, "SD card: which test?");
+        show(C_TXT, " A  read: start the card, block 0, 1 MB read speed");
+        show(C_TXT, " B  files: FAT, write 256 KB, read it back, delete");
+        show(C_TXT, " X  shared: 60 s of reads while you use the page");
+        show(C_TXT, " Y  ISP settings in the flash, then block 0 again");
+        show(C_TXT, " Start  all of them in a row");
+        uint32_t s2 = wait_button(CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START);
+        unsigned what = s2 & CONT_A ? SDT_READ : s2 & CONT_B ? SDT_FILE : s2 & CONT_X ? SDT_SHARED : s2 & CONT_Y ? SDT_ISP : SDT_ALL | SDT_ISP;
+        test_run('U', what, true);
+    } else if (b & CONT_DPAD_DOWN) test_run('D', 5, true);
+    else if (b & CONT_DPAD_LEFT) test_run('L', speed_ask(), true);
+    else test_run(b & CONT_A ? 'A' : b & CONT_B ? 'B' : b & CONT_X ? 'X' : 'Y', 0, true);
     }
     return 0;
 }
