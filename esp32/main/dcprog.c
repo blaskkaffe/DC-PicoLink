@@ -48,11 +48,12 @@ static esp_err_t dl_ev(esp_http_client_event_t *e) {
     return ESP_OK;
 }
 /* HTTPS runs in a task of its own: TLS needs more stack than the web server's task has left */
-static struct { const char *url; int tmo, code; SemaphoreHandle_t done; } job;
+static struct { const char *url; int tmo, code; esp_err_t err; SemaphoreHandle_t done; } job;
 static void job_task(void *a) {
     (void)a;
-    esp_err_t e;
+    esp_err_t e = ESP_OK;
     job.code = https_req(job.url, dl_ev, job.tmo, "DC-PicoLink", NULL, &e);
+    job.err = e;
     xSemaphoreGive(job.done);
     vTaskDelete(NULL);
 }
@@ -95,7 +96,9 @@ static esp_err_t info_get(httpd_req_t *r) {
     return httpd_resp_send(r, t, HTTPD_RESP_USE_STRLEN);
 }
 
-static esp_err_t bin_get(httpd_req_t *r) {
+static esp_err_t bin_send(httpd_req_t *r);
+static esp_err_t bin_get(httpd_req_t *r) { return web_async(r, bin_send); }   /* up to a minute: not on the server's task */
+static esp_err_t bin_send(httpd_req_t *r) {
     if (!lk) lk = xSemaphoreCreateMutex();
     char ver[48], url[240], why[80] = "";
     xSemaphoreTake(lk, portMAX_DELAY);
@@ -108,6 +111,11 @@ static esp_err_t bin_get(httpd_req_t *r) {
     say_line("dccheck: fetching %s for the Dreamcast", ver);
     size_t n = 0;
     int c = fetch(url, NULL, 0, &n, 60000);              /* the buffer is taken at the right size */
+    if (c == 200 && n == 0 && !dl.nomem && !dl.over) {   /* 200 and nothing (2026-12-13): once more */
+        say_line("dccheck: GitHub's answer had no data (%s); trying again", esp_err_to_name(job.err));
+        free(dl.b); dl.b = NULL;
+        c = fetch(url, NULL, 0, &n, 60000);
+    }
     uint8_t *b = dl.b;
     esp_err_t ret;
     if (c == -4) {
@@ -116,7 +124,8 @@ static esp_err_t bin_get(httpd_req_t *r) {
         httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory for the program");
         ret = ESP_FAIL;
     } else if (c != 200 || n < 1024 || (dl.sized && n != dl.cap)) {
-        say_line("dccheck: the download failed (%d, %u of %u bytes)", c, (unsigned)n, (unsigned)dl.cap);
+        say_line("dccheck: the download failed (%d, %u of %u bytes, %s; largest free block %u KB)", c, (unsigned)n, (unsigned)dl.cap,
+                 esp_err_to_name(job.err), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
         httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "download from GitHub failed");
         ret = ESP_FAIL;
     } else {
