@@ -65,5 +65,5 @@ void session_register(void *h) {
         { .uri = "/api/session.txt", .method = HTTP_GET, .handler = get_session },
         { .uri = "/api/session", .method = HTTP_POST, .handler = post_session },
     };
-    for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) httpd_register_uri_handler((httpd_handle_t)h, &u[i]);
+    for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) web_reg((httpd_handle_t)h, &u[i]);
 }

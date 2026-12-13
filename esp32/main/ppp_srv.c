@@ -344,6 +344,12 @@ static bool start_ppp(int who) {
     ppp_set_ipcp_ouraddr(pcb, &our);
     ppp_set_ipcp_hisaddr(pcb, &his);
     ppp_set_ipcp_dnsaddr(pcb, 0, &our);
+    /* the Dreamcast speaks first (as with DreamPi, whose pppd starts after CONNECT): our first LCP
+       request went out with "CONNECT" itself, the Dreamcast was not listening yet, and lwIP asked
+       again only after 6 s, so every call took ~6 s to come up (field logs 0.5.0.2-0.5.0.5). Silent:
+       we answer the Dreamcast's request with ours. Retries after 3 s, as pppd. */
+    ppp_set_silent(pcb, 1);
+    pcb->settings.fsm_timeout_time = 3;
     if (fast_echo) { pcb->settings.lcp_echo_interval = 1; pcb->settings.lcp_echo_fails = 4; fast_echo = false; }
     login_seen = false;
     if (!no_auth_next) { ppp_set_auth(pcb, PPPAUTHTYPE_PAP, "dream", "cast"); ppp_set_auth_required(pcb, 1); }

@@ -95,6 +95,7 @@ size_t session_read(uint32_t off, char *out, size_t cap, uint32_t *left);
 void session_clear(void);
 void burst_start(void);                                 /* burst.c: dccheck's line test, UDP 32771 */
 esp_err_t web_async(httpd_req_t *r, esp_err_t (*fn)(httpd_req_t *));   /* web.c: a slow answer from a worker, not the server's task */
+esp_err_t web_reg(httpd_handle_t h, const httpd_uri_t *u);  /* web.c: register a handler (closes after the answer when asked) */
 bool web_from_dc(httpd_req_t *r);                       /* web.c: the request comes from the Dreamcast */
 void session_register(void *httpd_handle);               /* session.c: GET /api/session.txt, POST /api/session (clear) */
 void say_line(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   /* a status line */

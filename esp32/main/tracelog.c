@@ -363,5 +363,5 @@ void tracelog_register(void *h) {
         { .uri = "/api/tlog.pcapng", .method = HTTP_GET, .handler = get_file },
         { .uri = "/api/tlog", .method = HTTP_POST, .handler = post },
     };
-    for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) httpd_register_uri_handler(h, &u[i]);
+    for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) web_reg(h, &u[i]);
 }

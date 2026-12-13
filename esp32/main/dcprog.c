@@ -96,6 +96,16 @@ static esp_err_t info_get(httpd_req_t *r) {
     return httpd_resp_send(r, t, HTTPD_RESP_USE_STRLEN);
 }
 
+/* why a download came out short, with the memory a TLS record needs (internal RAM) */
+static const char *why_short(void) {
+    static char t[120];
+    snprintf(t, sizeof t, "%s; internal RAM %u KB free, %u KB in one piece; PSRAM %u KB in one piece",
+             job.err == ESP_OK ? "the connection ended early" : esp_err_to_name(job.err),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    return t;
+}
 static esp_err_t bin_send(httpd_req_t *r);
 static esp_err_t bin_get(httpd_req_t *r) { return web_async(r, bin_send); }   /* up to a minute: not on the server's task */
 static esp_err_t bin_send(httpd_req_t *r) {
@@ -111,8 +121,11 @@ static esp_err_t bin_send(httpd_req_t *r) {
     say_line("dccheck: fetching %s for the Dreamcast", ver);
     size_t n = 0;
     int c = fetch(url, NULL, 0, &n, 60000);              /* the buffer is taken at the right size */
-    if (c == 200 && n == 0 && !dl.nomem && !dl.over) {   /* 200 and nothing (2026-12-13): once more */
-        say_line("dccheck: GitHub's answer had no data (%s); trying again", esp_err_to_name(job.err));
+    /* 200 with nothing or a part (2026-12-13: 0 bytes, then 15 of 387 KB: GitHub's 16 KB TLS records
+       need 16 KB of internal RAM each with mbedTLS's buffers there; esp_http_client then says ESP_OK
+       for the part. The buffers are in PSRAM since 0.5.0.6): once more */
+    if (c == 200 && !dl.nomem && !dl.over && (n == 0 || (dl.sized && n != dl.cap))) {
+        say_line("dccheck: GitHub's answer ended after %u of %u bytes (%s); trying again", (unsigned)n, (unsigned)dl.cap, why_short());
         free(dl.b); dl.b = NULL;
         c = fetch(url, NULL, 0, &n, 60000);
     }
@@ -124,8 +137,7 @@ static esp_err_t bin_send(httpd_req_t *r) {
         httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory for the program");
         ret = ESP_FAIL;
     } else if (c != 200 || n < 1024 || (dl.sized && n != dl.cap)) {
-        say_line("dccheck: the download failed (%d, %u of %u bytes, %s; largest free block %u KB)", c, (unsigned)n, (unsigned)dl.cap,
-                 esp_err_to_name(job.err), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+        say_line("dccheck: the download failed (%d, %u of %u bytes, %s)", c, (unsigned)n, (unsigned)dl.cap, why_short());
         httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "download from GitHub failed");
         ret = ESP_FAIL;
     } else {
@@ -146,5 +158,5 @@ void dcprog_register(void *h) {
         { .uri = "/api/dccheck", .method = HTTP_GET, .handler = info_get },
         { .uri = "/api/dccheck.bin", .method = HTTP_GET, .handler = bin_get },
     };
-    for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) httpd_register_uri_handler((httpd_handle_t)h, &u[i]);
+    for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) web_reg((httpd_handle_t)h, &u[i]);
 }
