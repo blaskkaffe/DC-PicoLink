@@ -683,7 +683,10 @@ static void miso_sweep(void) {
        on, against 28 with sync on). Each setting: the raw read (interrupts on and off), then the line
        test. The default first; "fast" with the rising edge broke the W5500 (session 4): not tried. */
     static const struct { bool fall, sync; const char *nm; } set[] = {
-        { false, true, "miso.sweep.rise" }, { true, true, "miso.sweep.fall" }, { true, false, "miso.sweep.fall.fast" } };
+        { false, true, "miso.sweep.rise" }, { true, true, "miso.sweep.fall" } };
+    /* no sync-off setting: session 6 (0.5.0.18) ran rise + sync off and the Dreamcast's own packets came
+       out with bits shifted (192.168.98.2 as 192.84.98.2): only the clock skips the synchronizer, so
+       MOSI is sampled out of step and the writes break, not only the reads */
     enum { NS = sizeof set / sizeof set[0], PER = 2, N = 128 };
     int best = -1, best_bad = 1 << 30;
     bool net_ok = true;
