@@ -1403,7 +1403,7 @@ static void plan_fetch(struct in_addr box) {
     int c = http_get_buf(box, "/api/testplan", (uint8_t *)plan, sizeof plan - 1, &len, 30000, false);
     plan[c == 200 ? len : 0] = 0;
     plan_have = c == 200 && !strncmp(plan, "source ", 7);
-    plan_armed = plan_have && strstr(plan, "\nauto 1\n");
+    plan_armed = c == 200 && strstr(plan, "\nauto 1\n");   /* armed counts even when the plan itself did not come (it is asked for again) */
 }
 typedef struct { char kind; unsigned sub; char name[24]; char only[96]; } step_t;
 static int plan_parse(step_t *st, int cap) {
@@ -1505,6 +1505,15 @@ int main(int argc, char **argv) {
         else snprintf(title, sizeof title, "dccheck %s - DC-PicoLink test", b);
     }
     self_update();                        /* also fetches the test plan (plan_fetch) */
+    /* self_update can stop before asking (no W5500 at first, no address yet): ask again, and an armed run
+       whose plan did not come (GitHub slow) asks twice more. The run was missed on 2026-12-17. */
+    for (int tries = 0; tries < 3 && !plan_have && !loaded_serial(); tries++) {
+        if (tries && !plan_armed) break;          /* not armed: one more look is enough */
+        struct in_addr box;
+        if (tries) { progress("the automatic test run is armed: asking the box for its plan again..."); thd_sleep(3000); }
+        if (w55_up_quiet(&box)) { plan_fetch(box); w55_down_quiet(); }
+    }
+    if (plan_armed && !plan_have) { show(C_BAD, "the automatic test run is armed but the box sent no plan (GitHub?): Right in the menu tries again"); thd_sleep(4000); plan_armed = false; }
     thd_sleep(1500);
     if (plan_armed) {                     /* armed on the page: hands free after a countdown */
         bool go = true;

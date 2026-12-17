@@ -634,3 +634,8 @@ a mistake gives a status line instead of a crash.
 * Same run, W5500: kos.drops counted 218-261 UDP datagrams with a bad checksum per run, about the
   number missing at low rates: the bytes are damaged on the way to the Dreamcast (the cable's MISO),
   not lost. Next: MISO timing.
+* The run did not start by itself (the owner pressed Right). dccheck read "armed" only inside its
+  newer-dccheck check, and only with a plan in the same answer; the box fetched GitHub's plan anew
+  each time, so a slow GitHub took the armed flag with it. Now the box keeps the last plan it got
+  and serves that copy when GitHub does not answer, and dccheck counts "auto 1" on its own and asks
+  again (up to three times) when the plan did not come.
