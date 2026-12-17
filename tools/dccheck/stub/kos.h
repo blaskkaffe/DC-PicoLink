@@ -11,6 +11,7 @@
 uint64_t timer_ms_gettime64(void);
 void thd_sleep(int ms);
 void thd_pass(void);
+typedef struct kthread kthread_t; kthread_t *thd_create(int detach, void *(*routine)(void *), void *param); int thd_join(kthread_t *thd, void **value_ptr);
 void arch_menu(void) __attribute__((noreturn));
 extern uint16_t *vram_s;
 #define BFONT_HEIGHT 24

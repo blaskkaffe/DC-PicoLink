@@ -174,6 +174,27 @@ static bool cmd(const char *c, int want, int ms) {
 
 static void pause_ms(int ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
 
+static const char *query(const char *c, int ms);
+/* The modem's own report on the last call (AT#UD on Conexant chips such as 0572:1324: line quality,
+   signal level, retrains, the rate each way, why it ended). A call at 14400 after 44 s of training on a
+   line that usually gives 33600 (2026-12-17) needs it to tell the line from either modem. One line in the
+   log; nothing if the modem does not know the command. */
+static void call_report(void) {
+    const char *r = query("AT#UD", 2500);
+    if (!r || !r[0] || strstr(r, "ERROR")) return;
+    char line[480]; size_t n = 0;
+    for (const char *p = r; *p && n + 2 < sizeof line; p++) {
+        if (*p == '\r') continue;
+        if (*p == '\n') { if (n && line[n - 1] != ' ') { line[n++] = ';'; line[n++] = ' '; } continue; }
+        line[n++] = *p;
+    }
+    while (n && (line[n - 1] == ' ' || line[n - 1] == ';')) n--;
+    line[n] = 0;
+    if (n > 3 && !strncmp(line + n - 2, "OK", 2)) { n -= 2; while (n && (line[n - 1] == ' ' || line[n - 1] == ';')) n--; line[n] = 0; }
+    for (size_t o = 0, part = 1; o < n; o += 150, part++)          /* status lines are short: in pieces */
+        say("USB modem: its report on the call%s %.150s", n > 150 ? (part == 1 ? " (1)" : part == 2 ? " (2)" : " (3+)") : ":", line + o);
+}
+
 /* send a command and keep the modem's whole answer (for lists and names); "" if it did not answer */
 static const char *query(const char *c, int ms) {
     caplen = 0; capbuf[0] = 0; capturing = true;
@@ -345,6 +366,7 @@ static void one_call(void) {
 
     state = "answering";
     to_data = true;
+    int64_t t_ata = now_ms();
     if (!cmd("ATA", USBM_CONNECT, 60000)) {
         to_data = false;
         if (gone) return;
@@ -358,7 +380,7 @@ static void one_call(void) {
         say("USB modem: answered, %s; passing the call to DCNet", connect_line);
         if (!dcnet_call(number, usbmodem_write, dcnet_done)) { via_dcnet = false; hang_up(); return; }
     } else {
-        say("USB modem: answered, %s; starting PPP", connect_line);
+        say("USB modem: answered, %s after %d s of training; starting PPP", connect_line, (int)((now_ms() - t_ata) / 1000));
         if (!ppp_modem_call_start(capcom)) {
             say("USB modem: PPP could not start (is Internet over serial switched off on the page?)");
             hang_up();
@@ -367,6 +389,7 @@ static void one_call(void) {
     }
     state = "in a call";
     int64_t t0 = now_ms();
+    uint32_t in0 = cnt.bytes_in, out0 = cnt.bytes_out;
     for (;;) {
         ev_t e;
         if (!wait_ev(&e, 500)) {
@@ -380,7 +403,9 @@ static void one_call(void) {
     if (via_dcnet) { dcnet_hangup(); while (dcnet_active()) pause_ms(50); via_dcnet = false; }
     else ppp_modem_call_end();
     state = "hanging up";
-    if (!gone) hang_up();
+    say("USB modem: the call lasted %d s, %lu bytes from the Dreamcast, %lu to it", (int)((now_ms() - t0) / 1000),
+        (unsigned long)(cnt.bytes_in - in0), (unsigned long)(cnt.bytes_out - out0));
+    if (!gone) { hang_up(); call_report(); }
 }
 
 static void modem_task(void *arg) {

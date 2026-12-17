@@ -642,7 +642,12 @@ static void miso_sweep(void) {
     for (int k = 0; k < NS; k++) {
         progress("MISO timing %d of %d: %s...", k + 1, NS, set[k].nm);
         char l[96]; snprintf(l, sizeof l, "set w5500.miso.delay %u\nset w5500.miso.sync %s\n", set[k].d, set[k].sync ? "on" : "off");
-        if (!cable_set(l)) { result(set[k].nm, 'F', "the cable did not take the setting"); break; }
+        if (!cable_set(l)) {
+            /* the cable applies it before it answers: a lost answer is the setting breaking the reads
+               (0.5.0.17: d5 broke them, the cable had logged the change), so this is the edge, not a fault */
+            result(set[k].nm, k ? 'I' : 'F', k ? "the box's answer did not come back at this setting: past the edge" : "the cable did not take the setting");
+            break;
+        }
         net_udp_stats_t u0 = net_udp_get_stats();
         int ok = 0, wrong = 0, sent = 0;
         for (int r = 0; r < PER; r++) { int o, w; sweep_burst(N, &o, &w); ok += o; wrong += w; sent += N; if (!o) break; }
@@ -1179,6 +1184,49 @@ static void speed_run(unsigned what) {
     else result("net", 'S', "no way is up at the end: the report is on the screen (QR code) only");
     sp_left_up = up;
 }
+/* The Dreamcast's modem as libppp's device, as KallistiOS's own (ppp_modem.c) but bounded and counted:
+   KallistiOS's tx loops for ever when the modem takes no bytes, holding libppp's lock, so nothing could
+   end the call (0.5.0.17: the step hung after CONNECT 33600 and the box saw no byte from the Dreamcast). */
+static struct { uint32_t tx, rx, stalls; } mio;
+static int mio_init(ppp_device_t *self) { (void)self; return 0; }
+static int mio_shutdown(ppp_device_t *self) {
+    (void)self;
+    if (modem_is_connected()) modem_disconnect();
+    modem_shutdown();
+    return 0;
+}
+static int mio_tx(ppp_device_t *self, const uint8_t *data, size_t len, uint32_t flags) {
+    (void)self; (void)flags;
+    size_t done = 0; uint64_t t = ms();
+    while (done < len) {
+        if (!modem_is_connected()) { mio.tx += done; return -1; }
+        int w = modem_write_data((unsigned char *)data + done, (int)(len - done));
+        if (w > 0) { done += (size_t)w; t = ms(); continue; }
+        if (ms() - t > 1000) { mio.stalls++; mio.tx += done; return -1; }   /* the modem took nothing for 1 s */
+        thd_pass();
+    }
+    mio.tx += done;
+    return 0;
+}
+static const uint8_t *mio_rx(ppp_device_t *self, ssize_t *out_len) {
+    static uint8_t rb[1024];
+    (void)self;
+    int n = modem_read_data(rb, sizeof rb);
+    *out_len = n > 0 ? n : 0;
+    if (n <= 0) return NULL;
+    mio.rx += (uint32_t)n;
+    return rb;
+}
+static ppp_device_t mio_dev = { "modem", "dccheck: the modem, bounded", 0, 0, NULL,
+                                mio_init, mio_init, mio_shutdown, mio_tx, mio_rx };
+/* ends a ppp_connect that never finishes: libppp's own wait has no time limit */
+static volatile bool ppp_wd_armed; static volatile uint32_t ppp_wd_ms; static volatile bool ppp_wd_fired;
+static void *ppp_watchdog(void *a) {
+    (void)a; uint64_t t0 = ms();
+    while (ppp_wd_armed && ms() - t0 < ppp_wd_ms) thd_sleep(100);
+    if (ppp_wd_armed) { ppp_wd_fired = true; _ppp_enter_phase(PPP_PHASE_DEAD); }
+    return NULL;
+}
 static bool path_modem(void) {
     ser_bps = 33600;
     show(C_DIM, "modem: dialling the box's USB modem...");
@@ -1187,14 +1235,31 @@ static bool path_modem(void) {
     int rate = 0; uint64_t t0 = ms();
     int e = ppp_modem_init("111", 0, &rate);
     if (e == 0) result("modem.dial", 'P', "connected at %d bps after %lu ms", rate, (unsigned long)(ms() - t0));
-    else result("modem.dial", 'F', "no connection (%d) after %lu ms: a USB modem on the box? a line to it?",
-                e, (unsigned long)(ms() - t0));
+    else result("modem.dial", 'F', "no connection (%d: %s) after %lu ms: a USB modem on the box? a line to it?",
+                e, e == -2 ? "no dial tone" : e == -3 ? "dial failed" : e == -4 ? "no carrier in 60 s" : "modem init",
+                (unsigned long)(ms() - t0));
     if (e != 0) return false;
+    memset(&mio, 0, sizeof mio);
+    ppp_set_device(&mio_dev);
     ppp_set_login("dream", "cast");
+    show(C_DIM, "modem: PPP over the call (up to 45 s)...");
     t0 = ms();
+    ppp_wd_ms = 45000; ppp_wd_fired = false; ppp_wd_armed = true;
+    kthread_t *wd = thd_create(0, ppp_watchdog, NULL);
     int c = ppp_connect();
-    result("ppp.connect", c == 0 ? 'P' : 'F', "%s after %lu ms", c == 0 ? "up" : "failed", (unsigned long)(ms() - t0));
-    if (c != 0) return false;
+    ppp_wd_armed = false;
+    if (wd) thd_join(wd, NULL);
+    unsigned long took = (unsigned long)(ms() - t0);
+    result("ppp.connect", c == 0 ? 'P' : 'F', "%s after %lu ms%s", c == 0 ? "up" : "failed", took,
+           ppp_wd_fired ? " (no answer in 45 s: given up)" : "");
+    result("modem.data", c == 0 ? 'I' : 'F', "the Dreamcast's modem took %lu bytes to send, gave %lu received, %lu stalls of 1 s; carrier %s",
+           (unsigned long)mio.tx, (unsigned long)mio.rx, (unsigned long)mio.stalls, modem_is_connected() ? "still on" : "lost");
+    if (c != 0) {
+        _ppp_enter_phase(PPP_PHASE_DEAD);
+        thd_sleep(300);
+        mio_shutdown(&mio_dev);                    /* hang up, so the box's modem sees the call end now */
+        return false;
+    }
     net_init(0);
     return true;
 }
@@ -1511,6 +1576,8 @@ static void test_run(char kind, unsigned sub, bool interactive) {
         }
         else result("net", 'S', "the network path did not come up: no network checks, no report on the page");
         if (kind == 'A' || kind == 'X') ppp_hangup(kind == 'A');
+        /* the automatic run: a line that did not come up still sends its report, over the W5500 */
+        if (!up && !interactive && (kind == 'A' || kind == 'X')) { net_shutdown(); box_report_w5500(sec); }
     }
     if (offline) {
         size_t n = rep_full(&rep, full, sizeof full); sd_save_report(full, n);
