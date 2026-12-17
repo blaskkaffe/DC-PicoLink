@@ -684,3 +684,10 @@ a mistake gives a status line instead of a crash.
   also misread 1562500: faster still needs two.
 * dccheck shows itself on a VMU (KallistiOS vmu_fb, 4x6 font, 12 x 5): menus as text lists (triggers
   scroll), the running mode, step and newest line, and a checkmark with pass/fail/skip at the end.
+* The page lost the box now and then during dccheck's runs. Not memory: PSRAM's lowest (7.8 KB) was
+  before the run (the run clears the session log, and the watch that says such a low at once said
+  nothing in it). The web server keeps 4 connections and closes the least recently used for a new one;
+  the Dreamcast's many short requests can push the phone's out. The box now says when all are in use
+  and whose they are (to decide on more sockets from evidence: 24 are shared by everything), the page
+  shows "reconnecting..." and says it lost the box only after three missed polls, and a poll gives up
+  after 6 s.
