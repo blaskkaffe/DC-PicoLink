@@ -589,3 +589,23 @@ a mistake gives a status line instead of a crash.
 * The owner asked for hands-free testing: dccheck's automatic test run (README), the box's
   /api/testplan (dcprog.c) and a page button. The plan is tools/dccheck/testplan.txt, so the next
   run's steps are chosen with the code that needs them.
+
+## 2026-12-17: the first automatic test runs (0.5.0.12)
+
+* Run 1, serial: every rate but 115200 failed. The cable had run 18 hours: its auto-baud hold-off
+  tested `(int32_t)(now - until) < 0`, true again for 35.8 minutes in every 71.6 once `until` is
+  stale, so the cable did not follow the Dreamcast (it followed again at the minute the window
+  ended). The SD slot's search and the link's "damaged" light had the same flaw. deadline_model.h
+  clears a deadline once passed; tests/test_deadline.c runs 18 hours of wraps.
+* Both runs: the box crashed in "speed w5500" (stack overflow in linetest, 4096): 8192 now (PSRAM).
+* W5500 speed.down lost 3-8 % at 25-600 KB/s while the box dropped nothing, the cable handed
+  over every frame it got and the Dreamcast RECV'd them, with no RX resync: the datagrams die in
+  KallistiOS, which drops a bad UDP or IP checksum without a word. dccheck now reports KallistiOS's
+  own counts around the speed tests (kos.drops): bad UDP checksums there mean bytes damaged on the
+  wire (the MISO timing), none mean the loss is elsewhere in KallistiOS.
+* The link to the cable went down for 3 s in W5500 steps: 246 frames dropped after a 20 ms wait for
+  room each held the whole link ~5 s in all. The wait is 5 ms now.
+* Both runs stopped in "sd files": after the FAT test the W5500 came up (DHCP OFFER read) and the
+  Dreamcast went silent. Not found yet; left out of the next plan.
+* Test plans can now name single checks per step ("w5500 udp.burst speed kos.drops"); shared logs
+  hide the Wi-Fi name, the public address, the box's IDs and half of each MAC (a page setting, on).

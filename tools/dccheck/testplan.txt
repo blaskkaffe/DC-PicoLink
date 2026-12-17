@@ -6,12 +6,18 @@
 #   sd read | sd files | sd isp              the cable's SD slot (the parts that need no person)
 #   switch <rounds>                          the switching test (serial speeds, SD, W5500)
 #   wait <seconds>                           a pause (the box settles, a game's idle time)
+# After a path (and after speed's/sd's/switch's argument), more words pick only those checks:
+#   w5500 udp.burst speed kos.drops          "speed" = speed.down, speed.up; "ping" = every ping;
+#   serial ser.at fast                       "fast" = the call at 1562500; the set-up always runs
 # A step that cannot run (no modem, no BBA) is skipped and said so.
-serial
-w5500
-speed serial
+# 2026-12-17: the auto-baud after long uptimes (every rate), the W5500's silent losses (kos.drops),
+# the line test's stack in the W5500 speed step, the link with a full receive buffer.
+# "sd files" is left out this round: after it the W5500 hung at DHCP in both runs.
+serial ser.at fast
+w5500 udp.burst speed kos.drops ping
 speed w5500
 w5500
+speed serial
+modem udp.burst speed kos.drops
 sd read
-sd files
 switch 2

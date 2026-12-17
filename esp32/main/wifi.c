@@ -27,6 +27,8 @@
 
 static esp_netif_t *sta_if, *ap_if;
 static char ap_name[33], sta_ssid[33];
+const char *wifi_sta_ssid(void) { return sta_ssid; }   /* session.c: kept out of shared logs */
+const char *wifi_ap_name(void) { return ap_name; }
 static volatile bool sta_up;
 static char sta_ip[16];
 static volatile int last_reason;                            /* why the last connection attempt failed (0 = none since the last try began) */
