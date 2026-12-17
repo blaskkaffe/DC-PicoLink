@@ -343,8 +343,9 @@ static void one_call(void) {
            whether it is the first one under the tone, or keys split or merged */
         char kl[200]; size_t o = 0;
         for (size_t i = 0; i < dn && o < sizeof kl - 16; i++)
-            o += (size_t)snprintf(kl + o, sizeof kl - o, "%s%c@%lu", i ? " " : "", dial[i], (unsigned long)key_ms[i]);
-        say("USB modem: keys heard (ms after the dial tone started): %s", kl);
+            o += (size_t)snprintf(kl + o, sizeof kl - o, i ? " %c+%lu" : "%c", dial[i], (unsigned long)(i ? key_ms[i] - key_ms[i - 1] : 0));
+        say("USB modem: keys heard %s (ms after the key before; the dial tone was on %lu s before the first)", kl,
+            (unsigned long)(dn ? key_ms[0] / 1000 : 0));
     }
     cnt.calls++; strlcpy(cnt.dial, dial, sizeof cnt.dial); said_wait = false;
     if (nd.mode != NL_PPP && nd.mode != NL_CAPCOM) {             /* Netlink, game server, XBAND */

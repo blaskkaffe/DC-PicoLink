@@ -525,6 +525,10 @@ static int udp_ask(struct in_addr to, int port, const void *q, size_t qn, uint8_
 static const char *path_name = "?";
 /* the speed tests' names carry the way or the serial rate when one report has several ("speed.down@1.5M") */
 static char stag[8];
+static const char *stag_sfx = "";                  /* "h": the run with the scheduler at 1000 Hz */
+static int sp_rate;                                /* the plan's "speed serial <rate>": only that rate */
+/* what the Dreamcast's serial port took in (the counted device, sio_rx) */
+static struct { uint32_t bytes, good, bad, full, paused, maxcall; uint16_t fcs; uint32_t n; bool esc; } sio;
 static const char *nm(const char *base) {
     static char b[4][24]; static int i;
     i = (i + 1) & 3;
@@ -642,36 +646,70 @@ static void raw_frame(const uint8_t *hdr, uint8_t *rd, const uint8_t *wr, size_t
     scif_spi_set_cs(1);
 }
 static int raw_bit(const uint8_t *p, int g) { return g < 0 || g >= 8192 ? -1 : (p[g >> 3] >> (7 - (g & 7))) & 1; }
-static void spi_raw(const char *nm) {
+/* dccheck's own slow read: the same port register as KallistiOS (SCSPTR2: CTS is the clock, RXD the
+   data in, RTS low is the chip select), each phase ~10 register reads long, interrupts off, and RXD
+   sampled where the cable's mode keeps it still: just before the rising edge for "rise" (the bit has
+   been out since the previous rising edge), late in the high phase for "fall" (out since the previous
+   falling edge). Session 7: KallistiOS's own read got ~6 % of 1 KB reads wrong in both modes and with
+   interrupts off too; if this one reads right the cause is when KallistiOS samples, else the signal. */
+#define RAW_SCSPTR2 (*(volatile uint16_t *)0xFFE80020)
+static void raw_slow_read(uint8_t *rd, size_t n, bool fall) {
+    const uint16_t lo = 0x80 | 0x20 | 0x02 | 0x01, hi = lo | 0x10;   /* RTSIO CTSIO SPB2IO SPB2DT; RTS low; CTS = clock */
+    irq_mask_t m = irq_disable();
+    for (size_t i = 0; i < n; i++) {
+        uint8_t b = 0;
+        for (int k = 0; k < 8; k++) {
+            int v = 0;
+            RAW_SCSPTR2 = lo;
+            for (int w = 0; w < 9; w++) (void)RAW_SCSPTR2;
+            if (!fall) v = RAW_SCSPTR2 & 1;
+            RAW_SCSPTR2 = hi;
+            for (int w = 0; w < 9; w++) (void)RAW_SCSPTR2;
+            if (fall) v = RAW_SCSPTR2 & 1;
+            b = (uint8_t)(b << 1 | v);
+        }
+        rd[i] = b;
+    }
+    RAW_SCSPTR2 = lo;
+    irq_restore(m);
+}
+static void spi_raw(bool fall) {
     enum { N = 1024, R = 400 };
     for (int i = 0; i < N; i++) raw_pat[i] = (uint8_t)((i * 37) ^ (i >> 3) ^ (i & 64 ? 0x55 : 0xA3));
-    if (scif_spi_init() < 0) { result(nm, 'S', "the serial port is not free for SPI"); return; }
+    if (scif_spi_init() < 0) { result(fall ? "miso.sweep.f.raw" : "miso.sweep.r.raw", 'S', "the serial port is not free for SPI"); return; }
     static const uint8_t hw[3] = { 0x00, 0x00, (2 << 3) | 4 }, hr[3] = { 0x00, 0x00, (2 << 3) };   /* socket 0 TX buffer at 0 */
     raw_frame(hw, NULL, raw_pat, N, false);
-    for (int mode = 0; mode < 2; mode++) {
-        uint32_t bad_reads = 0, bits = 0, as_next = 0, as_prev = 0, either = 0, pos[8] = { 0 };
+    static const char *const how[3] = { "irq", "noirq", "slow" };
+    for (int mode = 0; mode < 3; mode++) {
+        uint32_t bad_reads = 0, bits = 0, nx = 0, pv = 0, both = 0, none = 0, pos[8] = { 0 }, grp[4] = { 0 }, shown = 0;
         uint64_t t0 = ms();
         for (int r = 0; r < R; r++) {
-            raw_frame(hr, raw_rd, NULL, N, mode == 1);
+            if (mode < 2) raw_frame(hr, raw_rd, NULL, N, mode == 1);
+            else { scif_spi_set_cs(0); scif_spi_write_data(hr, 3); raw_slow_read(raw_rd, N, fall); scif_spi_set_cs(1); }
             bool bad = false;
             for (int i = 0; i < N; i++) {
                 uint8_t x = raw_rd[i] ^ raw_pat[i];
                 if (!x) continue;
-                bad = true;
+                bad = true; grp[i & 3]++;
+                if (shown < 6) { shown++; rep_log(&rep, "raw %s %s: read %d byte %d: %02x, should be %02x (before %02x, after %02x)", fall ? "fall" : "rise", how[mode], r, i,
+                                                 raw_rd[i], raw_pat[i], i ? raw_pat[i - 1] : 0, i < N - 1 ? raw_pat[i + 1] : 0); }
                 for (int k = 0; k < 8; k++) if (x >> (7 - k) & 1) {
                     int g = i * 8 + k, got = (raw_rd[i] >> (7 - k)) & 1;
-                    bool n = raw_bit(raw_pat, g + 1) == got, pv = raw_bit(raw_pat, g - 1) == got;
+                    bool n = raw_bit(raw_pat, g + 1) == got, p = raw_bit(raw_pat, g - 1) == got;
                     bits++; pos[k]++;
-                    if (n && pv) either++; else if (n) as_next++; else if (pv) as_prev++;
+                    if (n && p) both++; else if (n) nx++; else if (p) pv++; else none++;
                 }
             }
             if (bad) bad_reads++;
         }
-        char snm[48]; snprintf(snm, sizeof snm, "%s.%s", nm, mode ? "noirq" : "irq");
-        result(snm, bad_reads ? 'F' : 'P', "%lu of %d reads of 1 KB wrong (%lu ms), %lu bits: %lu as the next bit, %lu as the one before, %lu either; by bit 7..0: %lu %lu %lu %lu %lu %lu %lu %lu",
-               (unsigned long)bad_reads, R, (unsigned long)(ms() - t0), (unsigned long)bits, (unsigned long)as_next, (unsigned long)as_prev, (unsigned long)either,
-               (unsigned long)pos[0], (unsigned long)pos[1], (unsigned long)pos[2], (unsigned long)pos[3],
-               (unsigned long)pos[4], (unsigned long)pos[5], (unsigned long)pos[6], (unsigned long)pos[7]);
+        char snm[20]; snprintf(snm, sizeof snm, "miso.sweep.%c.%s", fall ? 'f' : 'r', how[mode]);
+        result(snm, bad_reads ? 'F' : 'P', "%lu/%d reads wrong, %lu bits: next %lu prev %lu both %lu none %lu",
+               (unsigned long)bad_reads, R, (unsigned long)bits, (unsigned long)nx, (unsigned long)pv, (unsigned long)both, (unsigned long)none);
+        rep_log(&rep, "raw %s %s: %lu ms; wrong bits by bit 7..0: %lu %lu %lu %lu %lu %lu %lu %lu; wrong bytes by place in 4: %lu %lu %lu %lu",
+                fall ? "fall" : "rise", how[mode], (unsigned long)(ms() - t0),
+                (unsigned long)pos[0], (unsigned long)pos[1], (unsigned long)pos[2], (unsigned long)pos[3],
+                (unsigned long)pos[4], (unsigned long)pos[5], (unsigned long)pos[6], (unsigned long)pos[7],
+                (unsigned long)grp[0], (unsigned long)grp[1], (unsigned long)grp[2], (unsigned long)grp[3]);
     }
     scif_spi_shutdown();
 }
@@ -702,8 +740,7 @@ static void miso_sweep(void) {
         }
         /* the raw read needs the serial port to itself: the network goes down meanwhile */
         net_shutdown(); w5500_off();
-        char rn[48]; snprintf(rn, sizeof rn, "%s.raw", set[k].nm);
-        spi_raw(rn);
+        spi_raw(set[k].fall);
         struct in_addr bx;
         if (!w55_up_quiet(&bx)) { result(set[k].nm, 'I', "no network after the raw read at this setting"); net_ok = false; break; }
         net_udp_stats_t u0 = net_udp_get_stats();
@@ -887,6 +924,12 @@ static void speed_checks(void) {
                   isz = i1.pkt_recv_bad_size - i0.pkt_recv_bad_size;
     result(nm("kos.drops"), ub || us || ib || isz ? 'F' : 'P', "KallistiOS dropped: UDP bad checksum %lu, bad size %lu, no socket %lu; IP bad checksum %lu, bad size %lu",
            ub, us, un, ib, isz);
+    if (!strcmp(path_name, "serial") || !strcmp(path_name, "speed")) {
+        if (!ser_bps) return;
+        result(nm("ser.dcrx"), sio.bad || sio.full || sio.paused ? 'F' : 'P', "%lu frames ok, %lu bad FCS; ring full %lu, paused %lu, top %lu B",
+               (unsigned long)sio.good, (unsigned long)sio.bad, (unsigned long)sio.full, (unsigned long)sio.paused, (unsigned long)sio.maxcall);
+        rep_log(&rep, "serial into the Dreamcast%s: %lu bytes; scheduler %u Hz", stag, (unsigned long)sio.bytes, (unsigned)thd_get_hz());
+    }
 }
 
 static uint32_t http_data_ms;                    /* the last http(): when its last byte came (from the start) */
@@ -1146,6 +1189,50 @@ static const char *rate_tag(int rate) {
     else snprintf(t, sizeof t, "@%dk", (rate + 500) / 1000);
     return t;
 }
+/* libppp's serial device (ppp_scif.c), counted: every byte the Dreamcast takes from KallistiOS's serial
+   ring, every PPP frame checked (FCS-16) before libppp sees it, and how full the ring was. The ring is
+   1 KB (scif.c); at 1562500 it fills in 6.5 ms, and KallistiOS switches threads only 100 times a second
+   (THD_SCHED_HZ): a thread that holds the CPU for a timeslice lets it overflow. When nearly full,
+   KallistiOS sets SCSPTR2 to 0x20 (its "pause"), which the cable cannot see (it drives that line low
+   itself): a read that finds it set, or 1 KB at once, means the ring was full. Session 7: 13 of 48
+   datagrams lost at 1562500 that the box had sent. */
+#ifndef PPP_TX_END_OF_PKT
+#define PPP_TX_END_OF_PKT 1
+#endif
+static void sio_byte(uint8_t c) {
+    if (c == 0x7E) {
+        if (sio.n >= 4) { if (sio.fcs == 0xF0B8) sio.good++; else sio.bad++; }
+        sio.fcs = 0xFFFF; sio.n = 0; sio.esc = false; return;
+    }
+    if (c == 0x7D) { sio.esc = true; return; }
+    if (sio.esc) { c ^= 0x20; sio.esc = false; }
+    uint16_t f = sio.fcs ^ c;
+    for (int k = 0; k < 8; k++) f = (f & 1) ? (uint16_t)((f >> 1) ^ 0x8408) : (uint16_t)(f >> 1);
+    sio.fcs = f; sio.n++;
+}
+static int sio_init(ppp_device_t *self) { (void)self; return 0; }
+static int sio_shutdown(ppp_device_t *self) { (void)self; return scif_shutdown(); }
+static int sio_tx(ppp_device_t *self, const uint8_t *data, size_t len, uint32_t flags) {
+    (void)self;
+    for (size_t i = 0; i < len; i++) scif_write(data[i]);
+    if (flags & PPP_TX_END_OF_PKT) scif_flush();
+    return 0;
+}
+static const uint8_t *sio_rx(ppp_device_t *self, ssize_t *out_len) {
+    static uint8_t rb[1024];
+    (void)self;
+    if (*(volatile uint16_t *)0xFFE80020 & 0x20) sio.paused++;
+    ssize_t cnt = 0; int rc;
+    while (cnt < 1024 && (rc = scif_read()) != -1) rb[cnt++] = (uint8_t)rc;
+    *out_len = cnt;
+    if (!cnt) return NULL;
+    sio.bytes += (uint32_t)cnt;
+    if ((uint32_t)cnt > sio.maxcall) sio.maxcall = (uint32_t)cnt;
+    if (cnt >= 992) sio.full++;
+    for (ssize_t i = 0; i < cnt; i++) sio_byte(rb[i]);
+    return rb;
+}
+static ppp_device_t sio_dev = { "scif", "dccheck: the serial port, counted", 0, 0, NULL, sio_init, sio_init, sio_shutdown, sio_tx, sio_rx };
 static bool ser_call(int rate) {
     char got[96];
     ser_open(rate);
@@ -1157,6 +1244,8 @@ static bool ser_call(int rate) {
     if (at("ATDT1111111", "CONNECT", 10000, got, sizeof got) != 1) { result(tn, 'F', "%d baud: no CONNECT (%.40s)", rate, got); return false; }
     ppp_init();
     if (ppp_scif_init(rate) < 0) { result(tn, 'F', "%d baud: ppp_scif_init failed", rate); return false; }
+    memset(&sio, 0, sizeof sio); sio.fcs = 0xFFFF;
+    ppp_set_device(&sio_dev);                      /* the same device, counted */
     ppp_set_login("dream", "cast");
     uint64_t t1 = ms();
     int c = ppp_connect();
@@ -1173,7 +1262,7 @@ static int ser_speed_ladder(const int *rates, int n, bool keep_last, bool *up) {
     *up = false;
     for (int i = 0; i < n; i++) {
         show(C_DIM, "serial at %d baud: call, line test, speed down and up...", rates[i]);
-        snprintf(stag, sizeof stag, "%s", rate_tag(rates[i]));
+        snprintf(stag, sizeof stag, "%s%s", rate_tag(rates[i]), stag_sfx);
         if (ser_call(rates[i])) {
             int f0 = rep.fail;
             speed_checks();
@@ -1217,8 +1306,21 @@ static void speed_run(unsigned what) {
             static const int rates[] = { 115200, 230400, 520833, 781250, 1562500 };
             path_name = "serial";
             bool last = what == SP_SER, isup = false;
-            int best = ser_speed_ladder(rates, 5, last, &isup);
-            ser_speed_summary(best, 1562500);
+            if (sp_rate) {
+                /* the plan's "speed serial <rate>": that rate only, as KallistiOS runs (100 Hz), then
+                   again with the scheduler at 1000 Hz: a loss that goes away there is KallistiOS's ring
+                   overflowing between two runs of its PPP thread, not the line */
+                int one[1] = { sp_rate };
+                ser_speed_ladder(one, 1, false, &isup);
+                thd_set_hz(1000);
+                stag_sfx = "h";
+                ser_speed_ladder(one, 1, last, &isup);
+                stag_sfx = "";
+                thd_set_hz(100);
+            } else {
+                int best = ser_speed_ladder(rates, 5, last, &isup);
+                ser_speed_summary(best, 1562500);
+            }
             if (isup) up = SP_SER;
         }
     }
@@ -1287,18 +1389,31 @@ static void *ppp_watchdog(void *a) {
     if (ppp_wd_armed) { ppp_wd_fired = true; _ppp_enter_phase(PPP_PHASE_DEAD); }
     return NULL;
 }
-static bool path_modem(void) {
-    ser_bps = 33600;
-    show(C_DIM, "modem: dialling the box's USB modem...");
-    if (!modem_init()) { result("modem", 'S', "no modem in this Dreamcast"); return false; }
+/* ppp_modem_init with a chosen speed: KallistiOS's own always asks V.8 (up to 33600) */
+static int mdm_dial(const char *num, modem_speed_t sp, int *rate) {
+    if (!modem_init()) return -1;
+    modem_set_mode(MODEM_MODE_REMOTE, sp);
+    if (modem_wait_dialtone(5000)) { modem_shutdown(); return -2; }
+    if (!modem_dial(num)) { modem_shutdown(); return -3; }
+    uint64_t t = ms();
+    while (ms() - t < 60000 && modem_is_connecting()) thd_pass();
+    if (!modem_is_connected()) { modem_shutdown(); return -4; }
+    *rate = (int)modem_get_connection_rate();
+    return 0;
+}
+/* one call: dial, PPP over it (a watchdog ends a ppp_connect that never finishes), byte counts.
+   Session 7: at 33600 the Dreamcast's modem took 451 bytes and the box's got 14; the second call at
+   14400 (V.32bis) shows whether KallistiOS's modem carries data at all at a slower rate. */
+static bool mdm_call(const char *tag, modem_speed_t sp) {
+    char nm[20];
     ppp_init();
     int rate = 0; uint64_t t0 = ms();
-    int e = ppp_modem_init("1111111", 0, &rate);     /* 7 digits, as games: the box logs what it heard */
-    if (e == 0) result("modem.dial", 'P', "connected at %d bps after %lu ms", rate, (unsigned long)(ms() - t0));
-    else result("modem.dial", 'F', "no connection (%d: %s) after %lu ms: a USB modem on the box? a line to it?",
-                e, e == -2 ? "no dial tone" : e == -3 ? "dial failed" : e == -4 ? "no carrier in 60 s" : "modem init",
+    int e = mdm_dial("1111111", sp, &rate);             /* 7 digits, as games: the box logs what it heard */
+    snprintf(nm, sizeof nm, "modem.dial%s", tag);
+    if (e == 0) result(nm, 'P', "connected at %d bps after %lu ms", rate, (unsigned long)(ms() - t0));
+    else result(nm, 'F', "no connection (%s) after %lu ms", e == -2 ? "no dial tone" : e == -3 ? "dial failed" : e == -4 ? "no carrier in 60 s" : "modem init",
                 (unsigned long)(ms() - t0));
-    if (e != 0) return false;
+    if (e != 0) { ppp_shutdown(); return false; }
     memset(&mio, 0, sizeof mio);
     ppp_set_device(&mio_dev);
     ppp_set_login("dream", "cast");
@@ -1309,19 +1424,31 @@ static bool path_modem(void) {
     int c = ppp_connect();
     ppp_wd_armed = false;
     if (wd) thd_join(wd, NULL);
-    unsigned long took = (unsigned long)(ms() - t0);
-    result("ppp.connect", c == 0 ? 'P' : 'F', "%s after %lu ms%s", c == 0 ? "up" : "failed", took,
-           ppp_wd_fired ? " (no answer in 45 s: given up)" : "");
-    result("modem.data", c == 0 ? 'I' : 'F', "the Dreamcast's modem took %lu bytes to send, gave %lu received, %lu stalls of 1 s; carrier %s",
-           (unsigned long)mio.tx, (unsigned long)mio.rx, (unsigned long)mio.stalls, modem_is_connected() ? "still on" : "lost");
+    snprintf(nm, sizeof nm, "ppp.connect%s", tag);
+    result(nm, c == 0 ? 'P' : 'F', "%s after %lu ms%s", c == 0 ? "up" : "failed", (unsigned long)(ms() - t0),
+           ppp_wd_fired ? " (no answer in 45 s)" : "");
+    snprintf(nm, sizeof nm, "modem.data%s", tag);
+    result(nm, c == 0 ? 'I' : 'F', "sent %lu bytes, got %lu, %lu stalls of 1 s; carrier %s",
+           (unsigned long)mio.tx, (unsigned long)mio.rx, (unsigned long)mio.stalls, modem_is_connected() ? "on" : "lost");
     if (c != 0) {
         _ppp_enter_phase(PPP_PHASE_DEAD);
         thd_sleep(300);
         mio_shutdown(&mio_dev);                    /* hang up, so the box's modem sees the call end now */
+        ppp_shutdown();
         return false;
     }
     net_init(0);
     return true;
+}
+static bool path_modem(void) {
+    ser_bps = 33600;
+    show(C_DIM, "modem: dialling the box's USB modem...");
+    if (!modem_init()) { result("modem", 'S', "no modem in this Dreamcast"); return false; }
+    if (mdm_call("", MODEM_SPEED_V8_AUTO)) return true;
+    show(C_DIM, "modem: again at 14400 (V.32bis)...");
+    thd_sleep(8000);                               /* the box hangs up and gives a dial tone again */
+    ser_bps = 14400;
+    return mdm_call("@14k", MODEM_SPEED_V32BIS_14400);
 }
 /* KallistiOS keeps net_default_dev after the device behind it is gone (ppp_shutdown unregisters the PPP
    interface but leaves it the default), and net_dev_init only picks one when there is none: a W5500 or
@@ -1709,7 +1836,7 @@ static void plan_fetch(struct in_addr box) {
     plan_have = c == 200 && !strncmp(plan, "source ", 7);
     plan_armed = c == 200 && strstr(plan, "\nauto 1\n");   /* armed counts even when the plan itself did not come (it is asked for again) */
 }
-typedef struct { char kind; unsigned sub; char name[24]; char only[96]; } step_t;
+typedef struct { char kind; unsigned sub; int rate; char name[24]; char only[96]; } step_t;
 static int plan_parse(step_t *st, int cap) {
     int n = 0;
     for (char *l = plan; l && *l && n < cap; ) {
@@ -1739,6 +1866,7 @@ static int plan_parse(step_t *st, int cap) {
                 int o = snprintf(s.name, sizeof s.name, "%s", w[0]);
                 if (first_check == 2 && k >= 2) snprintf(s.name + o, sizeof s.name - (size_t)o, " %s", a);
                 for (int i = first_check; i < k; i++) {
+                    if (s.kind == 'L' && w[i][0] >= '1' && w[i][0] <= '9') { s.rate = atoi(w[i]); continue; }   /* speed serial 1562500 */
                     size_t ol = strlen(s.only);
                     snprintf(s.only + ol, sizeof s.only - ol, "%s%s", ol ? " " : "", w[i]);
                 }
@@ -1773,7 +1901,9 @@ static void plan_run(void) {
         snprintf(only, sizeof only, "%s", st[i].only);   /* only these checks (empty: all) */
         if (only[0]) show(C_DIM, "only: %s", only);
         plan_running = true;
+        sp_rate = st[i].rate;
         test_run(st[i].kind, st[i].sub, false);
+        sp_rate = 0;
         plan_running = false;
         only[0] = 0;
         res[i].pass = rep.pass; res[i].fail = rep.fail; res[i].skip = rep.skip;
