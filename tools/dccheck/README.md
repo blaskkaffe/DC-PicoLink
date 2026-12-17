@@ -61,6 +61,16 @@ after a reset, test it first after a reset to compare. The page keeps the last r
 | `udp.ntp` | an NTP question to pool.ntp.org |
 | `tcp.box` / `tcp.internet` | the box's page over TCP twice (speed), and dreamcast.online |
 
+## Without a TV: the VMU
+
+A VMU in the controller shows what dccheck is doing, so it can run headless:
+
+- the menus as a text list, each line its button and name (`A Serial`, `> Auto run`); the L and R
+  triggers scroll the list, the buttons pick as on the TV;
+- during a test: the mode (`TESTING`, or `AUTO 3/8` in the automatic run), the step, and the newest line
+  (`ok udp.burst`, `FAIL speed.down`, what it is doing);
+- at the end a checkmark with the pass, fail and skip counts (`AUTO DONE`: all steps together).
+
 ## Automatic test run (Right, or armed on the page)
 
 The box hands dccheck a test plan: `tools/dccheck/testplan.txt` of the newest test build (CI puts it

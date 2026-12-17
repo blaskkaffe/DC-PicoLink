@@ -23,6 +23,7 @@
 #include <dc/scif.h>
 #include <dc/sd.h>
 #include <dc/flashrom.h>
+#include <dc/vmu_fb.h>
 #include <dc/net/w5500_adapter.h>
 #include <dc/net/broadband_adapter.h>
 #include <dc/modem/modem.h>
@@ -100,6 +101,8 @@ static bool setup_result(const char *n) {
     for (unsigned i = 0; i < sizeof s / sizeof s[0]; i++) { size_t l = strlen(s[i]); if (!strncmp(n, s[i], l) && (n[l] == 0 || n[l] == '.' || n[l] == '@')) return true; }
     return false;
 }
+static void vm_line(const char *s);
+static bool plan_running;                        /* the automatic run: the VMU keeps its step count */
 static void result(const char *name, char st, const char *fmt, ...) {
     if (!want(name) && !setup_result(name)) return;
     char v[96]; va_list a; va_start(a, fmt); vsnprintf(v, sizeof v, fmt, a); va_end(a);
@@ -109,6 +112,8 @@ static void result(const char *name, char st, const char *fmt, ...) {
     snprintf(con[ROWS - 1], COLS + 1, "%.*s", COLS, t);
     conc[ROWS - 1] = st == 'P' ? C_OK : st == 'F' ? C_BAD : st == 'S' ? C_WARN : C_TXT;
     redraw();
+    char vl[40]; snprintf(vl, sizeof vl, "%s %s", st == 'P' ? "ok" : st == 'F' ? "FAIL" : st == 'S' ? "skip" : "i", name);
+    vm_line(vl);
 }
 
 /* ---------- controller ---------- */
@@ -117,9 +122,82 @@ static uint32_t buttons(void) {
     cont_state_t *s = d ? (cont_state_t *)maple_dev_status(d) : NULL;
     return s ? s->buttons : 0;
 }
+static void vm_scroll_poll(void);
 static uint32_t wait_button(uint32_t mask) {
-    while (buttons() & mask) thd_sleep(20);
-    for (;;) { uint32_t b = buttons() & mask; if (b) return b; thd_sleep(20); }
+    while (buttons() & mask) { vm_scroll_poll(); thd_sleep(20); }
+    for (;;) { uint32_t b = buttons() & mask; if (b) return b; vm_scroll_poll(); thd_sleep(20); }
+}
+
+/* ---------- the VMU screen: dccheck without a TV (2026-12-17) ----------
+   48 x 32 pixels, KallistiOS's 4x6 font: 12 characters on 5 rows. A menu is a list of its buttons and
+   names, scrolled with the L and R triggers (the buttons pick, as on the TV); a test shows the mode, the
+   step and the last line; at the end a checkmark with the passed, failed and skipped results. */
+static vmufb_t vfb;
+static enum { VM_NONE, VM_MENU, VM_STATUS, VM_DONE } vm_mode;
+static char vm_title[13], vm_mode_txt[13], vm_step_txt[13], vm_msg[40];
+static const char *vm_items[12]; static int vm_n, vm_top, vm_p, vm_f, vm_s;
+static uint64_t vm_last;
+static void vm_row(int r, const char *s) { vmufb_print_string_into(&vfb, NULL, 0, (unsigned)r * 6, 48, 6, 0, s); }
+static void vm_draw(void) {
+    vmufb_clear(&vfb);
+    if (vm_mode == VM_MENU) {
+        char t[16]; snprintf(t, sizeof t, "%-11.11s%c", vm_title, vm_top > 0 ? '^' : vm_top + 4 < vm_n ? 'v' : ' ');
+        if (vm_top > 0 && vm_top + 4 < vm_n) t[11] = ':';               /* more both ways */
+        vm_row(0, t);
+        for (int i = 0; i < 4 && vm_top + i < vm_n; i++) vm_row(i + 1, vm_items[vm_top + i]);
+    } else if (vm_mode == VM_STATUS) {
+        vm_row(0, vm_mode_txt); vm_row(1, vm_step_txt);
+        vmufb_print_string_into(&vfb, NULL, 0, 13, 48, 18, 0, vm_msg);   /* wraps over 3 rows */
+    } else if (vm_mode == VM_DONE) {
+        static const uint8_t check[32] = {                              /* 16 x 16, a row = 2 bytes, MSB left */
+            0x00,0x00, 0x00,0x03, 0x00,0x07, 0x00,0x0E, 0x00,0x1C, 0x00,0x38, 0x00,0x70, 0xC0,0xE0,
+            0xE1,0xC0, 0x73,0x80, 0x3F,0x00, 0x1E,0x00, 0x0C,0x00, 0x00,0x00, 0x00,0x00, 0x00,0x00 };
+        vm_row(0, vm_title);
+        vmufb_paint_area(&vfb, 0, 9, 16, 16, check);
+        char t[16];
+        snprintf(t, sizeof t, "pass %d", vm_p); vmufb_print_string_into(&vfb, NULL, 20, 7, 28, 6, 0, t);
+        snprintf(t, sizeof t, "fail %d", vm_f); vmufb_print_string_into(&vfb, NULL, 20, 14, 28, 6, 0, t);
+        snprintf(t, sizeof t, "skip %d", vm_s); vmufb_print_string_into(&vfb, NULL, 20, 21, 28, 6, 0, t);
+    }
+    for (int i = 0; i < 8; i++) {
+        maple_device_t *d = maple_enum_type(i, MAPLE_FUNC_LCD);
+        if (!d) break;
+        vmufb_present(&vfb, d);
+    }
+    vm_last = timer_ms_gettime64();
+}
+static void vm_menu(const char *title, const char *const *items, int n) {
+    vm_mode = VM_MENU; snprintf(vm_title, sizeof vm_title, "%s", title);
+    vm_n = n > 12 ? 12 : n; vm_top = 0;
+    for (int i = 0; i < vm_n; i++) vm_items[i] = items[i];
+    vm_draw();
+}
+static void vm_status(const char *mode, const char *step) {
+    vm_mode = VM_STATUS;
+    snprintf(vm_mode_txt, sizeof vm_mode_txt, "%s", mode);
+    snprintf(vm_step_txt, sizeof vm_step_txt, "%s", step);
+    vm_msg[0] = 0; vm_draw();
+}
+static void vm_line(const char *s) {                    /* the newest line of a running test, a few times a second */
+    if (vm_mode != VM_STATUS) return;
+    while (*s == ' ') s++;
+    snprintf(vm_msg, sizeof vm_msg, "%s", s);
+    if (timer_ms_gettime64() - vm_last >= 250) vm_draw();
+}
+static void vm_done(const char *title, int p, int f, int s) {
+    vm_mode = VM_DONE; snprintf(vm_title, sizeof vm_title, "%s", title);
+    vm_p = p; vm_f = f; vm_s = s; vm_draw();
+}
+/* while a menu waits: the triggers scroll it (one row a pull) */
+static void vm_scroll_poll(void) {
+    static bool lt, rt;
+    maple_device_t *d = maple_enum_type(0, MAPLE_FUNC_CONTROLLER);
+    cont_state_t *s = d ? (cont_state_t *)maple_dev_status(d) : NULL;
+    if (!s || vm_mode != VM_MENU) return;
+    bool l = s->ltrig > 128, r = s->rtrig > 128;
+    if (r && !rt && vm_top + 4 < vm_n) { vm_top++; vm_draw(); }
+    if (l && !lt && vm_top > 0) { vm_top--; vm_draw(); }
+    lt = l; rt = r;
 }
 
 static void progress(const char *fmt, ...);          /* rewrites the last screen line (below) */
@@ -1050,6 +1128,8 @@ enum { SP_SER = 1, SP_W55 = 2, SP_MDM = 4, SP_BBA = 8 };
 static unsigned sp_left_up;                        /* the way still up after the speed menu (for the end of the run) */
 static bool path_w5500(void); static bool path_bba(void); static bool path_modem(void); static void w5500_off(void);
 static unsigned speed_ask(void) {
+    {   static const char *const pi[] = { "A Serial", "B W5500", "X Modem", "Y BBA", "St All" };
+        vm_menu("SPEED", pi, 5); }
     show(C_TXT, "Speed: which way?");
     show(C_TXT, " A  serial cable: a call at each rate up to 1562500");
     show(C_TXT, " B  W5500 over the cable");
@@ -1158,6 +1238,7 @@ static void progress(const char *fmt, ...) {                 /* rewrites the las
     char t[160]; va_list a; va_start(a, fmt); vsnprintf(t, sizeof t, fmt, a); va_end(a);
     snprintf(con[ROWS - 1], COLS + 1, "%.*s", COLS, t); conc[ROWS - 1] = C_DIM;
     redraw();
+    vm_line(t);
 }
 /* GET into buf: the HTTP status (<= 0: no connection/answer), *len the body's bytes */
 static int http_get_buf(struct in_addr ip, const char *path, uint8_t *buf, size_t cap, size_t *len, int tmo_ms, bool prog) {
@@ -1229,6 +1310,8 @@ static void self_update(void) {
     if (plan_armed) show(C_TXT, "the automatic test run is armed: taking it");
     else {
         show(C_TXT, " A  download and start it     B  keep this one");
+        {   static const char *const ui[] = { "A Download", "B Keep this" };
+            vm_menu("NEW DCCHECK", ui, 2); }
         if (!(wait_button(CONT_A | CONT_B) & CONT_A)) goto down;
     }
     const size_t cap = 2u * 1024u * 1024u;
@@ -1381,6 +1464,7 @@ static void test_run(char kind, unsigned sub, bool interactive) {
     if (only[0]) rep_log(&rep, "only these checks (the test plan's step): %s", only);
     report_sent = sd_saved = false;
     show(C_TXT, "testing: %s", path_name);
+    if (!plan_running) vm_status("TESTING", path_name);   /* the automatic run shows its own step */
     sp_left_up = 0;
     bool offline = kind == 'U' || kind == 'D';
     if (kind == 'L') {
@@ -1430,6 +1514,7 @@ static void test_run(char kind, unsigned sub, bool interactive) {
         if (sd_saved) show(C_OK, "report saved: /sd/DCCHECK.TXT");
         if (!interactive) box_report_w5500(sec);   /* the automatic run: to the box too, over the W5500 */
     }
+    if (!plan_running) vm_done("DONE", rep.pass, rep.fail, rep.skip);
     if (interactive) {
         bool qr_view = true;
         show_qr();
@@ -1541,6 +1626,7 @@ static void plan_run(void) {
     for (int i = 0; i < n; i++) {
         memset(con, 0, sizeof con); memset(conc, 0, sizeof conc); vid_clear(0, 0, 0);
         show(C_TXT, "automatic test run: step %d of %d: %s", i + 1, n, st[i].name);
+        { char md[13]; snprintf(md, sizeof md, "AUTO %d/%d", i + 1, n); vm_status(md, st[i].name); }
         char pq[96], nm[24]; snprintf(nm, sizeof nm, "%s", st[i].name);
         for (char *c = nm; *c; c++) if (*c == ' ') *c = '+';
         snprintf(pq, sizeof pq, "/api/testplan?step=%d&of=%d&name=%s", i + 1, n, nm);
@@ -1548,7 +1634,9 @@ static void plan_run(void) {
         if (st[i].kind == 'W') { thd_sleep(st[i].sub * 1000u); continue; }
         snprintf(only, sizeof only, "%s", st[i].only);   /* only these checks (empty: all) */
         if (only[0]) show(C_DIM, "only: %s", only);
+        plan_running = true;
         test_run(st[i].kind, st[i].sub, false);
+        plan_running = false;
         only[0] = 0;
         res[i].pass = rep.pass; res[i].fail = rep.fail; res[i].skip = rep.skip;
         int fl = 0;
@@ -1567,6 +1655,11 @@ static void plan_run(void) {
     }
     memset(con, 0, sizeof con); memset(conc, 0, sizeof conc); vid_clear(0, 0, 0);
     show(C_TXT, "automatic test run: done, %d steps", n);
+    {   /* the VMU: every result of every step together */
+        int tp = 0, tf = 0, ts = 0;
+        for (int i = 0; i < n; i++) { tp += res[i].pass; tf += res[i].fail; ts += res[i].skip; }
+        vm_done("AUTO DONE", tp, tf, ts);
+    }
     box_report_w5500("auto");
     show(report_sent ? C_OK : C_BAD, report_sent ? "the results are on the box: download the session log on the page"
                                                  : "the summary did not reach the box: it is on the screen (QR code)");
@@ -1600,6 +1693,7 @@ int main(int argc, char **argv) {
         bool go = true;
         for (int s = 10; s > 0 && go; s--) {
             progress("automatic test run starts in %d s (any button: the menu instead)", s);
+            { char c[13]; snprintf(c, sizeof c, "in %d s", s); vm_status("AUTO RUN", c); vm_line("any button: the menu"); vm_draw(); }
             for (int k = 0; k < 10 && go; k++) { thd_sleep(100); if (buttons() & (CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START)) go = false; }
         }
         if (go) plan_run();
@@ -1609,6 +1703,9 @@ int main(int argc, char **argv) {
     vid_clear(0, 0, 0);
     report_sent = sd_saved = false;
     rep_init(&rep, DCC_BUILD, "menu");
+    {   static const char *const mi[] = { "A Serial", "B W5500", "^ SD card", "v Switching", "X Modem", "Y BBA",
+                                          "< Speed", "> Auto run", "St DC menu" };
+        vm_menu("DCCHECK", mi, (int)(sizeof mi / sizeof mi[0])); }
     show(C_TXT, "Pick a test (each runs on its own):");
     show(C_TXT, " A  serial cable: AT, rates, PPP call");
     show(C_TXT, " B  W5500 over the cable");
@@ -1633,6 +1730,8 @@ int main(int argc, char **argv) {
         continue;
     }
     if (b & CONT_DPAD_UP) {
+        {   static const char *const si[] = { "A Read", "B Files", "X Shared", "Y ISP flash", "St All" };
+            vm_menu("SD CARD", si, 5); }
         show(C_TXT, "SD card: which test?");
         show(C_TXT, " A  read: start the card, block 0, 1 MB read speed");
         show(C_TXT, " B  files: FAT, write 256 KB, read it back, delete");

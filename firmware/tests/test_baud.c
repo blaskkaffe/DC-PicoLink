@@ -75,10 +75,11 @@ int main(void) {
         for (int i = 0; i < 4 * AB_W32 && f5 < 0; i++) if (abc_step(&c5, 120192, 115200, true, 0)) f5 = i;
         ok = ok && f5 == 4 * AB_W32 - 1;
         /* a DC that really went to half the wire rate (dccheck's 57600 step after 115200: wire 120192):
-           its bytes break (framing errors), so 3 agreeing windows are enough */
+           its bytes break (framing errors): 3 since the candidate began are the proof (AB_FE_FAST), here at
+           the 2nd window (2026-12-17; 3 windows before) */
         abc_t c6 = {0}; int f6 = -1; fe = 0;
         for (int i = 0; i < 16 && f6 < 0; i++) { fe += 3; if (abc_step(&c6, 57703.0f, 120192, true, fe)) f6 = i; }
-        ok = ok && f6 == 2;
+        ok = ok && f6 == 1;
         /* many framing errors (every byte breaks, 2026-12-13): 2 agreeing windows; one stray error a
            window is not that proof: still 3 */
         abc_t c10 = {0}; int f10 = -1; fe = 0;
@@ -88,6 +89,16 @@ int main(void) {
         printf("%s auto-baud: half rate with many framing errors followed after %d windows, with one a window after %d\n",
                f10 == 1 && f11 == 2 ? "PASS" : "FAIL", f10 + 1, f11 + 1);
         ok = ok && f10 == 1 && f11 == 2;
+        /* faster: two clean windows well above the wire (one alone is not enough: it misread 1562500 in the sim) */
+        { abc_t cu = {0}; bool u1 = abc_step(&cu, 259300.0f, 57870, true, 0), u2 = abc_step(&cu, 259500.0f, 57870, true, 0);
+          printf("%s auto-baud: a faster Dreamcast followed on the 2nd clean window\n", !u1 && u2 ? "PASS" : "FAIL");
+          ok = ok && !u1 && u2; }
+        /* two stray framing errors on a working link (noise, a boot message) are no proof: a half-rate
+           window run without more errors still needs the 16 windows */
+        { abc_t cs = {0}; int fs = -1; uint32_t e2 = 0;
+          for (int i = 0; i < 40 && fs < 0; i++) { if (i == 1 || i == 5) e2++; if (abc_step(&cs, 57703.0f, 120192, true, e2)) fs = i; }
+          printf("%s auto-baud: 2 stray framing errors are no proof: a half-rate follow still needs 3 windows (window %d)\n", fs >= 2 ? "PASS" : "FAIL", fs + 1);
+          ok = ok && fs >= 2; }
         /* the same windows without framing errors (a DC at the wire rate sending no 1-bit pulses): 16 needed */
         abc_t c7 = {0}; int f7 = -1;
         for (int i = 0; i < 40 && f7 < 0; i++) if (abc_step(&c7, 57703.0f, 120192, true, 0)) f7 = i;
@@ -106,7 +117,7 @@ int main(void) {
         printf("%s auto-baud: half rate under an unfinished candidate followed after %d windows (with framing errors), %s without\n",
                (f8 >= 0 && f8 <= 4 && f9 < 0) ? "PASS" : "FAIL", f8 + 1, f9 < 0 ? "never" : "WRONGLY");
         printf("%s auto-baud: half-rate DC with framing errors followed after %d windows, without after %d\n",
-               (f6 == 2 && f7 == 16 * AB_W32 - 1) ? "PASS" : "FAIL", f6 + 1, f7 + 1);
+               (f6 == 1 && f7 == 16 * AB_W32 - 1) ? "PASS" : "FAIL", f6 + 1, f7 + 1);
         printf("%s auto-baud follows a DC whose windows alternate with half its rate (followed after %d/%d/%d windows)\n",
                ok ? "PASS" : "FAIL", followed + 1, f2 + 1, f3 + 1);
         fails += !ok;

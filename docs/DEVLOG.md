@@ -671,3 +671,16 @@ a mistake gives a status line instead of a crash.
   transmit (the dial tone), the modem keeps that over a restart of the box, and took "AT" for sound.
   Before the first AT the box now drops and raises DTR, ends voice transmit and receive (DLE ETX, DLE !),
   and tries the +++ escape if that was not enough.
+
+## 2026-12-17 (late): faster speed changes; dccheck on the VMU
+
+* The owner: 57600 took 2.8 s to switch to, the other rates 1.6 s. Nearly all of it was gathering pulses
+  (a 16-pulse window, "AT\r" gives ~10, ~2.7 tries a second), not the agreement rules: the half rate
+  needed one window more than the rest (a 115200 window without 1-bit pulses reads as 57600, so it needs
+  more proof). Tried in test_serial_sim: 12-pulse windows cut every step to 0.4-1.1 s, 57870 from 1.9 to
+  1.1 s, with every safety case passing; 10 and 8 followed a real 115200 Dreamcast to 57600 (openMenu's
+  probe) and misread 1562500. Also: 3 framing errors since a candidate began are proof the wire is
+  wrong, and then one usable window follows (two stray errors are not). One clean faster window alone
+  also misread 1562500: faster still needs two.
+* dccheck shows itself on a VMU (KallistiOS vmu_fb, 4x6 font, 12 x 5): menus as text lists (triggers
+  scroll), the running mode, step and newest line, and a checkmark with pass/fail/skip at the end.

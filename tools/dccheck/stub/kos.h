@@ -16,8 +16,9 @@ extern uint16_t *vram_s;
 #define BFONT_HEIGHT 24
 void bfont_draw_str_ex(void *b, uint32_t width, uint32_t fg, uint32_t bg, uint8_t bpp, bool opaque, const char *str);
 typedef struct maple_device maple_device_t;
-typedef struct { uint32_t buttons; } cont_state_t;
+typedef struct { uint32_t buttons; int ltrig, rtrig; } cont_state_t;
 #define MAPLE_FUNC_CONTROLLER 1
+#define MAPLE_FUNC_LCD 4
 maple_device_t *maple_enum_type(int n, uint32_t func);
 void *maple_dev_status(maple_device_t *d);
 #define CONT_A 4
