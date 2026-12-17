@@ -69,15 +69,17 @@ static inline uint32_t led_way_hue(int way) {
 }
 
 /* data dips (and SD flickers): count = any counter that moves with the traffic */
-typedef struct { uint32_t seen, dark_until, next_ok; bool init; } led_act_t;
+/* times as when the dip began, compared as time since (unsigned) and ended once seen past: a signed
+   `now - next_ok` stopped the dips for 24.8 days after a long idle (constant USB power, 2026-12-17) */
+typedef struct { uint32_t seen, at; bool init, dark, gap; } led_act_t;
 static inline bool led_act_dark(led_act_t *a, uint32_t count, uint32_t now_ms) {
-    if (!a->init) { a->init = true; a->seen = count; a->next_ok = a->dark_until = now_ms; return false; }
-    if (count != a->seen && (int32_t)(now_ms - a->next_ok) >= 0) {
-        a->dark_until = now_ms + LED_ACT_DARK_MS;
-        a->next_ok = now_ms + LED_ACT_DARK_MS + LED_ACT_GAP_MS;
-    }
+    if (!a->init) { a->init = true; a->seen = count; return false; }
+    uint32_t age = now_ms - a->at;
+    if (a->dark && age >= LED_ACT_DARK_MS) a->dark = false;
+    if (a->gap && age >= LED_ACT_DARK_MS + LED_ACT_GAP_MS) a->gap = false;
+    if (count != a->seen && !a->gap) { a->at = now_ms; a->dark = a->gap = true; }
     a->seen = count;
-    return (int32_t)(now_ms - a->dark_until) < 0;
+    return a->dark;
 }
 
 /* two short white ticks: DCNet */

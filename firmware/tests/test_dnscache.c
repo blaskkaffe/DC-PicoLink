@@ -55,6 +55,11 @@ int main(void) {
     CHECK(dnc_lookup(&c, &dq, q, 2000, o, sizeof o) == 0, "AAAA is another question");
     q2 = question(q, 1, "master.id-q3a.games.sega.nev", 1); dns_parse(q, q2, &dq);
     CHECK(dnc_lookup(&c, &dq, q, 2000, o, sizeof o) == 0, "another name: miss");
+    /* a box that stays on: other questions now and then, the kept one asked again 49.7 days on
+       (the ms clock wrapped: it read as fresh again) */
+    for (uint32_t d = 1; d <= 49; d++) dnc_lookup(&c, &dq, q, 1000u + d * 86400000u, o, sizeof o);
+    q2 = question(q, 1, "master.id-q3a.games.sega.net", 1); dns_parse(q, q2, &dq);
+    CHECK(dnc_lookup(&c, &dq, q, 1000u + 4294967296ull % 0xFFFFFFFFull + 60000u, o, sizeof o) == 0, "asked again after the clock wrapped: asked upstream");
     /* what must not be kept */
     CHECK(!dnc_store(&c, a, answer(a, 1, "x.example", 1, 2, 0, 0, false), 0), "SERVFAIL not kept");
     CHECK(!dnc_store(&c, a, answer(a, 1, "x.example", 1, 0, 1, 300, true), 0), "truncated not kept");

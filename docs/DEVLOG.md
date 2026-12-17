@@ -639,3 +639,14 @@ a mistake gives a status line instead of a crash.
   each time, so a slow GitHub took the armed flag with it. Now the box keeps the last plan it got
   and serves that copy when GitHub does not answer, and dccheck counts "auto 1" on its own and asks
   again (up to three times) when the plan did not come.
+* The owner: the box and cable are now on their own USB supply, no longer switched with the Dreamcast,
+  so they stay on for hours. That is why this showed now: powered with the Dreamcast every test ran
+  seconds after power-up. Every time comparison in the cable, the box and dccheck was checked:
+  the SD-busy window of the slot card (3 s after power-up and every 71.6 min), the LED's data dips (stopped
+  for 24.8 days after an idle), the box's recent-request list (dclan, 24.8 days) and its DNS cache (an
+  answer asked for again 49.7 days on read as fresh) are fixed the same way; dccheck uses a 64-bit clock.
+  test_serial_sim used its own floating-point hold-off and could not see it: it now uses deadline_model on
+  a 32-bit clock and walks the ladder 2 s, 53 min and 18 h after power-up (the old code: 0 of 18 at 53 min,
+  as on the console).
+* iPhone: the page saved to the home screen has no back button; the session log download replaced the
+  page. Downloads there go to the share sheet now (the page stays); .DCI save links got a file name.

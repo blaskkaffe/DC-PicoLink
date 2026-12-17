@@ -10,6 +10,7 @@
  *   - a loader at 120192, an SD session, then the game at 111607 (the cable forgets and starts again);
  *   - Quake III over serial: PPP frames both ways for a while, nothing may be lost.
  */
+#include "../deadline_model.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -124,8 +125,13 @@ typedef struct {
     size_t hint, done;   /* edges consumed */
     int followed;
     double host;         /* host rate (cur_baud) */
-    double holdoff_until;
+    dl_t holdoff;        /* main.c's baud_holdoff, on the cable's 32-bit microsecond clock */
 } ab_t;
+/* the cable's time_us_32 at simulated time t: the session starts `sim_uptime_us` after the cable's power-up.
+   Powered with the Dreamcast that is a few seconds; on its own supply (constant USB power) it is hours, and
+   the hold-off set at power-up blocked every speed change 36-72 minutes in (2026-12-17). */
+static uint64_t sim_uptime_us = 2000000;
+static uint32_t cable_us(double t) { return (uint32_t)(sim_uptime_us + (uint64_t)(t * 1e6)); }
 /* feed the low periods that ended before `until`; may change r->wire (between characters) */
 static void ab_run(ab_t *a, rx_t *r, const line_t *l, double until, uint32_t fe_count) {
     for (; a->done + 1 < l->n && l->t[a->done + 1] <= until; a->done++) {
@@ -139,7 +145,7 @@ static void ab_run(ab_t *a, rx_t *r, const line_t *l, double until, uint32_t fe_
         float rate; bool clean;
         if (!abw_measure(a->win, AB_WIN, (float)SYS_HZ, &rate, &clean)) continue;
         if (rate > AB_MAX_RATE) { a->abc.cand = 0; a->abc.n = 0; continue; }
-        if (l->t[a->done] < a->holdoff_until) continue;
+        if (dl_ahead(&a->holdoff, cable_us(l->t[a->done]))) continue;
         if (!abc_step(&a->abc, rate, (float)r->wire, clean, fe_count)) continue;
         r->wire = snap_dc_rate(rate);
         a->followed++;
@@ -169,6 +175,7 @@ static void sim_init(sim_t *s, double dc_rate, double start_wire) {
     s->dc_rate = dc_rate;
     s->rx.wire = start_wire; s->srx.rate = dc_rate;
     s->ab.host = start_wire;
+    dl_set(&s->ab.holdoff, 0, 1500000u);              /* apply_baud(DEFAULT_BAUD) at the cable's power-up */
     hayes_init(&s->hay);
     hdlc_init(&s->esp_hdlc, esp_frame, s);
     hdlc_init(&s->dc_hdlc, dc_frame, s);
@@ -330,8 +337,14 @@ int main(void) {
         fails += !ok;
         free(s);
     }
-    {   /* dccheck from 0.5.0.10: the ladder up to the Dreamcast's fastest rate and straight back down
+    static const struct { uint64_t us; const char *what; } ups[] = {
+        { 2000000ull, "2 s after power-up (powered with the Dreamcast)" },
+        { 53ull * 60 * 1000000, "53 min after power-up (own supply)" },
+        { 18ull * 3600 * 1000000, "18 h after power-up (own supply)" } };
+    for (int u = 0; u < 3; u++) {   /* dccheck from 0.5.0.10: the ladder up to the Dreamcast's fastest rate and straight back down
            (57870, 260417, 520833, 781250, 1562500, 120192), then PPP at 1562500 */
+        sim_uptime_us = ups[u].us;
+        printf("  (the cable %s)\n", ups[u].what);
         sim_t *s = calloc(1, sizeof *s); dc_t = 0;
         sim_init(s, rates[1], 115200);
         s->t = 0.1;
