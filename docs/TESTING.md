@@ -69,7 +69,7 @@ address (`-v` prints every frame).
       (`reporting with this box's own ID`); power the DreamPi off: after ~90 s and no running
       session `reporting as ... (the other device's ID)`; power it on: back to the own ID.
 - [ ] Peer-to-peer game (ChuChu Rocket!, Planet Ring): with the VPN on a shared IPv4.
-- [ ] DCNet: ISP password `password`, dial with `*69` in front: `DCNet: connected to <AP>`.
+- [ ] DCNet: select DCNet on the page, ISP password `password`, dial: `DCNet: connected to <AP>`.
 - [ ] Hang up and dial again (no restart needed).
 - [ ] Fast serial (dcload-serial 1.5 Mbaud from a computer on the Zero's USB).
 - [ ] No Dreamcast, computer on the Zero's USB: `screen` the port, `AT` -> `OK` from the ESP32.

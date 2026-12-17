@@ -609,3 +609,12 @@ a mistake gives a status line instead of a crash.
   Dreamcast went silent. Not found yet; left out of the next plan.
 * Test plans can now name single checks per step ("w5500 udp.burst speed kos.drops"); shared logs
   hide the Wi-Fi name, the public address, the box's IDs and half of each MAC (a page setting, on).
+
+## 2026-12-17: the page's home list in rows; the *69 prefix removed
+
+* The owner asked for a cleaner page: the `*69` choice (with DCNow! selected, a call starting with
+  *69 still went to DCNet) and its tick box are gone; the network switch alone decides. A box set to
+  the old prefix mode starts as plain DCNow!.
+* "Internet for the Dreamcast" on the home tab was one block of text; it is a row per part now
+  (serial PPP, W5500 cable, USB modem, VPN, DCNow!, DCNet, Netlink, DNS, home network, port
+  forwarding): the name, a coloured state, and the numbers in small text under it. Nothing dropped.
