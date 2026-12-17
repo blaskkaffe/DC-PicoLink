@@ -618,3 +618,19 @@ a mistake gives a status line instead of a crash.
 * "Internet for the Dreamcast" on the home tab was one block of text; it is a row per part now
   (serial PPP, W5500 cable, USB modem, VPN, DCNow!, DCNet, Netlink, DNS, home network, port
   forwarding): the name, a coloured state, and the numbers in small text under it. Nothing dropped.
+
+## 2026-12-17 (evening): the auto-baud hold-off, again
+
+* The automatic run on 0.5.0.14, 53 minutes after power-up: every serial rate but 115200 failed
+  (ser.at, the 1.5M call, the speed menu's calls, the switching test). The cable measured the
+  Dreamcast (`DC transmits at ~57705 baud ... wire 115200`) and never followed.
+* The hold-off (no following for 1.5 s after a host speed change) is set at power-up and looked at
+  only in serial mode. 0.5.0.13's deadline_model cleared a passed deadline only when looked at; looked
+  at for the first time 36-72 minutes after power-up, `(int32_t)(now - until)` had wrapped and it
+  read "ahead" for the rest of that half hour. Runs close to power-up worked, which hid it.
+* deadline_model now keeps the start and the duration and compares the time since the start
+  (unsigned): looked at late it is past. test_deadline gained the late-first-look case (the old
+  version held 9198 of 9253 such checks).
+* Same run, W5500: kos.drops counted 218-261 UDP datagrams with a bad checksum per run, about the
+  number missing at low rates: the bytes are damaged on the way to the Dreamcast (the cable's MISO),
+  not lost. Next: MISO timing.
