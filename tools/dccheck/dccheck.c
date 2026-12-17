@@ -525,6 +525,10 @@ static int udp_ask(struct in_addr to, int port, const void *q, size_t qn, uint8_
 static const char *path_name = "?";
 /* the speed tests' names carry the way or the serial rate when one report has several ("speed.down@1.5M") */
 static char stag[8];
+static const char *stag_sfx = "";                  /* "h": the run with the scheduler at 1000 Hz */
+static int sp_rate;                                /* the plan's "speed serial <rate>": only that rate */
+/* what the Dreamcast's serial port took in (the counted device, sio_rx) */
+static struct { uint32_t bytes, good, bad, full, paused, maxcall; uint16_t fcs; uint32_t n; bool esc; } sio;
 static const char *nm(const char *base) {
     static char b[4][24]; static int i;
     i = (i + 1) & 3;
@@ -920,6 +924,12 @@ static void speed_checks(void) {
                   isz = i1.pkt_recv_bad_size - i0.pkt_recv_bad_size;
     result(nm("kos.drops"), ub || us || ib || isz ? 'F' : 'P', "KallistiOS dropped: UDP bad checksum %lu, bad size %lu, no socket %lu; IP bad checksum %lu, bad size %lu",
            ub, us, un, ib, isz);
+    if (!strcmp(path_name, "serial") || !strcmp(path_name, "speed")) {
+        if (!ser_bps) return;
+        result(nm("ser.dcrx"), sio.bad || sio.full || sio.paused ? 'F' : 'P', "%lu frames ok, %lu bad FCS; ring full %lu, paused %lu, top %lu B",
+               (unsigned long)sio.good, (unsigned long)sio.bad, (unsigned long)sio.full, (unsigned long)sio.paused, (unsigned long)sio.maxcall);
+        rep_log(&rep, "serial into the Dreamcast%s: %lu bytes; scheduler %u Hz", stag, (unsigned long)sio.bytes, (unsigned)thd_get_hz());
+    }
 }
 
 static uint32_t http_data_ms;                    /* the last http(): when its last byte came (from the start) */
@@ -1179,6 +1189,50 @@ static const char *rate_tag(int rate) {
     else snprintf(t, sizeof t, "@%dk", (rate + 500) / 1000);
     return t;
 }
+/* libppp's serial device (ppp_scif.c), counted: every byte the Dreamcast takes from KallistiOS's serial
+   ring, every PPP frame checked (FCS-16) before libppp sees it, and how full the ring was. The ring is
+   1 KB (scif.c); at 1562500 it fills in 6.5 ms, and KallistiOS switches threads only 100 times a second
+   (THD_SCHED_HZ): a thread that holds the CPU for a timeslice lets it overflow. When nearly full,
+   KallistiOS sets SCSPTR2 to 0x20 (its "pause"), which the cable cannot see (it drives that line low
+   itself): a read that finds it set, or 1 KB at once, means the ring was full. Session 7: 13 of 48
+   datagrams lost at 1562500 that the box had sent. */
+#ifndef PPP_TX_END_OF_PKT
+#define PPP_TX_END_OF_PKT 1
+#endif
+static void sio_byte(uint8_t c) {
+    if (c == 0x7E) {
+        if (sio.n >= 4) { if (sio.fcs == 0xF0B8) sio.good++; else sio.bad++; }
+        sio.fcs = 0xFFFF; sio.n = 0; sio.esc = false; return;
+    }
+    if (c == 0x7D) { sio.esc = true; return; }
+    if (sio.esc) { c ^= 0x20; sio.esc = false; }
+    uint16_t f = sio.fcs ^ c;
+    for (int k = 0; k < 8; k++) f = (f & 1) ? (uint16_t)((f >> 1) ^ 0x8408) : (uint16_t)(f >> 1);
+    sio.fcs = f; sio.n++;
+}
+static int sio_init(ppp_device_t *self) { (void)self; return 0; }
+static int sio_shutdown(ppp_device_t *self) { (void)self; return scif_shutdown(); }
+static int sio_tx(ppp_device_t *self, const uint8_t *data, size_t len, uint32_t flags) {
+    (void)self;
+    for (size_t i = 0; i < len; i++) scif_write(data[i]);
+    if (flags & PPP_TX_END_OF_PKT) scif_flush();
+    return 0;
+}
+static const uint8_t *sio_rx(ppp_device_t *self, ssize_t *out_len) {
+    static uint8_t rb[1024];
+    (void)self;
+    if (*(volatile uint16_t *)0xFFE80020 & 0x20) sio.paused++;
+    ssize_t cnt = 0; int rc;
+    while (cnt < 1024 && (rc = scif_read()) != -1) rb[cnt++] = (uint8_t)rc;
+    *out_len = cnt;
+    if (!cnt) return NULL;
+    sio.bytes += (uint32_t)cnt;
+    if ((uint32_t)cnt > sio.maxcall) sio.maxcall = (uint32_t)cnt;
+    if (cnt >= 992) sio.full++;
+    for (ssize_t i = 0; i < cnt; i++) sio_byte(rb[i]);
+    return rb;
+}
+static ppp_device_t sio_dev = { "scif", "dccheck: the serial port, counted", 0, 0, NULL, sio_init, sio_init, sio_shutdown, sio_tx, sio_rx };
 static bool ser_call(int rate) {
     char got[96];
     ser_open(rate);
@@ -1190,6 +1244,8 @@ static bool ser_call(int rate) {
     if (at("ATDT1111111", "CONNECT", 10000, got, sizeof got) != 1) { result(tn, 'F', "%d baud: no CONNECT (%.40s)", rate, got); return false; }
     ppp_init();
     if (ppp_scif_init(rate) < 0) { result(tn, 'F', "%d baud: ppp_scif_init failed", rate); return false; }
+    memset(&sio, 0, sizeof sio); sio.fcs = 0xFFFF;
+    ppp_set_device(&sio_dev);                      /* the same device, counted */
     ppp_set_login("dream", "cast");
     uint64_t t1 = ms();
     int c = ppp_connect();
@@ -1206,7 +1262,7 @@ static int ser_speed_ladder(const int *rates, int n, bool keep_last, bool *up) {
     *up = false;
     for (int i = 0; i < n; i++) {
         show(C_DIM, "serial at %d baud: call, line test, speed down and up...", rates[i]);
-        snprintf(stag, sizeof stag, "%s", rate_tag(rates[i]));
+        snprintf(stag, sizeof stag, "%s%s", rate_tag(rates[i]), stag_sfx);
         if (ser_call(rates[i])) {
             int f0 = rep.fail;
             speed_checks();
@@ -1250,8 +1306,21 @@ static void speed_run(unsigned what) {
             static const int rates[] = { 115200, 230400, 520833, 781250, 1562500 };
             path_name = "serial";
             bool last = what == SP_SER, isup = false;
-            int best = ser_speed_ladder(rates, 5, last, &isup);
-            ser_speed_summary(best, 1562500);
+            if (sp_rate) {
+                /* the plan's "speed serial <rate>": that rate only, as KallistiOS runs (100 Hz), then
+                   again with the scheduler at 1000 Hz: a loss that goes away there is KallistiOS's ring
+                   overflowing between two runs of its PPP thread, not the line */
+                int one[1] = { sp_rate };
+                ser_speed_ladder(one, 1, false, &isup);
+                thd_set_hz(1000);
+                stag_sfx = "h";
+                ser_speed_ladder(one, 1, last, &isup);
+                stag_sfx = "";
+                thd_set_hz(100);
+            } else {
+                int best = ser_speed_ladder(rates, 5, last, &isup);
+                ser_speed_summary(best, 1562500);
+            }
             if (isup) up = SP_SER;
         }
     }
@@ -1767,7 +1836,7 @@ static void plan_fetch(struct in_addr box) {
     plan_have = c == 200 && !strncmp(plan, "source ", 7);
     plan_armed = c == 200 && strstr(plan, "\nauto 1\n");   /* armed counts even when the plan itself did not come (it is asked for again) */
 }
-typedef struct { char kind; unsigned sub; char name[24]; char only[96]; } step_t;
+typedef struct { char kind; unsigned sub; int rate; char name[24]; char only[96]; } step_t;
 static int plan_parse(step_t *st, int cap) {
     int n = 0;
     for (char *l = plan; l && *l && n < cap; ) {
@@ -1797,6 +1866,7 @@ static int plan_parse(step_t *st, int cap) {
                 int o = snprintf(s.name, sizeof s.name, "%s", w[0]);
                 if (first_check == 2 && k >= 2) snprintf(s.name + o, sizeof s.name - (size_t)o, " %s", a);
                 for (int i = first_check; i < k; i++) {
+                    if (s.kind == 'L' && w[i][0] >= '1' && w[i][0] <= '9') { s.rate = atoi(w[i]); continue; }   /* speed serial 1562500 */
                     size_t ol = strlen(s.only);
                     snprintf(s.only + ol, sizeof s.only - ol, "%s%s", ol ? " " : "", w[i]);
                 }
@@ -1831,7 +1901,9 @@ static void plan_run(void) {
         snprintf(only, sizeof only, "%s", st[i].only);   /* only these checks (empty: all) */
         if (only[0]) show(C_DIM, "only: %s", only);
         plan_running = true;
+        sp_rate = st[i].rate;
         test_run(st[i].kind, st[i].sub, false);
+        sp_rate = 0;
         plan_running = false;
         only[0] = 0;
         res[i].pass = rep.pass; res[i].fail = rep.fail; res[i].skip = rep.skip;

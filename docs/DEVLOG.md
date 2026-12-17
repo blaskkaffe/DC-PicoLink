@@ -777,3 +777,10 @@ box waits for an LCP request). The step now tries again at 14400 (V.32bis) with 
 Keys: 1111111 heard as 11111; the first two lost, the rest 200 ms apart (one 99).
 Page: in the home-screen web app the session log's share sheet was refused (iOS needs the tap; the
 fetch had used it up) and nothing showed; now a "Save" button appears when that happens.
+- 1562500 (session 7: 13 of 48 lost after the box, ser.call fine): KallistiOS's serial ring (scif.c) is
+  1 KB, filled by the receive interrupt and emptied only when libppp's thread runs; at 1562500 it fills in
+  6.5 ms while the scheduler switches threads at 100 Hz (10 ms). rb_push_char does not check for a full
+  ring, and the "pause" it signals (SCSPTR2 = 0x20, CTS) is on a line the cable drives low itself. dccheck
+  now counts what the Dreamcast's port took (ser.dcrx: PPP frames good / bad FCS, reads that found the ring
+  full or paused) and the plan's "speed serial 1562500" runs that rate at 100 Hz and again at 1000 Hz.
+- The plan is now a short run on these two faults (W5500 raw read in detail, 1562500 twice, a W5500 check).
