@@ -709,3 +709,15 @@ a mistake gives a status line instead of a crash.
   box now logs how long the modems trained, the bytes each way in the call (926 from the Dreamcast in the
   whole session: PPP never came), and the modem's own report on the call (AT#UD: line quality, levels,
   retrains, why it ended) after each hang-up.
+
+### 2026-12-17: dccheck's modem step hung (session 5, 0.5.0.17)
+The box's USB modem trained 25 s and said CONNECT 33600; the trace has not one byte from the Dreamcast
+after it, and the box hung up after 90 s without PPP. dccheck never came back: KallistiOS's ppp_modem
+device loops for ever in tx while the modem takes no bytes (its own FIXME), holding libppp's lock, and
+ppp_connect waits on a semaphore with no time limit. dccheck now gives libppp its own modem device (tx
+gives up after 1 s without progress or when the carrier drops, bytes counted each way), a 45 s
+watchdog ends ppp_connect, the Dreamcast hangs up, and the result modem.data says what its modem took
+and gave. A line that did not come up in the automatic run sends its report over the W5500.
+Same session: MISO sweep d0-d4 all lost 5-8 % of 1 KB datagrams to bad UDP checksums, the same at
+25 KB/s as at 600 KB/s, while everything up from the Dreamcast arrived whole: the sample delay is not
+it. d5 broke the box's answer to the setting itself (the cable had logged it): reported as the edge.
