@@ -704,3 +704,8 @@ a mistake gives a status line instead of a crash.
   control answer always fits.
 * The modem "51 s": ATA went out after 8 s as meant (the monitor stamps a line when the next arrives); the
   two modems then trained for 44 s and settled on V.32bis 14400: a poor line between them.
+* The owner has an LVI and games usually connect at 33600 (now and then 28800 or 14400); KallistiOS's
+  driver asks V.8 automode for the highest rate too, so the 14400 call was a bad one, not a limit. The
+  box now logs how long the modems trained, the bytes each way in the call (926 from the Dreamcast in the
+  whole session: PPP never came), and the modem's own report on the call (AT#UD: line quality, levels,
+  retrains, why it ended) after each hang-up.
