@@ -136,6 +136,19 @@ int main(void) {
         CHECK(n < sizeof small);
     }
 
+    /* the cable's queue to the ESP32 (8 KiB): bulk frames go in only while link_bulk_ok; at every moment a
+       control answer must still fit, or the hello waits on a queue that only transfers drain (2026-12-17) */
+    {
+        uint32_t size = 8192, used = 0; unsigned seed = 7, refused = 0;
+        for (int i = 0; i < 200000; i++) {
+            seed = seed * 1103515245u + 12345u;
+            uint32_t frame = LINK_MAX_WIRE / 2 + (seed >> 8) % (LINK_MAX_WIRE / 2 + 1);   /* 0.5 .. 1 of the largest */
+            if (link_bulk_ok(size - used)) used += frame;                                    /* the Dreamcast sends */
+            if ((seed >> 20) % 3 == 0) used = used > 1200 ? used - 1200 : 0;                /* a transfer drains a chunk */
+            if (!link_reply_ok(size - used)) refused++;
+        }
+        CHECK(refused == 0);
+    }
     printf("OK: %u packets (%zu wire bytes) round-trip, 2000 damaged packets rejected, seq loss counted, dc1 answers\n",
            packets, bytes);
     return 0;

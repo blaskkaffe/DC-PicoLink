@@ -36,6 +36,14 @@
 #define LINK_MAX_PACKET   (LINK_HDR + LINK_MAX_PAYLOAD + LINK_CRC)
 /* COBS adds one byte per 254 (rounded up) plus the leading code; plus the 0x00 */
 #define LINK_MAX_WIRE     (LINK_MAX_PACKET + LINK_MAX_PACKET / 254u + 2u)
+/* Room in a queue to the other side. Bulk (the Dreamcast's W5500 frames and serial bytes) is queued only while
+   two of the largest packets still fit, so a control answer (the hello, a dc1 reply) always finds room: when
+   it did not, the cable held the ESP32's hello until it could answer, started no transfer meanwhile (the
+   queue only drains by transfers), and both sides took the link for down after 3 s, after every W5500
+   speed test at ~1000 KB/s to the box (2026-12-17). */
+#define LINK_BULK_ROOM   (2u * LINK_MAX_WIRE)
+static inline bool link_bulk_ok(uint32_t room) { return room >= LINK_BULK_ROOM; }
+static inline bool link_reply_ok(uint32_t room) { return room >= LINK_MAX_WIRE; }
 #define LINK_BAUD         3000000u
 
 enum { LINK_CH_API = 0, LINK_CH_STAT = 1, LINK_CH_SER = 2, LINK_CH_ETH = 3, LINK_CH_SD = 4, LINK_CH_TEST = 5, LINK_CH_LED = 6, LINK_CH_FW = 7, LINK_CH_COUNT };

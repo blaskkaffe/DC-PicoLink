@@ -489,7 +489,7 @@ static void dc_to_usb(void) {
         uint8_t buf[256];
         while (used) {
             uint32_t take = used < sizeof buf ? used : sizeof buf, n = 0;
-            if (LINK_TX_SIZE - (link_tx_wr - link_tx_rd) < LINK_MAX_WIRE) break;   /* no room: RTS logic below holds the DC */
+            if (!link_bulk_ok(LINK_TX_SIZE - (link_tx_wr - link_tx_rd))) break;   /* no room: RTS logic below holds the DC */
             for (uint32_t i = 0; i < take; i++) {
                 uint32_t wd = rx_ring[(rx_rd + i) & (RX_WORDS - 1)];
                 bool ok = rx_ok(wd);
@@ -645,7 +645,7 @@ bool tud_network_recv_cb(const uint8_t *src, uint16_t size) {
     if (eth_bridge()) {
     net_rx_retry = true;
     if (!link_up || size > 1514) { net_in_drop++; return true; }
-    if (LINK_TX_SIZE - (link_tx_wr - link_tx_rd) < LINK_MAX_WIRE) { net_in_full++; return false; }
+    if (!link_bulk_ok(LINK_TX_SIZE - (link_tx_wr - link_tx_rd))) { net_in_full++; return false; }
     link_send(LINK_CH_ETH, src, size);
     net_in++;
     return true;
@@ -709,7 +709,7 @@ static void net_task(void) {
         if (eth_to_link()) {                          /* to the ESP32 */
             static uint8_t f[1514];
             if (d->len > sizeof f) { w5_net_tx_pop(); link_eth_drop++; }
-            else if (LINK_TX_SIZE - (link_tx_wr - link_tx_rd) >= LINK_MAX_WIRE) {
+            else if (link_bulk_ok(LINK_TX_SIZE - (link_tx_wr - link_tx_rd))) {          /* room left for answers (link_model.h) */
                 w5_net_tx_copy(d, f);
                 uint16_t n = d->len;
                 w5_net_tx_pop();
@@ -1716,7 +1716,7 @@ static void led_task(void) {}
 /* computer's terminal -> ESP32 while no Dreamcast is on (see ser_bridge) */
 static void ser_bridge_task(void) {
     if (!ser_bridge()) return;
-    while (tud_cdc_available() && LINK_TX_SIZE - (link_tx_wr - link_tx_rd) >= LINK_MAX_WIRE) {
+    while (tud_cdc_available() && link_bulk_ok(LINK_TX_SIZE - (link_tx_wr - link_tx_rd))) {
         uint8_t b[256];
         uint32_t n = tud_cdc_read(b, sizeof b);
         if (!n) break;

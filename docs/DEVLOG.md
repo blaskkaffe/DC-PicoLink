@@ -671,3 +671,36 @@ a mistake gives a status line instead of a crash.
   transmit (the dial tone), the modem keeps that over a restart of the box, and took "AT" for sound.
   Before the first AT the box now drops and raises DTR, ends voice transmit and receive (DLE ETX, DLE !),
   and tries the +++ escape if that was not enough.
+
+## 2026-12-17 (late): faster speed changes; dccheck on the VMU
+
+* The owner: 57600 took 2.8 s to switch to, the other rates 1.6 s. Nearly all of it was gathering pulses
+  (a 16-pulse window, "AT\r" gives ~10, ~2.7 tries a second), not the agreement rules: the half rate
+  needed one window more than the rest (a 115200 window without 1-bit pulses reads as 57600, so it needs
+  more proof). Tried in test_serial_sim: 12-pulse windows cut every step to 0.4-1.1 s, 57870 from 1.9 to
+  1.1 s, with every safety case passing; 10 and 8 followed a real 115200 Dreamcast to 57600 (openMenu's
+  probe) and misread 1562500. Also: 3 framing errors since a candidate began are proof the wire is
+  wrong, and then one usable window follows (two stray errors are not). One clean faster window alone
+  also misread 1562500: faster still needs two.
+* dccheck shows itself on a VMU (KallistiOS vmu_fb, 4x6 font, 12 x 5): menus as text lists (triggers
+  scroll), the running mode, step and newest line, and a checkmark with pass/fail/skip at the end.
+* The page lost the box now and then during dccheck's runs. Not memory: PSRAM's lowest (7.8 KB) was
+  before the run (the run clears the session log, and the watch that says such a low at once said
+  nothing in it). The web server keeps 4 connections and closes the least recently used for a new one;
+  the Dreamcast's many short requests can push the phone's out. The box now says when all are in use
+  and whose they are (to decide on more sockets from evidence: 24 are shared by everything), the page
+  shows "reconnecting..." and says it lost the box only after three missed polls, and a poll gives up
+  after 6 s.
+* 0.5.0.16 on the console: the USB modem was found and answered (the wake-up before AT works), but ATA
+  came 51 s after the dial and no PPP followed; after that modem call every switch to serial failed
+  (the cable saw no byte from the Dreamcast at all), where 0.5.0.15 passed 17 of 17: the plan now runs
+  the switching before the modem to tell. The MISO sweep's results were all dropped by the plan's
+  filter (named miso.*, the step said miso.sweep): now miso.sweep.*; "fast" (sync off) broke the W5500
+  (garbage MAC, 26 resyncs) and goes last.
+* The cable link went down (3 s) after every W5500 speed test: during the fastest upload the cable's
+  queue to the ESP32 filled with the Dreamcast's frames to within one packet; the box's hello then found
+  no room for its answer, the cable held it, and a held packet stops all transfers, the only thing that
+  drains the queue. Bulk now leaves room for two packets (link_model.h link_bulk_ok); test_link checks a
+  control answer always fits.
+* The modem "51 s": ATA went out after 8 s as meant (the monitor stamps a line when the next arrives); the
+  two modems then trained for 44 s and settled on V.32bis 14400: a poor line between them.

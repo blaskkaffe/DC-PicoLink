@@ -13,12 +13,13 @@
 # 2026-12-17 (evening): serial passed at every rate on 0.5.0.15; 1562500 still lost 12 of 48 (the box now says
 # whether it dropped them itself), the W5500 MISO timing sweep (which setting has no bad checksums), the
 # cable no longer holds its link through a W5500 overflow, the USB modem after a restart of the box.
-# Unplug and plug in the USB modem before the run.
+# Unplug and plug in the USB modem before the run. The switching test goes before the modem now: after a real
+# modem call (0.5.0.16) every switch to serial failed; this shows whether the modem test caused it.
 serial ser.at fast
 speed serial
 w5500 miso.sweep
 w5500 udp.burst speed kos.drops ping
 speed w5500
-modem
-sd read
 switch 2
+sd read
+modem

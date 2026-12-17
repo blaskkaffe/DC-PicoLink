@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <ctype.h>
 #include "esp_http_server.h"
+#include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
@@ -164,11 +165,11 @@ static const char PAGE[] =
 "function tab(){const t=location.hash.slice(1),v=['home','saves','debug','settings'].includes(t)?t:'home';document.querySelector('main').dataset.tab=v;for(const a of document.querySelectorAll('#tabs a'))a.classList.toggle('on',a.dataset.tab==v)}addEventListener('hashchange',()=>{tab();scrollTo(0,0)});tab();"
 "function look(){for(const b of document.querySelectorAll('[data-k] button'))b.classList.toggle('on',Look.pref[b.parentNode.dataset.k]==b.dataset.v)}"
 "for(const b of document.querySelectorAll('[data-k] button'))b.onclick=()=>{Look.set(b.parentNode.dataset.k,b.dataset.v);look()};look();"
-"let ln=0,sn=0,asq=-1,nfx=false,wlist=[];const $=i=>document.getElementById(i);"
+"let ln=0,sn=0,asq=-1,nfx=false,wlist=[],lkm=0;const $=i=>document.getElementById(i);"
 "function hexs(h){let s='';for(let i=0;i<h.length;i+=2){const c=parseInt(h.substr(i,2),16);s+=c==13?'':c==10?'\\n':(c>=32&&c<127)?String.fromCharCode(c):'\\u00b7'}return s}"
 "const sp={dc:'',esp:''},spt={dc:0,esp:0};function serLine(d,t){if(!t.trim())return;const e=document.createElement('div');if(d=='dc')e.className='dc';e.textContent=(d=='dc'?'DC> ':'>DC ')+t;$('ser').appendChild(e)}function serAdd(d,h){for(let i=0;i<h.length;i+=2){const c=parseInt(h.substr(i,2),16);if(c==13||c==10){serLine(d,sp[d]);sp[d]='';continue}sp[d]+=(c>=32&&c<127)?String.fromCharCode(c):'\\u00b7';if(sp[d].length>=120){serLine(d,sp[d]);sp[d]=''}}spt[d]=Date.now()}function serFlush(){for(const d of ['dc','esp'])if(sp[d]&&Date.now()-spt[d]>1500){serLine(d,sp[d]);sp[d]=''}}"
 "let uchx=false;const pv=v=>(v||'').replace(/^(\\d+\\.\\d+\\.\\d+\\.\\d+)-(\\w+)/,'$1 \\u00b7 $2');function updDraw(u){if(!u)return;let t=`This box: ESP32 ${pv(u.esp)}, cable ${pv(u.cable)||'not answering'}`;t+='\\n'+(u.latest?`${u.ch=='test'?'Newest test build':'Newest release'}: ${pv(u.latest)}${u.date?' ('+u.date+(u.ch=='test'&&u.from?', '+u.from:'')+')':''}${u.need?'':' (both boards run it)'}`:u.checked<0?'Not checked yet':'Nothing found');if(u.checked>=0)t+=`\\nChecked ${u.checked<90?u.checked+' s':Math.round(u.checked/60)+' min'} ago`;$('uin').textContent=t;$('ust').textContent=(u.busy||'')+(u.err?(u.busy?'\\n':'')+u.err:'');const go=$('ugo');go.style.display=u.latest&&u.need?'':'none';go.textContent='Update '+(u.need==3?'both boards':u.need==1?'the ESP32':'the cable')+' to '+pv(u.latest);go.disabled=u.running;$('uck').disabled=u.running;if(!uchx)$('uch').value=u.ch;$('unt').checked=u.notify;const nw=!!(u.need&&u.latest);$('hubd').style.display=nw?'block':'none';$('unb').style.display=nw&&u.notify&&u.latest!=u.seen?'':'none';$('unv').textContent=pv(u.latest);$('unv').dataset.v=u.latest||''}function wfDraw(w){if(!w)return;const lv=!w.up?0:w.rssi>-60?3:w.rssi>-72?2:1;for(let i=1;i<=3;i++)$('b'+i).style.opacity=i<=lv?1:.25;$('wx').style.display=w.up?'none':'';$('hwf').title=w.up?`Wi-Fi: ${w.ssid}, ${w.rssi} dBm`:'Wi-Fi: not connected'}const up=o=>fetch('/api/upd',{method:'POST',body:new URLSearchParams(o)});$('hwf').onclick=()=>$('dwf').showModal();$('hub').onclick=()=>$('dup').showModal();$('unu').onclick=()=>$('dup').showModal();for(const b of document.querySelectorAll('[data-x]'))b.onclick=()=>$(b.dataset.x).close();$('ugo').onclick=()=>{if(confirm($('ugo').textContent+'? The ESP32 restarts during it; keep the power on.'))up({go:1})};$('uck').onclick=()=>up({check:1});$('uch').onchange=async e=>{uchx=true;await up({ch:e.target.value});uchx=false};$('unt').onchange=e=>up({notify:e.target.checked?1:0});$('unx').onclick=()=>{up({seen:$('unv').dataset.v});$('unb').style.display='none'};"
-"async function tick(){try{const r=await fetch('/api/status?log='+ln+'&ser='+sn);const j=await r.json();"
+"async function tick(){try{const r=await fetch('/api/status?log='+ln+'&ser='+sn,{signal:(()=>{const c=new AbortController();setTimeout(()=>c.abort(),6000);return c.signal})()});const j=await r.json();"
 "$('lk').className=j.link.up?'up':'';$('lkt').textContent='Link to the cable: '+(j.link.up?'up':'down');"
 "{const dv=[],wd=j.wired||{};if(j.link.up)dv.push('cable ('+({usb:'USB',spi:'pins',uart:'UART'})[j.link.via]+')');if(j.modem&&j.modem.present)dv.push('modem '+j.modem.id);for(const w of (wd.ports||[]))dv.push((w.kind=='usb'?'USB Ethernet adapter':'W5500 module')+(w.role=='uplink'?' (Internet)':w.role=='bba'?' (BBA)':''));if(sdcard)dv.push('SD card');$('dv').textContent=dv.length?'connected: '+dv.join(' · '):'nothing connected'}"
 ""
@@ -183,7 +184,7 @@ static const char PAGE[] =
 "const n=j.net,e=j.eth,v=j.vpn,um=j.modem,dn=j.dcnet,pf=j.portfwd,nl=j.netlink;const E=t=>String(t).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'})[c]),R=(name,st,c,d)=>`<div class=r><b>${name}</b><span class='s ${c}'>${E(st)}</span>${d?`<small>${E(d)}</small>`:''}</div>`,h=j.home;$('net').innerHTML=R('Serial (PPP)',!n.on?'off':n.mode!='ppp'?'waiting for a call':n.up?'online via '+n.via:'connecting',!n.on?'x':n.up?'g':'y',n.on?`calls ${n.calls} · frames ${n.frames} · bad checksum ${n.fcs_bad} · TTL set ${n.ttl_fixed} · double SYN dropped ${n.syn_dropped}`:'serial bytes go to the monitor only')+R('W5500 cable',e.active?'Dreamcast active':'quiet',e.active?'g':'x',`${e.dc_ip?e.dc_ip+' · ':''}frames in ${e.frames_in}, out ${e.frames_out}${e.out_dropped?' ('+e.out_dropped+' dropped)':''} · DHCP leases ${e.leases} · TTL set ${e.ttl_fixed}`)+(um.built?R('USB modem',um.present?um.state:'not plugged in',um.present?(/connect|call|answer/i.test(um.state)?'g':'y'):'x',`${um.present?um.id+' · ':''}calls ${um.calls}, answered ${um.answered}, failed ${um.failed} · last number ${um.dialled||'-'}`):'')+R('VPN',!v.profiles?'no profiles':!v.on?'off':v.up?'up':'connecting',!v.on||!v.profiles?'x':v.up?'g':'y',!v.profiles?'upload profiles in Settings':v.up?`${v.server} · ${v.ping_ms>=0?v.ping_ms+' ms':'no answer yet'} · ${v.up_s} s · carries ${v.routes||'-'} (${(v.dc_in/1024).toFixed(0)} KB in, ${(v.dc_out/1024).toFixed(0)} KB out)${v.dc_ip?' · Dreamcast '+v.dc_ip:''}`:`${v.server||'-'}${v.error?': '+v.error:''} · ${v.profiles} ${v.source} profiles, ${v.connects} connected, ${v.fails} failed`)+R('DCNow!',n.dcnow.on?'on':'off',n.dcnow.on?'g':'x',n.dcnow.on?`${n.dcnow.ok} sent, ${n.dcnow.failed} failed`:'')+R('DCNet',dn.mode=='off'?'off':dn.active?'in a call':'every call',dn.active?'g':dn.mode=='off'?'x':'y',`${dn.active?'via '+dn.ap+' · ':''}calls ${dn.calls}, connected ${dn.connected}, failed ${dn.failed}`)+R('Netlink',nl.servers?nl.servers+' game servers':'no servers',nl.servers?'g':'x',`calls ${nl.calls}, connected ${nl.connected}, failed ${nl.failed}${nl.peer?' · last with '+nl.peer:''}${nl.ping_ms>=0?' · '+nl.ping_ms+' ms':''}${nl.xband_listening?' · taking XBAND calls':''}`)+R('DNS',n.dns.queries+' questions','g',`${n.dns.forwarded} sent on, ${n.dns.cached||0} cached, ${n.dns.overridden} answered here, ${n.dns.refused} refused · ${n.dns.servers} servers${n.dns.redirected?' · '+n.dns.redirected+' redirected':''}${n.dns.tcp?' · over TCP (the router intercepts DNS)':''}${n.fixed_arp?' · '+n.fixed_arp+' fixed-address ARP answers':''} · last ${n.dns.last||'-'}`)+R('Home network',h.dc?(h.conflict?'address taken':'own address'):'NAT',h.conflict?'b':h.dc?'g':'y',h.dc?`Dreamcast ${h.dc} · this box ${h.this}${h.connected_as?(h.connected_as==h.dc?' · connected':' · connected as '+h.connected_as):''}${h.conflict?' · ANOTHER DEVICE ANSWERS FOR IT':''}`:'no own address ('+h.none+')')+R('Port forwarding',!pf.on?'off':pf.shared?'not possible':pf.router?'on':'looking',!pf.on?'x':pf.shared?'b':pf.router?(pf.upnp_failed?'y':'g'):'y',!pf.on?'':pf.shared==1?'your IPv4 is shared by your provider: peer-to-peer games need the VPN':pf.shared==2?'another NAT in front of the router: peer-to-peer games need the VPN':pf.router?`router ${pf.router} forwards ${pf.upnp_ok} ports to ${h.dc&&pf.dc==h.dc?'the Dreamcast ('+pf.dc+')':'this box'}${pf.upnp_failed?' · refused '+pf.upnp_failed+' ('+pf.error+')':''}${pf.maps?' · passes '+pf.maps+' game ports on (NAT)':''}`:(pf.error||''));"
 "if(!nfx){$('np').checked=n.on;$('nd').checked=n.dcnow.on;$('ndr').checked=n.dns.redirect!==false;$('nv').checked=v.on;$('nv').disabled=!v.profiles;$('nva').checked=!!v.all;$('nva').disabled=!v.profiles;$('nms').checked=!!n.mss;$('nvj').checked=!!n.vj;$('nvj').disabled=!n.vj_built;$('nw40').checked=!!(j.wired&&j.wired.fast);if(v.hosts&&$('nvp').options.length<2)for(const h of v.hosts.split(','))$('nvp').add(new Option(h,h));$('nvp').value=v.pick;$('npf').checked=j.portfwd.on}"
 "$('sn0').className=dn.selected=='dcnow'?'on':'';$('sn1').className=dn.selected=='dcnet'?'on':'';$('snt').textContent=(dn.selected=='dcnet'?'DCNet: calls go to the DCNet access point.':'DCNow!: the box reports to DCNow!.')+(dn.active?' A call is in progress: the choice applies from the next call.':'');const w=j.wifi;$('wf').textContent=`setup network: ${w.ap} (http://192.168.4.1)\\nhome network: ${w.ssid||'none saved'}`+(w.ssid?(w.up?` - connected, ${w.ip}`:' - not connected'):'');"
-"}catch(e){$('lkt').textContent='page lost the ESP32';$('lk').className=''}setTimeout(tick,1000)}"
+"lkm=0}catch(e){if(++lkm>=3){$('lkt').textContent='page lost the ESP32';$('lk').className=''}else $('lkt').textContent='reconnecting...'}setTimeout(tick,lkm?2000:1000)}"
 "$('sf').onsubmit=e=>{e.preventDefault();fetch('/api/serial',{method:'POST',body:$('sv').value+'\\r'})};"
 "$('df').onsubmit=e=>{e.preventDefault();fetch('/api/dc1',{method:'POST',body:'dc1\\n'+$('dcv').value.replace(/;\\s*/g,'\\n')+'\\n'})};"
 "$('nf').onchange=e=>{nfx=true};$('sesdl').onclick=()=>dlf('/api/session.txt','dc-picolink-session.txt');$('scl').onclick=()=>{if(confirm('Start a new session log? The one so far is cleared.'))fetch('/api/session',{method:'POST'})};$('atr').onclick=async()=>{if(!confirm('Arm the automatic test run? The next time dccheck starts it runs the whole test plan on its own (a new session log; no buttons needed).'))return;try{$('atrs').textContent=await(await fetch('/api/testplan?arm=1',{method:'POST'})).text()}catch(e){}};let prv=null;const prq=async(on)=>{try{prv=await(await fetch('/api/privacy'+(on===undefined?'':'?on='+(on?1:0)),{method:on===undefined?'GET':'POST'})).json();$('prvc').checked=prv.on}catch(e){}};prq();$('prvc').onchange=()=>prq($('prvc').checked);const atq=async()=>{try{$('atrs').textContent=await(await fetch('/api/testplan?state=1')).text()}catch(e){}};atq();setInterval(atq,10000);$('smk').onchange=e=>fetch('/api/net',{method:'POST',body:new URLSearchParams({sermonkeep:e.target.checked?1:0})});$('smo').onchange=e=>{fetch('/api/net',{method:'POST',body:new URLSearchParams({sermon:e.target.checked?1:0})});if(!e.target.checked)$('ser').textContent=''};$('ub').onclick=async()=>{const f=$('uf').files[0];if(!f){$('us').textContent='choose the .bin first';return}$('us').textContent='uploading '+(f.size>>10)+' KB...';try{const r=await fetch('/api/update',{method:'POST',body:f});$('us').textContent=await r.text()}catch(e){$('us').textContent='upload failed'}};$('cb').onclick=async()=>{const f=$('cf').files[0];if(!f){$('cs').textContent='choose the .uf2 first';return}$('cs').textContent='writing '+(f.size>>10)+' KB to the cable (up to a minute; keep the power on)...';try{const r=await fetch('/api/update',{method:'POST',body:f});$('cs').textContent=await r.text()}catch(e){$('cs').textContent='upload failed'}};$('zb').onclick=()=>{if(confirm('Restart the Zero into its USB update mode? The Dreamcast link stops until it is flashed and restarts.'))fetch('/api/dc1',{method:'POST',body:'dc1\\ncall link.update\\n'})};$('nf').onsubmit=e=>{e.preventDefault();nfx=false;fetch('/api/net',{method:'POST',body:new URLSearchParams({ppp:$('np').checked?1:0,dcnow:$('nd').checked?1:0,dnsredir:$('ndr').checked?1:0,vpn:$('nv').checked?1:0,vpnall:$('nva').checked?1:0,pppmss:$('nms').checked?1:0,pppvj:$('nvj').checked?1:0,w540:$('nw40').checked?1:0,vpnpick:$('nvp').value,pf:$('npf').checked?1:0})})};"
@@ -593,6 +594,36 @@ esp_err_t dclog_post(httpd_req_t *r);
 esp_err_t dclog_get(httpd_req_t *r);
 
 #define WEB_HANDLERS 28                /* + privacy's 2 (session.c); the speed test (speedtest.c) + these 13 + the traffic log's 3 (tracelog.c) + save backups' 3 (cloudsave.c) + dccheck's 4 (dcprog.c: program, test plan) + the session file's 2 (session.c) */
+/* the page lost the box during dccheck's runs (2026-12-17): the server keeps 4 connections and closes the
+   least recently used for a new one, and the Dreamcast's many short requests (KallistiOS's TCP lingers)
+   can push the phone's out. Said when all are in use, with whose they are, at most once a minute. */
+static bool fd_is_dc(int fd) {
+    struct sockaddr_in6 a; socklen_t l = sizeof a;
+    if (fd < 0 || getpeername(fd, (struct sockaddr *)&a, &l) != 0) return false;
+    uint32_t ip = 0;
+    if (a.sin6_family == AF_INET) ip = ((struct sockaddr_in *)&a)->sin_addr.s_addr;
+    else if (a.sin6_family == AF_INET6 && IN6_IS_ADDR_V4MAPPED(&a.sin6_addr)) ip = a.sin6_addr.un.u32_addr[3];
+    if (!ip) return false;
+    return (lwip_ntohl(ip) & 0xFFFFFF00u) == 0xC0A86200u || ip == ppp_dc_ip() || ip == dc_eth_dc_ip() || ip == wired_dc_ip();
+}
+static uint32_t web_full_n;
+static int64_t web_full_said;
+static esp_err_t web_open(httpd_handle_t hd, int fd) {
+    (void)fd;
+    int fds[8]; size_t n = 8;
+    if (httpd_get_client_list(hd, &n, fds) != ESP_OK || n < 4) return ESP_OK;
+    web_full_n++;
+    int64_t t = esp_timer_get_time();
+    if (t - web_full_said > 60000000 || !web_full_said) {
+        web_full_said = t;
+        unsigned dc = 0;
+        for (size_t i = 0; i < n; i++) dc += fd_is_dc(fds[i]);
+        say_line("web: all %u connections in use (%u the Dreamcast's): the next one closes the oldest (%lu times so far); "
+                 "a page that loses the box now and then is this", (unsigned)n, dc, (unsigned long)web_full_n);
+    }
+    return ESP_OK;
+}
+
 static void register_all(httpd_handle_t h);
 void web_start(void) {
     httpd_handle_t h = NULL;
@@ -602,6 +633,7 @@ void web_start(void) {
     c.stack_size = 8192;
     c.max_open_sockets = 4;                 /* browsers keep connections open; the Dreamcast's must not push the phone's out (2 did) */
     c.lru_purge_enable = true;
+    c.open_fn = web_open;
     c.max_uri_handlers = WEB_HANDLERS;
     if (httpd_start(&h, &c) != ESP_OK) return;
     aq = xQueueCreate(4, sizeof(aj_t));

@@ -34,8 +34,12 @@ static bool abw_usable(const uint32_t *w, int n) {
    thresholds below that do not need framing errors count windows of 32 pulses' worth (AB_W32), so a
    working link needs as much evidence as before to be retuned; with framing errors it goes twice as fast. */
 #ifndef AB_WIN
-#define AB_WIN 16
+#define AB_WIN 12
 #endif
+/* 12 since 2026-12-17: dccheck's speed steps took 1.6 s and 57600 2.8 s on the console, and nearly all of it
+   was gathering pulses ("AT\r" gives ~10 a try, ~2.7 tries a second), not the agreement rules. In
+   test_serial_sim 12 cuts every step to 0.8 s and 57600 to 1.1 s with every safety case passing; 10 and 8
+   follow a real 115200 Dreamcast to 57600 (openMenu's probe) and misread 1562500. */
 #define AB_W32 (32 / AB_WIN)
 /* the fastest rate followed: the Dreamcast's SCIF tops out at 1562500 (Pclk/32) */
 #define AB_MAX_RATE 1640000.0f
@@ -114,13 +118,23 @@ static bool abc_step(abc_t *c, float rate, float wire, bool clean, uint32_t fe_c
        sends, so with 4 or more since the candidate began two agreeing windows are enough. A stray
        error from noise or a boot message is one or two, and still needs the third window. */
     uint32_t fe_new = fe_count - c->fe_mark;
-    if (ab_fraction(wire, rate) && c->n < 16 * AB_W32 && !(errors && c->n >= 3) && !(fe_new >= 4 && c->n >= 2)) return false;
+        /* Proof that the wire's rate is wrong: 3 or more framing errors since this candidate began. A Dreamcast
+       really at another rate breaks nearly every byte; a working link breaks none, and a stray one from
+       noise or a boot message is one or two. With that proof one usable window is enough: staying on a
+       rate that breaks every byte is never better than following a measured one (2026-12-17). */
+#ifndef AB_FE_FAST
+#define AB_FE_FAST 3
+#endif
+    bool proven = fe_new >= AB_FE_FAST;
+    if (ab_fraction(wire, rate) && c->n < 16 * AB_W32 && !(errors && c->n >= 3) && !(fe_new >= 4 && c->n >= 2) && !proven) return false;
     /* A window never reads too fast, only too slow: a clean rate well above the wire is the DC itself.
        Going up there are often no framing errors to prove it (a 3-byte "AT" at 260417 is over within
        one byte time at 57870, whose stop bit then samples the idle line): 57600 -> 230400 took 4.5-6.5 s
        (console and test_serial_sim, 2026-12-12). Two agreeing clean windows are enough. */
     bool faster = rate > wire * 1.4f && clean;
-    if (!(errors && c->n >= 2) && !(faster && c->n >= 2) && !(clean && c->n >= 4 * AB_W32)) return false;
+        /* faster: two windows (one alone followed openMenu's old 57600 probe and misread 1562500 in
+       test_serial_sim, 2026-12-17) */
+    if (!proven && !(errors && c->n >= 2) && !(faster && c->n >= 2) && !(clean && c->n >= 4 * AB_W32)) return false;
     c->cand = 0; c->n = 0;
     return true;
 }
