@@ -48,6 +48,8 @@ class SM:
     def step(s, gpio_now):
         s.hist.append(gpio_now)
         s.inp = s.hist[-3] if len(s.hist) >= 3 else gpio_now
+        if getattr(s, "bypass_sclk", False):           # input sync off for SCLK (cable: w5500.miso.sync off)
+            s.inp = (s.inp & ~(1 << SCLK)) | (gpio_now & (1 << SCLK))
         if s.delay: s.delay -= 1; return
         ins = s.p[s.pc]
         op, dly = ins >> 13, (ins >> 8) & 31
@@ -186,9 +188,13 @@ def dc_frames(frames, ns, bit_ns=130, gap_ns=300, lead_ns=200, sample_ns=-30, sp
     ev.sort(key=lambda e: e[0])
     return ev, samples, t + 500
 
-def run(path, mhz, frames, lat_cycles, end_cycles=6, **kw):
+def run(path, mhz, frames, lat_cycles, end_cycles=6, miso_delay=0, bypass=False, **kw):
     prog, d = load(path)
+    for i in (d["offset_hdr"] + 2, d["offset_bits"] + 3):   # spi_slave.c w5_set_miso: the `in pins, 1` delay field
+        assert prog[i] & 0xE0FF == 0x4001, hex(prog[i])
+        prog[i] = (prog[i] & ~0x1F00) | (miso_delay << 8)
     sm = SM(prog, d)
+    sm.bypass_sclk = bypass
     cpu = CPU(sm, lat_cycles, end_cycles)
     ev, samples, end = dc_frames(frames, 1, **kw)
     cyc = 1000.0 / mhz
@@ -284,4 +290,18 @@ if __name__ == "__main__":
         ok &= check(f"{mhz}MHz: very late CPU, writes still aligned",
                     len(f) == 3 and f[0][3] == 0x00 and f[1][3] == 0xB8 and f[2][:2] == [0x39, 0])
         ok &= check(f"{mhz}MHz: very late CPU, late read answers ff", got[2][3] == 0xFF)
+    # the MISO timing sweep (dccheck "w5500 miso.sweep", cable w5500.miso.*): which delays still read
+    # right at KOS's bit times? The as-built setting must; the rest is information for the sweep.
+    for mhz in (250,):
+        cyc = 1000 / mhz
+        for bit, bg in ((130, 0), (80, 400)):
+            good = []
+            for byp in (True, False):
+                for dly in range(0, 16):
+                    cpu, got, sm = run(path, mhz, probe, int(120 / cyc), gap_ns=300, bit_ns=bit, byte_gap_ns=bg,
+                                       miso_delay=dly, bypass=byp)
+                    if len(cpu.frames) == 3 and got[2][3] == 4 and got[0][3] == 0 and got[1][3] == 0:
+                        good.append(("fast" if byp else "d") + str(dly))
+            print(f"info {mhz}MHz, {bit} ns bits: MISO timings that read right: {' '.join(good)}")
+            ok &= check(f"{mhz}MHz {bit} ns bits: the default MISO timing reads right", "d0" in good)
     sys.exit(0 if ok else 1)

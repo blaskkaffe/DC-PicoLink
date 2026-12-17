@@ -650,3 +650,24 @@ a mistake gives a status line instead of a crash.
   as on the console).
 * iPhone: the page saved to the home screen has no back button; the session log download replaced the
   page. Downloads there go to the share sheet now (the page stays); .DCI save links got a file name.
+
+## 2026-12-17 (night): 0.5.0.15 on the hardware: serial fixed; what is left
+
+* The automatic run on 0.5.0.15: serial passed at every rate, the switching test 17 of 17, SD read.
+* Serial at 1562500 still lost 12 of 48 line-test datagrams (none damaged), and the speed test's whole
+  answer at that rate. The box's serial queue counted 116 drops in the session, but the tests only said
+  where the W5500's losses were: line and speed tests now say how many the box dropped itself on the
+  serial and modem ways too, so the next run shows box or Dreamcast.
+* After every W5500 speed test the box took the cable's link for down (nothing for 3 s): the 5 ms wait
+  for room in the emulated receive buffer began again for every frame of an overflow, 384 of them.
+  Only the first frame of an overflow waits now; the rest are dropped at once until a frame fits.
+* KallistiOS still dropped 220-230 datagrams per W5500 run with bad UDP checksums. The cable can now
+  hold each MISO bit back after the Dreamcast's rising clock edge (w5500.miso.delay, 4 ns steps, the
+  delay field of the two `in pins, 1`) or answer 8 ns sooner (w5500.miso.sync off); a setting goes back
+  by itself 30 s after the last change. dccheck's "w5500 miso.sweep" tries the default, fast, then 1-8
+  cycles with 256 datagrams each, stops past the edge, and names the best. pio_sim: the default and up
+  to d7 (fast9) read right at KallistiOS's fastest 80 ns bits.
+* The USB modem was "not a usable modem" after every update: between calls the box keeps it in voice
+  transmit (the dial tone), the modem keeps that over a restart of the box, and took "AT" for sound.
+  Before the first AT the box now drops and raises DTR, ends voice transmit and receive (DLE ETX, DLE !),
+  and tries the +++ escape if that was not enough.

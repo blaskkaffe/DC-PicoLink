@@ -77,6 +77,10 @@ int main(void) {
     double a350 = hypot(p350, q350) / 4000, a440 = hypot(p440, q440) / 4000, a400 = hypot(p400, q400) / 4000;
     CHECK(a350 > 35 && a350 < 45 && a440 > 35 && a440 < 45 && a400 < 2);
 
+    /* the wake-up before the first AT: a modem in voice transmit (the box's dial tone, left on by a restart of
+       the box) ends its stream on DLE ETX; the line end after it ends any half-typed command */
+    { const char w[] = USBM_WAKE;
+      CHECK(sizeof w - 1 == 6 && w[0] == USBM_DLE && w[1] == 0x03 && w[2] == USBM_DLE && w[3] == '!' && w[4] == '\r' && w[5] == '\n'); }
     printf(fails ? "usbmodem: %d FAILED\n" : "usbmodem: all ok\n", fails);
     return fails != 0;
 }

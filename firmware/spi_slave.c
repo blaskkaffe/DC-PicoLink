@@ -130,6 +130,28 @@ volatile uint32_t rts_stamp;
 volatile uint32_t core1_beat;
 
 static uint spi_off;
+
+/* MISO timing (dccheck's sweep, cable_api.h w5500.miso.*): the delay field of the two `in pins, 1`
+   that end each clock (hdr, bits) holds the next MISO bit back by d PIO cycles (4 ns at 250 MHz)
+   after the Dreamcast's rising edge; 0 is the program as built. sync off: the clock pin skips its
+   2-cycle input synchronizer, so every bit goes out 8 ns sooner. KallistiOS dropped 4-8 % of what
+   it read with bad UDP checksums at every speed (2026-12-17): the sampling margin is the suspect.
+   Written from core0 between instructions: the state machine runs on, the next clock uses it. */
+static uint8_t w5_miso_delay; static bool w5_miso_sync = true;
+static void w5__patch(uint idx, uint8_t d) {
+    uint16_t v = (uint16_t)SPI_PIO->instr_mem[spi_off + idx];
+    if ((v & 0xE0FFu) != 0x4001u) return;            /* not `in pins, 1`: the program changed, leave it */
+    SPI_PIO->instr_mem[spi_off + idx] = (uint16_t)((v & ~0x1F00u) | ((uint16_t)d << 8));
+}
+void w5_set_miso(uint8_t delay, bool sync) {
+    if (delay > 15) delay = 15;
+    w5__patch(w5500_spi_offset_hdr + 2, delay);
+    w5__patch(w5500_spi_offset_bits + 3, delay);
+    if (sync) hw_clear_bits(&SPI_PIO->input_sync_bypass, 1u << PIN_DC_CTS_SENSE);
+    else hw_set_bits(&SPI_PIO->input_sync_bypass, 1u << PIN_DC_CTS_SENSE);
+    w5_miso_delay = delay; w5_miso_sync = sync;
+}
+void w5_get_miso(uint8_t *delay, bool *sync) { *delay = w5_miso_delay; *sync = w5_miso_sync; }
 enum { P_W5500, P_SD };
 static uint8_t proto = P_W5500;
 

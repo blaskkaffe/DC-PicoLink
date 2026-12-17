@@ -425,9 +425,23 @@ static void modem_task(void *arg) {
             opened++;
             /* does it answer AT? (a stuck modem gets a second try) */
             xSemaphoreTake(devlk, portMAX_DELAY); dev = h; xSemaphoreGive(devlk);
-            cdc_acm_host_set_control_line_state(h, true, true);
             phase = PH_CMD; gone = false; usbm_init(&rx); xQueueReset(evq);
+            /* A modem keeps its state over a restart of the box (it stays powered by USB): the box's dial
+               tone has it in voice transmit (AT+VTX) between calls, so after every update it took "AT" for
+               sound and the box called it "not a usable modem" until it was unplugged (2026-12-17). Back to
+               commands first: DTR off and on (hangs up a data call), the end of a voice stream (DLE ETX)
+               and of voice receive (DLE !), and as the last try the +++ escape with its quiet times. */
+            cdc_acm_host_set_control_line_state(h, false, false);
+            pause_ms(300);
+            cdc_acm_host_set_control_line_state(h, true, true);
+            usbmodem_write(USBM_WAKE, sizeof USBM_WAKE - 1);
+            pause_ms(300);
             bool at = cmd("AT", USBM_OK, 1500) || cmd("AT", USBM_OK, 2500);
+            if (!at) {
+                pause_ms(1200); usbmodem_write("+++", 3); pause_ms(1200);
+                at = cmd("AT", USBM_OK, 2500);
+                if (at) say("USB modem %s: answered after the +++ escape (it was still in a call)", usb_id);
+            }
             if (!at) {
                 xSemaphoreTake(devlk, portMAX_DELAY); dev = NULL; xSemaphoreGive(devlk);
                 cdc_acm_host_close(h); h = NULL;

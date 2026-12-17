@@ -115,6 +115,12 @@ int main(void) {
         CHECK(strcmp(out, "dc1\nok link.mode serial\nok link.serial.baud 115200\nok link.serial.wire 57600\nok link.force w5500\n"
                           "ok link.route serial=esp32 network=usb\n") == 0);
         CHECK(s.set_baud == 0 && s.set_force == 0xFF && !s.call_update);
+        s.miso_delay = 0; s.miso_sync = true;
+        q = "dc1\nset w5500.miso.delay 6\nset w5500.miso.sync off\nset w5500.miso.delay 16\nset w5500.miso.sync maybe\nget w5500.*";
+        n = cable_api_handle(&s, q, strlen(q), out, sizeof out); out[n] = 0;
+        CHECK(strcmp(out, "dc1\nok w5500.miso.delay 6\nok w5500.miso.sync off\nerr w5500.miso.delay range\nerr w5500.miso.sync range\n"
+                          "ok w5500.miso.delay 6\nok w5500.miso.sync off\n") == 0);
+        CHECK(s.set_miso && s.miso_delay == 6 && !s.miso_sync);
         q = "dc1\ncall link.update";
         n = cable_api_handle(&s, q, strlen(q), out, sizeof out); out[n] = 0;
         CHECK(strcmp(out, "dc1\nok link.update\n") == 0 && s.call_update);

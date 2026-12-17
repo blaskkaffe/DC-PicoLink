@@ -10,6 +10,10 @@
  *   get link.force / set link.force auto|serial|spi|w5500|sd
  *   get link.route            -> where serial / network traffic goes: "usb" or "esp32"
  *   get link.*                -> all of the above
+ *   get/set w5500.miso.delay N -> PIO cycles (4 ns) the W5500's MISO bit waits after the Dreamcast's
+ *                                rising clock edge, 0..15 (0: as built). For dccheck's MISO timing sweep.
+ *   get/set w5500.miso.sync on|off -> the clock pin's input synchronizer (off: answers 2 cycles sooner)
+ *   get w5500.*               -> both
  *
  * Unknown keys answer "err <key> unknown"; a message without the "dc1" first line
  * gets no answer (rule of the language).
@@ -31,6 +35,9 @@ typedef struct {
     uint8_t set_force;     /* 0xFF = no change asked */
     bool call_update;      /* "call link.update": restart into the USB bootloader (UF2 drive), for
                               an update without reaching the BOOTSEL button */
+    uint8_t miso_delay;    /* read and written: the W5500 MISO timing (spi_slave.c w5_set_miso) */
+    bool miso_sync;
+    bool set_miso;         /* written: apply miso_delay / miso_sync */
 } cable_api_t;
 
 static const char *const cable_force_names[] = { "auto", "serial", "spi", "w5500", "sd" };
@@ -51,7 +58,10 @@ static inline void cable_put(cable_out_t *o, const char *fmt, ...) {
 
 static inline void cable_get(cable_api_t *s, cable_out_t *o, const char *k, size_t kl) {
 #define KEY(x) (kl == sizeof(x) - 1 && memcmp(k, x, kl) == 0)
-    bool all = KEY("link.*");
+    bool all = KEY("link.*"), w5 = KEY("w5500.*");
+    if (w5 || KEY("w5500.miso.delay")) cable_put(o, "ok w5500.miso.delay %u\n", (unsigned)s->miso_delay);
+    if (w5 || KEY("w5500.miso.sync")) cable_put(o, "ok w5500.miso.sync %s\n", s->miso_sync ? "on" : "off");
+    if (w5 || KEY("w5500.miso.delay") || KEY("w5500.miso.sync")) return;
     if (KEY("hello")) {
         cable_put(o, "ok hello.kind cable\nok hello.name DC-PicoLink\nok hello.version %s\nok hello.api 1\nok hello.caps api,link,fwup\n", s->version);
         return;
@@ -87,6 +97,15 @@ static inline void cable_set(cable_api_t *s, cable_out_t *o, const char *a, size
                 return;
             }
         cable_put(o, "err link.force range\n");
+    } else if (kl == 16 && memcmp(a, "w5500.miso.delay", 16) == 0) {
+        char *e; unsigned long d = strtoul(val, &e, 10);
+        if (*e || !val[0] || d > 15) { cable_put(o, "err w5500.miso.delay range\n"); return; }
+        s->miso_delay = (uint8_t)d; s->set_miso = true;
+        cable_put(o, "ok w5500.miso.delay %lu\n", d);
+    } else if (kl == 15 && memcmp(a, "w5500.miso.sync", 15) == 0) {
+        if (strcmp(val, "on") && strcmp(val, "off")) { cable_put(o, "err w5500.miso.sync range\n"); return; }
+        s->miso_sync = val[1] == 'n'; s->set_miso = true;
+        cable_put(o, "ok w5500.miso.sync %s\n", val);
     } else if ((kl == 9 && memcmp(a, "link.mode", 9) == 0) || (kl == 16 && memcmp(a, "link.serial.wire", 16) == 0) ||
                (kl == 10 && memcmp(a, "link.route", 10) == 0)) {
         cable_put(o, "err %.*s readonly\n", (int)kl, a);
@@ -99,7 +118,7 @@ static inline void cable_set(cable_api_t *s, cable_out_t *o, const char *a, size
 static inline size_t cable_api_handle(cable_api_t *s, const char *msg, size_t n, char *out, size_t cap) {
     cable_out_t o = { out, cap, 0 };
     const char *p = msg, *end = msg + n, *line; size_t len;
-    s->set_baud = 0; s->set_force = 0xFF; s->call_update = false;
+    s->set_baud = 0; s->set_force = 0xFF; s->call_update = false; s->set_miso = false;
     if (!link_next_line(&p, end, &line, &len) || !(len == 3 && memcmp(line, "dc1", 3) == 0)) return 0;
     cable_put(&o, "dc1\n");
     while (link_next_line(&p, end, &line, &len)) {

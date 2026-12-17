@@ -506,6 +506,81 @@ static void line_burst(void) {
            (unsigned long)(dt ? (uint32_t)ok * SZ / dt : 0), nmiss ? "; missing " : "", nmiss ? miss : "");
 }
 
+/* The W5500's MISO timing sweep (plan step "w5500 miso.sweep"; only when named: it changes the cable).
+   KallistiOS dropped 4-8 % of what it read over the W5500 with bad UDP checksums at every speed
+   (2026-12-17): bits read at the wrong moment. The cable can hold each MISO bit back after the clock's
+   rising edge (w5500.miso.delay, 4 ns a step) or answer 8 ns sooner (w5500.miso.sync off); for each
+   setting the box sends 256 datagrams and the losses and bad checksums are counted. The cable goes back
+   to its default by itself 30 s after the last setting, if the last "set" below is lost. */
+static int http(struct in_addr ip, const char *host, const char *method, const char *path, const char *body, size_t bn,
+                size_t *bytes, uint32_t *took_ms, int tmo_ms);
+static bool cable_set(const char *lines) {
+    char body[160]; int bn = snprintf(body, sizeof body, "dc1\n%s", lines);
+    size_t by = 0; uint32_t tk = 0;
+    struct in_addr box; memcpy(&box.s_addr, box_ip, 4);
+    int c = http(box, "box", "POST", "/api/dc1", body, (size_t)bn, &by, &tk, 4000);
+    thd_sleep(200);
+    return c == 200;
+}
+static void sweep_burst(int n, int *ok, int *wrong) {
+    enum { SZ = 1024 };
+    *ok = *wrong = 0;
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) return;
+    struct sockaddr_in sa; memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET; sa.sin_port = htons(32771); memcpy(&sa.sin_addr.s_addr, box_ip, 4);
+    char req[32]; int rn = snprintf(req, sizeof req, "DCBURST %d %d", n, SZ);
+    uint64_t t0 = ms(), tl = 0;
+    if (sendto(s, req, (size_t)rn, 0, (struct sockaddr *)&sa, sizeof sa) < 0) { close(s); return; }
+    static uint8_t b[1500], seen[128];
+    memset(seen, 0, sizeof seen);
+    while (ms() - t0 < 15000) {
+        int k = recvfrom(s, b, sizeof b, MSG_DONTWAIT, NULL, NULL);
+        if (k > 0) {
+            int i = b[0] << 8 | b[1];
+            tl = ms();
+            bool good = k == SZ && i < n && i < 128;
+            for (int j = 4; good && j < SZ; j++) if (b[j] != (uint8_t)(i * 7 + j * 13 + (j >> 8))) good = false;
+            if (good && !seen[i]) { seen[i] = 1; (*ok)++; } else if (!good) (*wrong)++;
+            if (*ok == n) break;
+        } else if (tl && ms() - tl > 2000) break;
+        else if (!tl && ms() - t0 > 5000) break;
+        else thd_sleep(3);
+    }
+    close(s);
+}
+static void miso_sweep(void) {
+    /* from the default outwards; the PIO simulation reads right up to d7 (fast9) at KallistiOS's fastest
+       80 ns bits, so the far end may break the link: then the sweep stops there */
+    static const struct { uint8_t d; bool sync; const char *nm; } set[] = {
+        { 0, true, "miso.d0" }, { 0, false, "miso.fast" }, { 1, true, "miso.d1" }, { 2, true, "miso.d2" },
+        { 3, true, "miso.d3" }, { 4, true, "miso.d4" }, { 5, true, "miso.d5" }, { 6, true, "miso.d6" },
+        { 7, true, "miso.d7" }, { 8, true, "miso.d8" } };
+    enum { NS = sizeof set / sizeof set[0], PER = 2, N = 128 };
+    int best = -1, best_bad = 1 << 30;
+    for (int k = 0; k < NS; k++) {
+        progress("MISO timing %d of %d: %s...", k + 1, NS, set[k].nm);
+        char l[96]; snprintf(l, sizeof l, "set w5500.miso.delay %u\nset w5500.miso.sync %s\n", set[k].d, set[k].sync ? "on" : "off");
+        if (!cable_set(l)) { result(set[k].nm, 'F', "the cable did not take the setting"); break; }
+        net_udp_stats_t u0 = net_udp_get_stats();
+        int ok = 0, wrong = 0, sent = 0;
+        for (int r = 0; r < PER; r++) { int o, w; sweep_burst(N, &o, &w); ok += o; wrong += w; sent += N; if (!o) break; }
+        net_udp_stats_t u1 = net_udp_get_stats();
+        uint32_t bad = u1.pkt_recv_bad_chksum - u0.pkt_recv_bad_chksum;
+        int lost = sent - ok;
+        result(set[k].nm, 'I', "%d/%d arrived, %lu with a bad UDP checksum (dropped by KallistiOS), %d damaged", ok, sent, (unsigned long)bad, wrong);
+        if (ok && lost + wrong < best_bad) { best_bad = lost + wrong; best = k; }
+        if (ok * 2 < sent) { rep_log(&rep, "miso.sweep: %s is past the edge; the rest is skipped", set[k].nm); break; }
+    }
+    if (!cable_set("set w5500.miso.delay 0\nset w5500.miso.sync on\n")) {      /* back to the default */
+        progress("MISO timing: the link is down at that setting; the cable goes back by itself in 30 s...");
+        thd_sleep(31000);
+    }
+    if (best < 0) { result("miso.best", 'F', "no setting got datagrams through"); return; }
+    result("miso.best", best_bad == 0 ? 'P' : 'F', "%s: %d of %d lost or damaged (sync %s, %u cycles); the cable is back at its default",
+           set[best].nm, best_bad, PER * N, set[best].sync ? "on" : "off", set[best].d);
+}
+
 /* the speed down to the Dreamcast (box: burst.c "DCSPEED"): steps of rising rates; the fastest step
    that arrived whole (98 % or more: one datagram in 50 may be a game's ordinary loss) is the way's
    speed, the most that arrived in any step its top. Serial and modem steps are around the line rate. */
@@ -544,7 +619,12 @@ static void speed_down(void) {
         }
     }
     close(s);
-    if (!end) { result(nm("speed.down"), 'F', ns ? "the box's step list was lost" : "the box did not answer (older than 0.5.0.8?)"); return; }
+    if (!end) {           /* the box's log says whether it ran the test: then everything to here was lost */
+        uint32_t any = 0; for (int i = 0; i < MS; i++) any += got[i];
+        if (any) result(nm("speed.down"), 'F', "%lu datagrams arrived, but not the box's step list (lost on the way)", (unsigned long)any);
+        else result(nm("speed.down"), 'F', "nothing arrived from the box (its log says whether it sent: then all were lost on the way)");
+        return;
+    }
     int clean = -1; uint32_t top = 0; char st[72]; int sn = 0;
     for (int i = 0; i < ns; i++) {
         uint32_t pc = sent[i] ? got[i] * 100 / sent[i] : 0;
@@ -1330,6 +1410,7 @@ static void test_run(char kind, unsigned sub, bool interactive) {
         bool up = kind == 'A' ? path_serial() : kind == 'B' ? path_w5500() : kind == 'X' ? path_modem() : path_bba();
         if (up) {
             net_checks();
+            if (kind == 'B' && only[0] && want("miso.sweep")) miso_sweep();   /* only when named: it changes the cable */
             if (kind == 'A' && (want("fast") || want("udp.burst") || want("speed.down") || want("speed.up") || want("kos.drops"))) {
                 /* then the Dreamcast's fastest rate: a second call at 1562500 with the line test and the
                    speed down and up; the report goes out on it (or on a new call at 115200) */
