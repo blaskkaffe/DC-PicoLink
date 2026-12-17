@@ -317,7 +317,8 @@ static void one_call(void) {
        came for 2 s. "*69" on its own (DCNet prefix) keeps the tone on for the number after it. */
     char dial[24]; size_t dn = 0;
     nl_dial_t nd;
-    int64_t due = now_ms(), last_key = 0;
+    int64_t due = now_ms(), last_key = 0, tone_t0 = now_ms();
+    uint32_t key_ms[24];                                 /* when each key came, after the tone started */
     for (;;) {
         if (now_ms() >= due) {
             if (usbmodem_write(tone, sizeof tone) != sizeof tone) pause_ms(100);
@@ -335,9 +336,16 @@ static void one_call(void) {
         ev_t e;
         if (!wait_ev(&e, 10)) continue;
         if (e.what == EV_GONE) { gone = true; return; }
-        if (e.what == EV_DIGIT && dn < sizeof dial - 1) { dial[dn++] = (char)e.val; last_key = now_ms(); }
+        if (e.what == EV_DIGIT && dn < sizeof dial - 1) { key_ms[dn] = (uint32_t)(now_ms() - tone_t0); dial[dn++] = (char)e.val; last_key = now_ms(); }
     }
     int64_t heard = now_ms();
+    {   /* KallistiOS programs (dccheck, openMenu) often lose the first key: when each one came shows
+           whether it is the first one under the tone, or keys split or merged */
+        char kl[200]; size_t o = 0;
+        for (size_t i = 0; i < dn && o < sizeof kl - 16; i++)
+            o += (size_t)snprintf(kl + o, sizeof kl - o, "%s%c@%lu", i ? " " : "", dial[i], (unsigned long)key_ms[i]);
+        say("USB modem: keys heard (ms after the dial tone started): %s", kl);
+    }
     cnt.calls++; strlcpy(cnt.dial, dial, sizeof cnt.dial); said_wait = false;
     if (nd.mode != NL_PPP && nd.mode != NL_CAPCOM) {             /* Netlink, game server, XBAND */
         prefix_ms = -100000;

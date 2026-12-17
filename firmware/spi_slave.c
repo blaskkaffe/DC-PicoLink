@@ -136,22 +136,40 @@ static uint spi_off;
    after the Dreamcast's rising edge; 0 is the program as built. sync off: the clock pin skips its
    2-cycle input synchronizer, so every bit goes out 8 ns sooner. KallistiOS dropped 4-8 % of what
    it read with bad UDP checksums at every speed (2026-12-17): the sampling margin is the suspect.
-   Written from core0 between instructions: the state machine runs on, the next clock uses it. */
-static uint8_t w5_miso_delay; static bool w5_miso_sync = true;
+   Written from core0 between instructions: the state machine runs on, the next clock uses it.
+   edge fall (w5500.miso.edge): each `out pins, 1` swaps places with the `wait 0 gpio` after it (at the
+   wrap and at bits), so the next bit goes out at the falling edge, as a real W5500 does. KallistiOS
+   stores CLK high and then loads RXD with interrupts on: an interrupt between the two makes the load
+   late, and a bit already changed at the rising edge is read as the next one (docs/DEVLOG.md
+   2026-12-17; pio_sim reads right with the falling edge from 28 ns before the Dreamcast's rising edge
+   on, 36 with sync off, against up to 18 ns after it with the rising edge). */
+static uint8_t w5_miso_delay; static bool w5_miso_sync = true, w5_miso_fall;
+static void w5__swap(uint idx, bool fall) {
+    uint16_t a = (uint16_t)SPI_PIO->instr_mem[spi_off + idx], b = (uint16_t)SPI_PIO->instr_mem[spi_off + idx + 1];
+    bool is_rise = a == 0x6001u && (b & 0xFFE0u) == 0x2000u, is_fall = (a & 0xFFE0u) == 0x2000u && b == 0x6001u;
+    if (!(is_rise || is_fall) || is_fall == fall) return;   /* the program changed, or already so */
+    /* the wait goes in first: for one instruction both slots wait (one bit not shifted out) rather
+       than both shift (one bit lost); a frame running through it in those few ns reads one bit wrong */
+    uint16_t w = is_rise ? b : a;
+    if (fall) { SPI_PIO->instr_mem[spi_off + idx] = w; SPI_PIO->instr_mem[spi_off + idx + 1] = 0x6001u; }
+    else { SPI_PIO->instr_mem[spi_off + idx + 1] = w; SPI_PIO->instr_mem[spi_off + idx] = 0x6001u; }
+}
 static void w5__patch(uint idx, uint8_t d) {
     uint16_t v = (uint16_t)SPI_PIO->instr_mem[spi_off + idx];
     if ((v & 0xE0FFu) != 0x4001u) return;            /* not `in pins, 1`: the program changed, leave it */
     SPI_PIO->instr_mem[spi_off + idx] = (uint16_t)((v & ~0x1F00u) | ((uint16_t)d << 8));
 }
-void w5_set_miso(uint8_t delay, bool sync) {
+void w5_set_miso(uint8_t delay, bool sync, bool fall) {
     if (delay > 15) delay = 15;
     w5__patch(w5500_spi_offset_hdr + 2, delay);
     w5__patch(w5500_spi_offset_bits + 3, delay);
     if (sync) hw_clear_bits(&SPI_PIO->input_sync_bypass, 1u << PIN_DC_CTS_SENSE);
     else hw_set_bits(&SPI_PIO->input_sync_bypass, 1u << PIN_DC_CTS_SENSE);
-    w5_miso_delay = delay; w5_miso_sync = sync;
+    w5__swap(w5500_spi_wrap_target + 2, fall);
+    w5__swap(w5500_spi_offset_bits, fall);
+    w5_miso_delay = delay; w5_miso_sync = sync; w5_miso_fall = fall;
 }
-void w5_get_miso(uint8_t *delay, bool *sync) { *delay = w5_miso_delay; *sync = w5_miso_sync; }
+void w5_get_miso(uint8_t *delay, bool *sync, bool *fall) { *delay = w5_miso_delay; *sync = w5_miso_sync; *fall = w5_miso_fall; }
 enum { P_W5500, P_SD };
 static uint8_t proto = P_W5500;
 
@@ -884,8 +902,10 @@ static int __attribute__((noinline)) w5_frames(void) {
 static void w5_watchdog(void) {
     if (!cs_high()) return;
     uint pc = w5_pc();
+    /* bits..bits+2: the clock waits sit at +1/+2, or at +0/+2 with the falling MISO edge (w5__swap);
+       the `out` in between never holds the pc, which the second look below checks */
     if (pc != w5500_spi_offset_hdr + 1 && pc != w5500_spi_offset_hdr &&
-        pc != w5500_spi_offset_bits + 1 && pc != w5500_spi_offset_bits + 2) return;
+        (pc < w5500_spi_offset_bits || pc > w5500_spi_offset_bits + 2)) return;
     short_delay();
     if (!cs_high() || w5_pc() != pc) return;
     /* this frame's words first, then restart (CS is high: at 'start') */

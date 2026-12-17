@@ -584,12 +584,9 @@ static void line_burst(void) {
            (unsigned long)(dt ? (uint32_t)ok * SZ / dt : 0), nmiss ? "; missing " : "", nmiss ? miss : "");
 }
 
-/* The W5500's MISO timing sweep (plan step "w5500 miso.sweep"; only when named: it changes the cable).
-   KallistiOS dropped 4-8 % of what it read over the W5500 with bad UDP checksums at every speed
-   (2026-12-17): bits read at the wrong moment. The cable can hold each MISO bit back after the clock's
-   rising edge (w5500.miso.delay, 4 ns a step) or answer 8 ns sooner (w5500.miso.sync off); for each
-   setting the box sends 256 datagrams and the losses and bad checksums are counted. The cable goes back
-   to its default by itself 30 s after the last setting, if the last "set" below is lost. */
+/* The W5500's MISO sweep (plan step "w5500 miso.sweep"; only when named: it changes the cable): the
+   raw read below and the line test at each MISO edge setting (miso_sweep). The cable goes back to its
+   default by itself 30 s after the last setting, if the last "set" is lost. */
 static int http(struct in_addr ip, const char *host, const char *method, const char *path, const char *body, size_t bn,
                 size_t *bytes, uint32_t *took_ms, int tmo_ms);
 static bool cable_set(const char *lines) {
@@ -627,27 +624,88 @@ static void sweep_burst(int n, int *ok, int *wrong) {
     }
     close(s);
 }
+/* What the Dreamcast reads from the cable, with no network in between: a 1 KB pattern written into the
+   emulated W5500's socket-0 TX buffer (writes come through whole: speed.up loses nothing) and read back
+   with KallistiOS's own burst read (scif_spi_read_data, as w5500_adapter reads a frame), with
+   interrupts on as always, then off. Every wrong bit is checked against its neighbours: KallistiOS
+   stores CLK high and then loads RXD, with interrupts on; an interrupt between the two makes the load
+   late, and a cable that has already put out the next bit is read as that next bit (2026-12-17:
+   5-8 % of 1 KB datagrams had bad UDP checksums at every rate and every MISO delay). */
+static bool w55_up_quiet(struct in_addr *box); static void w5500_off(void);
+static uint8_t raw_pat[1024], raw_rd[1024];
+static void raw_frame(const uint8_t *hdr, uint8_t *rd, const uint8_t *wr, size_t n, bool noirq) {
+    scif_spi_set_cs(0);
+    scif_spi_write_data(hdr, 3);
+    if (wr) scif_spi_write_data(wr, n);
+    else if (noirq) { irq_mask_t m = irq_disable(); scif_spi_read_data(rd, n); irq_restore(m); }
+    else scif_spi_read_data(rd, n);
+    scif_spi_set_cs(1);
+}
+static int raw_bit(const uint8_t *p, int g) { return g < 0 || g >= 8192 ? -1 : (p[g >> 3] >> (7 - (g & 7))) & 1; }
+static void spi_raw(const char *nm) {
+    enum { N = 1024, R = 400 };
+    for (int i = 0; i < N; i++) raw_pat[i] = (uint8_t)((i * 37) ^ (i >> 3) ^ (i & 64 ? 0x55 : 0xA3));
+    if (scif_spi_init() < 0) { result(nm, 'S', "the serial port is not free for SPI"); return; }
+    static const uint8_t hw[3] = { 0x00, 0x00, (2 << 3) | 4 }, hr[3] = { 0x00, 0x00, (2 << 3) };   /* socket 0 TX buffer at 0 */
+    raw_frame(hw, NULL, raw_pat, N, false);
+    for (int mode = 0; mode < 2; mode++) {
+        uint32_t bad_reads = 0, bits = 0, as_next = 0, as_prev = 0, either = 0, pos[8] = { 0 };
+        uint64_t t0 = ms();
+        for (int r = 0; r < R; r++) {
+            raw_frame(hr, raw_rd, NULL, N, mode == 1);
+            bool bad = false;
+            for (int i = 0; i < N; i++) {
+                uint8_t x = raw_rd[i] ^ raw_pat[i];
+                if (!x) continue;
+                bad = true;
+                for (int k = 0; k < 8; k++) if (x >> (7 - k) & 1) {
+                    int g = i * 8 + k, got = (raw_rd[i] >> (7 - k)) & 1;
+                    bool n = raw_bit(raw_pat, g + 1) == got, pv = raw_bit(raw_pat, g - 1) == got;
+                    bits++; pos[k]++;
+                    if (n && pv) either++; else if (n) as_next++; else if (pv) as_prev++;
+                }
+            }
+            if (bad) bad_reads++;
+        }
+        char snm[48]; snprintf(snm, sizeof snm, "%s.%s", nm, mode ? "noirq" : "irq");
+        result(snm, bad_reads ? 'F' : 'P', "%lu of %d reads of 1 KB wrong (%lu ms), %lu bits: %lu as the next bit, %lu as the one before, %lu either; by bit 7..0: %lu %lu %lu %lu %lu %lu %lu %lu",
+               (unsigned long)bad_reads, R, (unsigned long)(ms() - t0), (unsigned long)bits, (unsigned long)as_next, (unsigned long)as_prev, (unsigned long)either,
+               (unsigned long)pos[0], (unsigned long)pos[1], (unsigned long)pos[2], (unsigned long)pos[3],
+               (unsigned long)pos[4], (unsigned long)pos[5], (unsigned long)pos[6], (unsigned long)pos[7]);
+    }
+    scif_spi_shutdown();
+}
 static void miso_sweep(void) {
-    /* from the default outwards; the PIO simulation reads right up to d7 (fast9) at KallistiOS's fastest
-       80 ns bits, so the far end may break the link: then the sweep stops there */
-    static const struct { uint8_t d; bool sync; const char *nm; } set[] = {
-        { 0, true, "miso.sweep.d0" }, { 1, true, "miso.sweep.d1" }, { 2, true, "miso.sweep.d2" },
-        { 3, true, "miso.sweep.d3" }, { 4, true, "miso.sweep.d4" }, { 5, true, "miso.sweep.d5" }, { 6, true, "miso.sweep.d6" },
-        { 7, true, "miso.sweep.d7" }, { 8, true, "miso.sweep.d8" }, { 0, false, "miso.sweep.fast" } };
-    /* names under "miso.sweep": the plan's "w5500 miso.sweep" keeps only those (miso.d0 ... were dropped by the
-       filter, 2026-12-17); "fast" last: on the console it broke the W5500 (garbage MAC, 26 resyncs), so the
-       sweep stops there, after the delays */
+    /* the cable's MISO edge (w5500.miso.edge): "rise" (as built) puts each bit out right after the
+       rising edge on which the Dreamcast took the one before, "fall" holds it to the falling edge, as
+       a real W5500 does, so a load an interrupt made late still reads it; sync off answers 8 ns
+       sooner, which the falling edge may need (pio_sim: from 36 ns before the Dreamcast's rising edge
+       on, against 28 with sync on). Each setting: the raw read (interrupts on and off), then the line
+       test. The default first; "fast" with the rising edge broke the W5500 (session 4): not tried. */
+    static const struct { bool fall, sync; const char *nm; } set[] = {
+        { false, true, "miso.sweep.rise" }, { true, true, "miso.sweep.fall" } };
+    /* no sync-off setting: session 6 (0.5.0.18) ran rise + sync off and the Dreamcast's own packets came
+       out with bits shifted (192.168.98.2 as 192.84.98.2): only the clock skips the synchronizer, so
+       MOSI is sampled out of step and the writes break, not only the reads */
     enum { NS = sizeof set / sizeof set[0], PER = 2, N = 128 };
     int best = -1, best_bad = 1 << 30;
+    bool net_ok = true;
     for (int k = 0; k < NS; k++) {
-        progress("MISO timing %d of %d: %s...", k + 1, NS, set[k].nm);
-        char l[96]; snprintf(l, sizeof l, "set w5500.miso.delay %u\nset w5500.miso.sync %s\n", set[k].d, set[k].sync ? "on" : "off");
-        if (!cable_set(l)) {
-            /* the cable applies it before it answers: a lost answer is the setting breaking the reads
-               (0.5.0.17: d5 broke them, the cable had logged the change), so this is the edge, not a fault */
-            result(set[k].nm, k ? 'I' : 'F', k ? "the box's answer did not come back at this setting: past the edge" : "the cable did not take the setting");
+        progress("MISO edge %d of %d: %s...", k + 1, NS, set[k].nm);
+        char l[96]; snprintf(l, sizeof l, "set w5500.miso.delay 0\nset w5500.miso.edge %s\nset w5500.miso.sync %s\n",
+                             set[k].fall ? "fall" : "rise", set[k].sync ? "on" : "off");
+        if (k && !cable_set(l)) {
+            /* the cable applies it before it answers: a lost answer is the setting breaking the reads */
+            result(set[k].nm, 'I', "the box's answer did not come back at this setting: reads broken");
+            net_ok = false;
             break;
         }
+        /* the raw read needs the serial port to itself: the network goes down meanwhile */
+        net_shutdown(); w5500_off();
+        char rn[48]; snprintf(rn, sizeof rn, "%s.raw", set[k].nm);
+        spi_raw(rn);
+        struct in_addr bx;
+        if (!w55_up_quiet(&bx)) { result(set[k].nm, 'I', "no network after the raw read at this setting"); net_ok = false; break; }
         net_udp_stats_t u0 = net_udp_get_stats();
         int ok = 0, wrong = 0, sent = 0;
         for (int r = 0; r < PER; r++) { int o, w; sweep_burst(N, &o, &w); ok += o; wrong += w; sent += N; if (!o) break; }
@@ -658,13 +716,15 @@ static void miso_sweep(void) {
         if (ok && lost + wrong < best_bad) { best_bad = lost + wrong; best = k; }
         if (ok * 2 < sent) { rep_log(&rep, "miso.sweep: %s is past the edge; the rest is skipped", set[k].nm); break; }
     }
-    if (!cable_set("set w5500.miso.delay 0\nset w5500.miso.sync on\n")) {      /* back to the default */
-        progress("MISO timing: the link is down at that setting; the cable goes back by itself in 30 s...");
+    if (!net_ok || !cable_set("set w5500.miso.delay 0\nset w5500.miso.edge rise\nset w5500.miso.sync on\n")) {
+        progress("MISO edge: the link is down at that setting; the cable goes back by itself in 30 s...");
         thd_sleep(31000);
+        struct in_addr bx;
+        if (!net_default_dev || !net_default_dev->ip_addr[0]) { net_shutdown(); w5500_off(); w55_up_quiet(&bx); }
     }
     if (best < 0) { result("miso.sweep.best", 'F', "no setting got datagrams through"); return; }
-    result("miso.sweep.best", best_bad == 0 ? 'P' : 'F', "%s: %d of %d lost or damaged (sync %s, %u cycles); the cable is back at its default",
-           set[best].nm, best_bad, PER * N, set[best].sync ? "on" : "off", set[best].d);
+    result("miso.sweep.best", best_bad == 0 ? 'P' : 'F', "%s: %d of %d lost or damaged; the cable is back at its default (rise, sync on)",
+           set[best].nm, best_bad, PER * N);
 }
 
 /* the speed down to the Dreamcast (box: burst.c "DCSPEED"): steps of rising rates; the fastest step
@@ -1233,7 +1293,7 @@ static bool path_modem(void) {
     if (!modem_init()) { result("modem", 'S', "no modem in this Dreamcast"); return false; }
     ppp_init();
     int rate = 0; uint64_t t0 = ms();
-    int e = ppp_modem_init("111", 0, &rate);
+    int e = ppp_modem_init("1111111", 0, &rate);     /* 7 digits, as games: the box logs what it heard */
     if (e == 0) result("modem.dial", 'P', "connected at %d bps after %lu ms", rate, (unsigned long)(ms() - t0));
     else result("modem.dial", 'F', "no connection (%d: %s) after %lu ms: a USB modem on the box? a line to it?",
                 e, e == -2 ? "no dial tone" : e == -3 ? "dial failed" : e == -4 ? "no carrier in 60 s" : "modem init",
@@ -1263,9 +1323,17 @@ static bool path_modem(void) {
     net_init(0);
     return true;
 }
+/* KallistiOS keeps net_default_dev after the device behind it is gone (ppp_shutdown unregisters the PPP
+   interface but leaves it the default), and net_dev_init only picks one when there is none: a W5500 or
+   BBA brought up after a call asked DHCP on the dead PPP link and never sent a byte (session 6: the
+   modem step's report was lost). Every fresh start of the network forgets a default that is no longer registered. */
+static int net_fresh(void) {
+    if (net_default_dev && !(net_default_dev->flags & NETIF_REGISTERED)) net_set_default(NULL);
+    return net_init(0);
+}
 static bool path_dhcp(const char *what) {
     uint64_t t0 = ms();
-    int r = net_init(0);                  /* DHCP from the box, up to 60 s */
+    int r = net_fresh();                  /* DHCP from the box, up to 60 s */
     netif_t *n = net_default_dev;
     bool ok = r == 0 && n && n->ip_addr[0];
     result("dhcp", ok ? 'P' : 'F', "%s: %s after %lu ms", what, ok ? "address" : "no address", (unsigned long)(ms() - t0));
@@ -1361,7 +1429,7 @@ static void self_update(void) {
     if (w5500_adapter_init(NULL, true) < 0) { show(C_DIM, "no W5500 answered: staying with this dccheck"); return; }
     uint8_t *img = NULL;
     netif_t *n;
-    if (net_init(0) != 0 || !(n = net_default_dev) || !n->ip_addr[0]) { show(C_DIM, "no address from the box: staying with this dccheck"); goto down; }
+    if (net_fresh() != 0 || !(n = net_default_dev) || !n->ip_addr[0]) { show(C_DIM, "no address from the box: staying with this dccheck"); goto down; }
     struct in_addr box; memcpy(&box.s_addr, n->gateway, 4);
     plan_fetch(box);                                     /* the automatic test run's plan, and whether it is armed */
     char t[200]; size_t len = 0;
@@ -1613,7 +1681,7 @@ static char plan[4096]; static bool plan_have;
 static bool w55_up_quiet(struct in_addr *box) {
     if (loaded_serial() || w5500_adapter_init(NULL, true) < 0) return false;
     netif_t *n;
-    if (net_init(0) != 0 || !(n = net_default_dev) || !n->ip_addr[0]) { net_shutdown(); w5500_off(); return false; }
+    if (net_fresh() != 0 || !(n = net_default_dev) || !n->ip_addr[0]) { net_shutdown(); w5500_off(); return false; }
     memcpy(&box->s_addr, n->gateway, 4);
     memcpy(box_ip, n->gateway, 4);
     return true;

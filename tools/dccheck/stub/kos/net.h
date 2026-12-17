@@ -12,3 +12,4 @@ extern net_echo_cb net_icmp_echo_cb;
 int net_icmp_send_echo(netif_t *net, const uint8_t ipaddr[4], uint16_t ident, uint16_t seq, const uint8_t *data, size_t size);
 int net_init(uint32_t ip);
 void net_shutdown(void);
+netif_t *net_set_default(netif_t *n);

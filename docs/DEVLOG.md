@@ -721,3 +721,42 @@ and gave. A line that did not come up in the automatic run sends its report over
 Same session: MISO sweep d0-d4 all lost 5-8 % of 1 KB datagrams to bad UDP checksums, the same at
 25 KB/s as at 600 KB/s, while everything up from the Dreamcast arrived whole: the sample delay is not
 it. d5 broke the box's answer to the setting itself (the cable had logged it): reported as the edge.
+
+### 2026-12-17: what damages the W5500 reads (analysis; edge setting and raw read test added)
+Facts (sessions 4-5): 5-8 % of 1 KB datagrams to the Dreamcast fail KallistiOS's UDP checksum, the
+same at 25 KB/s as at 600 KB/s, the same at MISO delays 0-4 (16 ns apart); everything the Dreamcast
+sends arrives whole; the link to the box has a CRC (crc_bad 0); 0 burst underruns. The one damaged
+byte ever seen up close (net8f): a length 0x45 read as 0x44, its last bit read as the next bit.
+Cause, most likely: KallistiOS's scif_spi_read_data stores CLK high, then loads SCSPTR2, with
+interrupts on (no irq_disable in scif-spi.c or w5500_adapter.c). An interrupt between the store and
+the load makes the load microseconds late. The cable has already put out the next bit right after the
+rising edge (the change that fixed the probe in October), so the Dreamcast reads bit j as bit j+1:
+one wrong bit wherever the two differ. That fits each fact: per-packet loss set by the time a read
+takes (~1.5 ms per KB x a few hundred interrupts a second x the share of time between store and
+load), not by the rate offered; no change with a few ns of delay; writes never sample anything; the
+net8f byte. A real W5500 changes MISO at the falling edge, which comes only after the load, so it
+never sees this. pio_sim now runs such an interrupt at every bit: rising edge reads 0x0c/0x00/0x05 for
+0x04; falling edge reads right at every bit.
+The cost of the falling edge: the next bit must be out within KallistiOS's short low phase (one store,
+~40 ns). pio_sim: the falling edge reads right if the Dreamcast samples from 28 ns before its rising
+edge on (36 with sync off, 80 ns bits); the rising edge up to 18-20 ns after. Where the real sample
+point is decides it, and the October numbers do not settle it, so the cable gets a setting
+(w5500.miso.edge rise|fall, two instruction pairs swapped at run time; back to rise 30 s after the last
+change like the others), and dccheck's "w5500 miso.sweep" measures each of rise, fall, fall+sync off:
+the raw read (a 1 KB pattern in the TX buffer read back 400 times with KallistiOS's own burst read,
+interrupts on and then off, every wrong bit checked against its neighbours) and the line test.
+Expected if this is the cause: rise/irq has wrong reads, almost all "as the next bit"; rise/noirq none;
+fall/irq none, if the falling edge is in time. If fall breaks the reads instead, the sample point is
+earlier than pio_sim assumes and the fix moves to KallistiOS (interrupts off per byte in
+scif_spi_read_data), which only helps programs built with it.
+
+### 2026-12-17: session 6 (0.5.0.18)
+- The modem step ended (no hang); CONNECT 33600 after 25 s of training, but the Dreamcast's modem sent
+  14 bytes in the 27 s call and the box none (the PPP server waits for an LCP request). The step's own
+  report never came: KallistiOS left net_default_dev on the unregistered PPP interface and the W5500's
+  net_init asked DHCP there (dccheck: net_fresh forgets an unregistered default before net_init).
+- The MISO sweep's rise + sync off broke the Dreamcast's writes (its own address went out as
+  192.84.98.2): only SCLK skips the synchronizer, so MOSI is read out of step with it. The new sweep
+  has no sync-off setting.
+- Keys: dccheck dialled 111, the box heard 11 (session 5: 1111); openMenu loses the first key too.
+  The box now logs when each key came after the dial tone started; dccheck dials 7 digits.

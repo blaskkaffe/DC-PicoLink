@@ -161,7 +161,9 @@ class CPU:
             c.pending.append((t + 10, lambda: push(0 if c.write else 0xEE)))
 
 # ---- Dreamcast waveform --------------------------------------------------
-def dc_frames(frames, ns, bit_ns=130, gap_ns=300, lead_ns=200, sample_ns=-30, spikes=(), byte_gap_ns=0):
+def dc_frames(frames, ns, bit_ns=130, gap_ns=300, lead_ns=200, sample_ns=-30, spikes=(), byte_gap_ns=0, stretch=None):
+    # stretch {bit number in the whole run: ns}: an interrupt between KOS's CLK-high store and its RXD
+    # load: that bit's high phase is longer by ns, and its sample moves with the load
     # sample_ns: where the DC effectively samples MISO, relative to the rising
     # edge. Measured on a real DC: before it (KOS reads RXD through the SCIF
     # port register, which lags), so MISO must change right after the edge.
@@ -178,7 +180,8 @@ def dc_frames(frames, ns, bit_ns=130, gap_ns=300, lead_ns=200, sample_ns=-30, sp
         for i, b in enumerate(bits):
             if i and i % 8 == 0: t += byte_gap_ns
             ev.append((t, MOSI, b)); t += bit_ns / 2
-            ev.append((t, SCLK, 1)); ss.append(t + sample_ns); t += bit_ns / 2
+            x = (stretch or {}).get(len(sum(samples, [])) + len(ss), 0)
+            ev.append((t, SCLK, 1)); ss.append(t + x + sample_ns); t += bit_ns / 2 + x
             ev.append((t, SCLK, 0))
         t += 40
         ev.append((t, CS, 1)); t += gap_ns
@@ -188,8 +191,12 @@ def dc_frames(frames, ns, bit_ns=130, gap_ns=300, lead_ns=200, sample_ns=-30, sp
     ev.sort(key=lambda e: e[0])
     return ev, samples, t + 500
 
-def run(path, mhz, frames, lat_cycles, end_cycles=6, miso_delay=0, bypass=False, **kw):
+def run(path, mhz, frames, lat_cycles, end_cycles=6, miso_delay=0, bypass=False, edge="rise", **kw):
     prog, d = load(path)
+    if edge == "fall":                                        # spi_slave.c w5__swap: out <-> the wait after it
+        for a in (d["wrap_target"] + 2, d["offset_bits"]):
+            assert prog[a] == 0x6001 and prog[a + 1] & 0xFFE0 == 0x2000, (hex(prog[a]), hex(prog[a + 1]))
+            prog[a], prog[a + 1] = prog[a + 1], prog[a]
     for i in (d["offset_hdr"] + 2, d["offset_bits"] + 3):   # spi_slave.c w5_set_miso: the `in pins, 1` delay field
         assert prog[i] & 0xE0FF == 0x4001, hex(prog[i])
         prog[i] = (prog[i] & ~0x1F00) | (miso_delay << 8)
@@ -304,4 +311,35 @@ if __name__ == "__main__":
                         good.append(("fast" if byp else "d") + str(dly))
             print(f"info {mhz}MHz, {bit} ns bits: MISO timings that read right: {' '.join(good)}")
             ok &= check(f"{mhz}MHz {bit} ns bits: the default MISO timing reads right", "d0" in good)
+    # the falling MISO edge (cable w5500.miso.edge fall, dccheck's sweep): KOS stores CLK high and then
+    # loads RXD with interrupts on. An interrupt between the two makes the load late; with the rising
+    # edge the next bit is already out, and the DC reads it (5-8 % of 1 KB reads, 2026-12-17). The
+    # falling edge holds the bit until the DC lets go of the clock, as a real W5500.
+    for mhz in (250,):
+        cyc = 1000 / mhz
+        for bit, bg in ((130, 0), (80, 400)):
+            for edge, byp in (("rise", False), ("fall", False), ("fall", True)):
+                tag = f"{mhz}MHz {bit} ns bits, {edge} edge, sync {'off' if byp else 'on'}"
+                good = [sn for sn in range(-80, 61, 2)
+                        if run(path, mhz, probe, int(120 / cyc), gap_ns=300, bit_ns=bit, byte_gap_ns=bg,
+                               edge=edge, bypass=byp, sample_ns=sn)[1][2][3] == 4]
+                print(f"info {tag}: reads right if the DC samples from {min(good) if good else '-'} to "
+                      f"{max(good) if good else '-'} ns after its rising edge")
+                base = len(probe[0]) * 8 + len(probe[1]) * 8 + 24      # the version read's data bits
+                late = []
+                for b in range(8):
+                    cpu, got, sm = run(path, mhz, probe, int(120 / cyc), gap_ns=300, bit_ns=bit, byte_gap_ns=bg,
+                                       edge=edge, bypass=byp, sample_ns=-20, stretch={base + b: 2000})
+                    if got[2][3] != 4 or len(cpu.frames) != 3: late.append(f"bit{7 - b}->{got[2][3]:02x}")
+                print(f"info {tag}: a 2 us interrupt before the load: {' '.join(late) or 'every bit still right'}")
+                if edge == "fall":
+                    ok &= check(f"{tag}: interrupts before the load read right", not late)
+                    cpu, got, sm = run(path, mhz, wr, 20, end_cycles=20, gap_ns=200, bit_ns=85, byte_gap_ns=150, edge=edge,
+                                       bypass=byp, sample_ns=-20)
+                    f = [fr for fr, _ in cpu.frames]
+                    ok &= check(f"{tag}: writes and a read back to back", len(f) == 3 and f[0][3] == 0 and f[1][3] == 0xB8
+                                and got[2][3] == 4)
+                    cpu, got, sm = run(path, mhz, [[0x00, 0x09, 0x00] + [0xFF] * 8, [0x00, 0x39, 0x00, 0xFF]], int(120 / cyc),
+                                       gap_ns=60, bit_ns=bit, byte_gap_ns=bg, edge=edge, bypass=byp, sample_ns=-20)
+                    ok &= check(f"{tag}: burst + next frame", len(cpu.frames) == 2 and len(cpu.frames[0][0]) == 11 and got[1][3] == 4)
     sys.exit(0 if ok else 1)
