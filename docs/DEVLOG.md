@@ -697,3 +697,10 @@ a mistake gives a status line instead of a crash.
   the switching before the modem to tell. The MISO sweep's results were all dropped by the plan's
   filter (named miso.*, the step said miso.sweep): now miso.sweep.*; "fast" (sync off) broke the W5500
   (garbage MAC, 26 resyncs) and goes last.
+* The cable link went down (3 s) after every W5500 speed test: during the fastest upload the cable's
+  queue to the ESP32 filled with the Dreamcast's frames to within one packet; the box's hello then found
+  no room for its answer, the cable held it, and a held packet stops all transfers, the only thing that
+  drains the queue. Bulk now leaves room for two packets (link_model.h link_bulk_ok); test_link checks a
+  control answer always fits.
+* The modem "51 s": ATA went out after 8 s as meant (the monitor stamps a line when the next arrives); the
+  two modems then trained for 44 s and settled on V.32bis 14400: a poor line between them.
