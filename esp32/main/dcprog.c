@@ -181,6 +181,8 @@ static esp_err_t bin_send(httpd_req_t *r) {
    dccheck's summary report (sec "auto") ends the run (dclog.c -> testplan_done). */
 #define TP_MAX 4096
 static char *tp_page;                         /* the page's plan (PSRAM), NULL = GitHub's */
+static char *tp_cache; static size_t tp_cache_n;   /* GitHub's plan as last fetched (PSRAM): served when GitHub is slow or down
+                                                 (dccheck then missed the armed run, 2026-12-17) */
 static bool tp_armed;
 static char tp_state[120] = "no automatic run yet";
 void testplan_done(const char *result) {
@@ -202,7 +204,13 @@ static esp_err_t tp_send(httpd_req_t *r) {
         xSemaphoreTake(lk, portMAX_DELAY);
         int c = fetch(UPD_TEST_BASE "dctest/testplan.txt", (uint8_t *)b + o, TP_MAX, &n, 15000);
         xSemaphoreGive(lk);
-        if (c != 200) { n = 0; o = snprintf(b, TP_MAX + 64, "none GitHub answered %d (no Internet, or no plan in the newest test build)\nauto %d\n", c, tp_armed ? 1 : 0); }
+        if (c == 200 && n) {
+            if (!tp_cache) tp_cache = ext_alloc(TP_MAX);
+            if (tp_cache) { memcpy(tp_cache, b + o, n); tp_cache_n = n; }
+        } else if (tp_cache && tp_cache_n) {
+            o = snprintf(b, TP_MAX + 64, "source github (kept copy: GitHub answered %d)\nauto %d\n", c, tp_armed ? 1 : 0);
+            memcpy(b + o, tp_cache, tp_cache_n); n = tp_cache_n;
+        } else { n = 0; o = snprintf(b, TP_MAX + 64, "none GitHub answered %d (no Internet, or no plan in the newest test build)\nauto %d\n", c, tp_armed ? 1 : 0); }
     }
     (void)src;
     httpd_resp_set_type(r, "text/plain");

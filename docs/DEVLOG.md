@@ -618,3 +618,35 @@ a mistake gives a status line instead of a crash.
 * "Internet for the Dreamcast" on the home tab was one block of text; it is a row per part now
   (serial PPP, W5500 cable, USB modem, VPN, DCNow!, DCNet, Netlink, DNS, home network, port
   forwarding): the name, a coloured state, and the numbers in small text under it. Nothing dropped.
+
+## 2026-12-17 (evening): the auto-baud hold-off, again
+
+* The automatic run on 0.5.0.14, 53 minutes after power-up: every serial rate but 115200 failed
+  (ser.at, the 1.5M call, the speed menu's calls, the switching test). The cable measured the
+  Dreamcast (`DC transmits at ~57705 baud ... wire 115200`) and never followed.
+* The hold-off (no following for 1.5 s after a host speed change) is set at power-up and looked at
+  only in serial mode. 0.5.0.13's deadline_model cleared a passed deadline only when looked at; looked
+  at for the first time 36-72 minutes after power-up, `(int32_t)(now - until)` had wrapped and it
+  read "ahead" for the rest of that half hour. Runs close to power-up worked, which hid it.
+* deadline_model now keeps the start and the duration and compares the time since the start
+  (unsigned): looked at late it is past. test_deadline gained the late-first-look case (the old
+  version held 9198 of 9253 such checks).
+* Same run, W5500: kos.drops counted 218-261 UDP datagrams with a bad checksum per run, about the
+  number missing at low rates: the bytes are damaged on the way to the Dreamcast (the cable's MISO),
+  not lost. Next: MISO timing.
+* The run did not start by itself (the owner pressed Right). dccheck read "armed" only inside its
+  newer-dccheck check, and only with a plan in the same answer; the box fetched GitHub's plan anew
+  each time, so a slow GitHub took the armed flag with it. Now the box keeps the last plan it got
+  and serves that copy when GitHub does not answer, and dccheck counts "auto 1" on its own and asks
+  again (up to three times) when the plan did not come.
+* The owner: the box and cable are now on their own USB supply, no longer switched with the Dreamcast,
+  so they stay on for hours. That is why this showed now: powered with the Dreamcast every test ran
+  seconds after power-up. Every time comparison in the cable, the box and dccheck was checked:
+  the SD-busy window of the slot card (3 s after power-up and every 71.6 min), the LED's data dips (stopped
+  for 24.8 days after an idle), the box's recent-request list (dclan, 24.8 days) and its DNS cache (an
+  answer asked for again 49.7 days on read as fresh) are fixed the same way; dccheck uses a 64-bit clock.
+  test_serial_sim used its own floating-point hold-off and could not see it: it now uses deadline_model on
+  a 32-bit clock and walks the ladder 2 s, 53 min and 18 h after power-up (the old code: 0 of 18 at 53 min,
+  as on the console).
+* iPhone: the page saved to the home screen has no back button; the session log download replaced the
+  page. Downloads there go to the share sheet now (the page stays); .DCI save links got a file name.

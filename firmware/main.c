@@ -1182,6 +1182,7 @@ static void sdcard_init(void) {
    requests wait (the source below is not served) and the card stays in place. */
 static bool esp_owns;                                /* the ESP32 writes to the slot card */
 static uint32_t dc_sd_last;                          /* the Dreamcast's last SD read/write (time_us_32) */
+static dl_t dc_sd_busy;                              /* ... within SDLK_DC_QUIET_US (wrap-proof) */
 static int sdlk_bad;                                 /* failed block requests in a row */
 static void sdlk_take(void) {
     sdl_stream_stop(&sdcard);
@@ -1228,6 +1229,7 @@ static bool sdlk_write_block(uint32_t lba, const uint8_t *d) {
 #define SDLK_BLOCKS()        sdcard.blocks
 #define SDLK_PI()            sd_link_up
 #define SDLK_DC_LAST_US()    dc_sd_last
+#define SDLK_DC_RECENT(now)  dl_ahead(&dc_sd_busy, (now))
 #define SDLK_TAKE()          sdlk_take()
 #define SDLK_GIVE()          sdlk_give_back()
 #define SDLK_DC_WAITING()    sd_dc_waiting()
@@ -1245,7 +1247,7 @@ static void sdcard_task(void) {
     }
     {   /* the Dreamcast's use of its SD card: a new read run or a written block */
         static uint32_t g0, w0;
-        if (sd.rd_gen != g0 || sd.wr_seq != w0) { g0 = sd.rd_gen; w0 = sd.wr_seq; dc_sd_last = now; }
+        if (sd.rd_gen != g0 || sd.wr_seq != w0) { g0 = sd.rd_gen; w0 = sd.wr_seq; dc_sd_last = now; dl_set(&dc_sd_busy, now, SDLK_DC_QUIET_US); }
     }
     if (esp_owns) {                                  /* the web page writes (sdlk_cable_poll): the Dreamcast's reads go on between its blocks */
         if (sdc_attached) src_poll(true);

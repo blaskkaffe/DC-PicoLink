@@ -105,6 +105,9 @@ int main(void) {
     int dips = 0; was = false;
     for (uint32_t t = 0; t < 1000; t++) { bool d = led_act_dark(&a, t, t); dips += d && !was; was = d; }
     CHECK(dips >= 5 && dips <= 7);
+    /* after 30 days of no traffic (constant USB power) a burst still dips at once, and the dip ends */
+    { uint32_t t0 = 999u + 30u * 86400000u; bool d0 = led_act_dark(&a, 5000, t0);
+      CHECK(d0 && !led_act_dark(&a, 5000, t0 + 500)); }
     printf("%d checks ok\n", checks);
     return 0;
 }

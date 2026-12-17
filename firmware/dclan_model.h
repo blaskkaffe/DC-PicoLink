@@ -154,16 +154,18 @@ static inline void dcl_arp_reply(uint8_t out[28], const uint8_t our_mac[6], uint
    last requests stay this box's for DCL_RECENT_MS. ---- */
 #define DCL_RECENT_N  16
 #define DCL_RECENT_MS 15000u
-typedef struct { uint16_t port[DCL_RECENT_N]; uint8_t proto[DCL_RECENT_N]; uint32_t peer[DCL_RECENT_N], until[DCL_RECENT_N]; int next; } dcl_recent_t;
+typedef struct { uint16_t port[DCL_RECENT_N]; uint8_t proto[DCL_RECENT_N]; uint32_t peer[DCL_RECENT_N], at[DCL_RECENT_N]; int next; } dcl_recent_t;
+/* times are kept as when added and compared as time since (unsigned): a signed `until - now` read old
+   entries as recent again after 24.8 days, a box on constant USB power gets there (2026-12-17) */
 
 static inline void dcl_recent_add(dcl_recent_t *r, uint16_t port, uint8_t proto, uint32_t peer, uint32_t now_ms) {
     if (!port) return;
     int i = r->next++ % DCL_RECENT_N;
-    r->port[i] = port; r->proto[i] = proto; r->peer[i] = peer; r->until[i] = now_ms + DCL_RECENT_MS;
+    r->port[i] = port; r->proto[i] = proto; r->peer[i] = peer; r->at[i] = now_ms;
 }
 /* is this packet (from peer to the home address, to port dport) the answer to one of the box's recent requests? */
 static inline bool dcl_recent_has(const dcl_recent_t *r, uint16_t dport, uint8_t proto, uint32_t peer, uint32_t now_ms) {
     for (int i = 0; i < DCL_RECENT_N; i++)
-        if (r->port[i] && r->port[i] == dport && r->proto[i] == proto && r->peer[i] == peer && (int32_t)(r->until[i] - now_ms) > 0) return true;
+        if (r->port[i] && r->port[i] == dport && r->proto[i] == proto && r->peer[i] == peer && now_ms - r->at[i] < DCL_RECENT_MS) return true;
     return false;
 }

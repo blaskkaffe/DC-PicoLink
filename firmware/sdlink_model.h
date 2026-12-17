@@ -36,6 +36,12 @@
 #include <string.h>
 
 #define SDLK_DC_QUIET_US   3000000u       /* the Dreamcast left the card alone this long */
+/* the Dreamcast used the card in the last SDLK_DC_QUIET_US. The firmware keeps a deadline (deadline_model.h):
+   `now - last < QUIET` on the raw time was true for 3 s after power-up and again every 71.6 minutes
+   of a card the Dreamcast never touched (constant USB power, 2026-12-17) */
+#ifndef SDLK_DC_RECENT
+#define SDLK_DC_RECENT(now) ((uint32_t)((now) - SDLK_DC_LAST_US()) < SDLK_DC_QUIET_US)
+#endif
 #define SDLK_IDLE_US      60000000u       /* ESP32 silent this long: the card goes back */
 #define SDLK_WANT_IDLE_US  5000000u       /* ... this long while the Dreamcast waits for it */
 #define SDLK_MAX_RUN       16u            /* blocks per 'R' */
@@ -75,7 +81,7 @@ static inline uint8_t sdlk_state(sdlk_cable_t *z, uint32_t now) {
     uint8_t s = 0;
     if (SDLK_HAVE_CARD()) s |= SDLK_CARD;
     if (z->taken) s |= SDLK_TAKEN;
-    if ((uint32_t)(now - SDLK_DC_LAST_US()) < SDLK_DC_QUIET_US) s |= SDLK_DC_BUSY;
+    if (SDLK_DC_RECENT(now)) s |= SDLK_DC_BUSY;
     if (SDLK_PI()) s |= SDLK_PI;
     if (z->taken && SDLK_DC_LAST_US() != z->dc_at_take) s |= SDLK_DC_WANTS;
     return s | SDLK_SHARE;

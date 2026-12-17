@@ -102,6 +102,9 @@ static inline bool dnc__question(const uint8_t *p, size_t n, dns_q_t *q) {
 /* a question from the Dreamcast (req: its packet): the kept answer into out (its ID, its question
    spelled as asked, TTLs counted down); 0 = ask upstream */
 static inline size_t dnc_lookup(dnc_t *c, const dns_q_t *q, const uint8_t *req, uint32_t now_ms, uint8_t *out, size_t cap) {
+    /* every question sweeps out every ended answer: one looked for only after 49.7 days (the 32-bit
+       ms clock wraps) read as fresh again, on a box that stays on (constant USB power, 2026-12-17) */
+    for (int i = 0; i < DNC_SLOTS; i++) if (c->e[i].pkt && !dnc__live(&c->e[i], now_ms)) dnc_drop(c, i);
     uint32_t h = dnc__hash(q->name, q->qtype);
     for (int i = 0; i < DNC_SLOTS; i++) {
         dnc_ent_t *e = &c->e[i];
