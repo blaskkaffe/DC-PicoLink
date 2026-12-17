@@ -1479,12 +1479,13 @@ static bool link_deliver(void) {
         cable_api_t s = { .version = DC_VERSION, .mode = dc_mode, .baud = cur_baud, .wire = (uint32_t)(wire_baud + 0.5f),
                           .force = dc_force, .route_ser = ser_to_link() ? "esp32" : ser_bridge() ? "usb<->esp32 (no Dreamcast)" : "usb",
                           .route_eth = eth_bridge() ? "usb<->esp32 (no Dreamcast)" : eth_to_link() ? "esp32" : "usb" };
-        w5_get_miso(&s.miso_delay, &s.miso_sync);
+        w5_get_miso(&s.miso_delay, &s.miso_sync, &s.miso_fall);
         size_t k = cable_api_handle(&s, (const char *)p, n, out, sizeof out);
         if (s.set_miso) {
-            w5_set_miso(s.miso_delay, s.miso_sync);
+            w5_set_miso(s.miso_delay, s.miso_sync, s.miso_fall);
             dl_set(&miso_hold, time_us_32(), 30000000u);
-            status("w5500: MISO timing now %u cycles after the clock, input sync %s", (unsigned)s.miso_delay, s.miso_sync ? "on" : "off");
+            status("w5500: MISO now at the %s edge, %u cycles after it, input sync %s", s.miso_fall ? "falling" : "rising",
+                   (unsigned)s.miso_delay, s.miso_sync ? "on" : "off");
         }
         if (s.set_baud) request_baud(s.set_baud, ser_in_wr - ser_in_rd);
         if (s.set_force != 0xFF) force_req = s.set_force;
@@ -1858,10 +1859,10 @@ static uint32_t pass_max_us; static const char *pass_max_what;
 /* a MISO timing other than the default (dccheck's sweep) goes back by itself 30 s after it was last
    set: a sweep whose last "back to default" was lost must not leave the W5500 damaged */
 static void miso_watch(void) {
-    uint8_t d; bool sy;
-    w5_get_miso(&d, &sy);
-    if ((d || !sy) && !dl_ahead(&miso_hold, time_us_32())) {
-        w5_set_miso(0, true);
+    uint8_t d; bool sy, fa;
+    w5_get_miso(&d, &sy, &fa);
+    if ((d || !sy || fa) && !dl_ahead(&miso_hold, time_us_32())) {
+        w5_set_miso(0, true, false);
         status("w5500: MISO timing back to the default (30 s after the last change)");
     }
 }
