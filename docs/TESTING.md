@@ -24,6 +24,37 @@ address (`-v` prints every frame).
 - [ ] `esp32 link self-test: PASS, 2000 packets ... KB/s` after each power-up.
 - [ ] `heap` in `/api/status`: free > 40 KB, min > 10 KB after an hour with a call.
 - [ ] Log stays readable: no line repeating every few seconds while nothing happens.
+- [ ] Home tab (2026-12-17): "Internet for the Dreamcast" is one row per part (Serial, W5500 cable,
+      USB modem if built, VPN, DCNow!, DCNet, Netlink, DNS, Home network, Port forwarding): the
+      state coloured (green on, yellow waiting, grey off, red fault), the numbers in small text under
+      it; readable on a phone, nothing lost compared to before. The *69 tick box is gone; the
+      DCNow!/DCNet switch alone decides; a box that had the old *69 mode starts as DCNow!.
+- [ ] Privacy (on by default): the session log's download and the *Copy* button hide the Wi-Fi name
+      (`<home wifi>`), the public IP (`<public ip>`), the DCNow! ID (`<dcnow id>`), the setup network's
+      suffix (`xxxx`) and MAC addresses (first half kept, `xx:xx:xx`); a name split across a download
+      chunk is hidden too (download a long session). The tick box under *Copy* turns it off and it
+      sticks after a restart.
+
+## Automatic test run (hands-free; dccheck from the newest test build)
+
+Arm it with *Automatic test run* on the page, start dccheck: 10 s countdown, then the plan
+(`tools/dccheck/testplan.txt`, or a plan pasted on the page). Words after a step run only those
+checks, so what already passed need not run again until a big change. The 2026-12-17 plan:
+
+- [ ] `serial ser.at fast`: the auto-baud at every rate after a long uptime (no hold-off block),
+      the call at 1562500 (the Dreamcast-side loss, about 15% before, is still open).
+- [ ] `w5500 udp.burst speed kos.drops ping`: the W5500's 3-8% loss at 25-600 KB/s. `kos.drops`
+      says whether KallistiOS drops packets itself (bad UDP checksum / bad size): if it counts the
+      missing ones, the bytes are damaged on the cable's MISO line (timing), not lost.
+- [ ] `speed w5500`, `w5500`: the speed menu to the maximum and the full W5500 set; the line test
+      no longer overflows its stack.
+- [ ] `speed serial`, then `modem udp.burst speed kos.drops`: `box.uplink` over the modem
+      (was `HTTP 0`).
+- [ ] `sd read`, `switch 2`.
+- [ ] Not in the plan: `sd files` (after it the W5500 hung at DHCP in both runs: run it by hand and send the log).
+- [ ] The full link with a full W5500 receive buffer: the log says `dropped after 5 ms full`, the
+      link is not held for seconds.
+- [ ] Results page and session log redacted as above before sharing.
 
 ## 1. Internet side: Wi-Fi and Ethernet (ESP32)
 
@@ -42,7 +73,7 @@ address (`-v` prints every frame).
       finds the box and the name can be set.
 - [ ] Wired uplink (W5500 module on the ESP32, cable to the router): wired line shows `uplink`
       with a DHCP address; Internet still works with Wi-Fi switched off.
-- [ ] The same with a USB Ethernet adapter (Realtek RTL8152/8153) on the ESP32's USB socket:
+- [ ] The same with a USB Ethernet adapter (Realtek RTL8152/8153 or any CDC-ECM; never tried on hardware yet) on the ESP32's USB socket:
       `USB: Ethernet adapter ... (CDC-ECM) set up`, then `wired port (USB): uplink, address ...`.
 
 ## 2. Serial cable (Dreamcast serial port -> Zero -> ESP32 modem emulation)
@@ -69,7 +100,7 @@ address (`-v` prints every frame).
       (`reporting with this box's own ID`); power the DreamPi off: after ~90 s and no running
       session `reporting as ... (the other device's ID)`; power it on: back to the own ID.
 - [ ] Peer-to-peer game (ChuChu Rocket!, Planet Ring): with the VPN on a shared IPv4.
-- [ ] DCNet: ISP password `password`, dial with `*69` in front: `DCNet: connected to <AP>`.
+- [ ] DCNet: select DCNet on the page, ISP password `password`, dial: `DCNet: connected to <AP>`.
 - [ ] Hang up and dial again (no restart needed).
 - [ ] Fast serial (dcload-serial 1.5 Mbaud from a computer on the Zero's USB).
 - [ ] No Dreamcast, computer on the Zero's USB: `screen` the port, `AT` -> `OK` from the ESP32.
@@ -99,7 +130,7 @@ address (`-v` prints every frame).
 - [ ] A USB device that is no modem (a stick, a keyboard): one line, no repeating, the port stays usable.
 - [ ] Dreamcast dials: `the Dreamcast dialled <number>; answering in 8 s`, `CONNECT 115200` (the port speed, as DreamPi), PPP up.
 - [ ] Browser, PSO, Quake III master list; DCNow! online.
-- [ ] DCNet: `*69` before the number (or "every call"): `DCNet: connected`.
+- [ ] DCNet (selected on the page): dial: `DCNet: connected`.
 - [ ] Hang up on the Dreamcast: `the line dropped` / `ended the call`, dial tone back.
 - [ ] Modem unplugged mid-call: `unplugged during the call`; plugged back: dial tone again.
 - [ ] Netlink game server code (e.g. Sega Rally 2 `0352002700`): `<name>: connected to ...`.
