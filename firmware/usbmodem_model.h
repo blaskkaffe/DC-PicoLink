@@ -15,6 +15,10 @@
 #include <stdio.h>
 
 #define USBM_DLE 0x10
+/* what the box sends a modem before its first "AT": the end of a voice stream (DLE ETX), the abort of voice
+   receive (DLE !), then a line end that ends any half command. A modem left in voice mode by a restart of
+   the box ignored "AT" (it was audio to it) until it was unplugged (usbmodem.c, 2026-12-17). */
+#define USBM_WAKE "\x10\x03\x10!\r\n"
 #define USBM_ETX 0x03
 
 enum { USBM_NONE = 0, USBM_OK, USBM_CONNECT, USBM_ERROR, USBM_NO_CARRIER, USBM_BUSY, USBM_RING };

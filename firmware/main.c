@@ -208,6 +208,7 @@ static uint32_t cur_baud = 0;             /* rate the host (DreamPi, dc-tool) as
 static float wire_baud = 0;               /* rate actually on the wire */
 static float auto_baud = 0;               /* != 0: following the DC's measured rate */
 #include "deadline_model.h"
+static dl_t miso_hold;                     /* a changed W5500 MISO timing stays this long (miso_watch) */
 static dl_t baud_holdoff;                  /* no auto-follow right after a host change (wrap-proof: deadline_model.h) */
 static uint meter_sm;
 static volatile uint32_t pending_baud = 0;   /* 0 = none */
@@ -633,6 +634,7 @@ static void console_task(void) {
 static bool net_rx_retry;
 static uint32_t net_in, net_in_drop, net_out, net_in_full, net_in_full_drop;
 static uint32_t eth_full_since;                 /* the W5500 receive buffer full since (time_us_32 | 1), 0 = room */
+static bool eth_dropping;                       /* an overflow: drop at once until a frame fits again */
 
 bool tud_network_recv_cb(const uint8_t *src, uint16_t size) {
     if (un_is_answer(&usbnet, src, size)) {       /* the computer answered our DHCP question: it serves the Dreamcast */
@@ -1477,7 +1479,13 @@ static bool link_deliver(void) {
         cable_api_t s = { .version = DC_VERSION, .mode = dc_mode, .baud = cur_baud, .wire = (uint32_t)(wire_baud + 0.5f),
                           .force = dc_force, .route_ser = ser_to_link() ? "esp32" : ser_bridge() ? "usb<->esp32 (no Dreamcast)" : "usb",
                           .route_eth = eth_bridge() ? "usb<->esp32 (no Dreamcast)" : eth_to_link() ? "esp32" : "usb" };
+        w5_get_miso(&s.miso_delay, &s.miso_sync);
         size_t k = cable_api_handle(&s, (const char *)p, n, out, sizeof out);
+        if (s.set_miso) {
+            w5_set_miso(s.miso_delay, s.miso_sync);
+            dl_set(&miso_hold, time_us_32(), 30000000u);
+            status("w5500: MISO timing now %u cycles after the clock, input sync %s", (unsigned)s.miso_delay, s.miso_sync ? "on" : "off");
+        }
         if (s.set_baud) request_baud(s.set_baud, ser_in_wr - ser_in_rd);
         if (s.set_force != 0xFF) force_req = s.set_force;
         if (k) link_send(LINK_CH_API, out, k);
@@ -1519,15 +1527,20 @@ static bool link_deliver(void) {
            2026-12-13: 115 of 35000 datagrams arrived). A real W5500 drops what does not fit; the
            cable waits up to 5 ms for room (a burst the Dreamcast is about to read), then drops. 20 ms
            still let the link stand for seconds in all (246 drops in one run = 5 s, and the ESP32 took
-           the link for down, 2026-12-15): every refused packet holds both ways. */
+           the link for down, 2026-12-15): every refused packet holds both ways.
+           The 5 ms began again for every packet, so a long overflow (a speed test past what the
+           Dreamcast reads) still held the link most of the time: the ESP32 took it for down after every
+           W5500 speed test (2026-12-17, 384 drops). Now only the first packet of an overflow waits; the
+           rest are dropped at once until the Dreamcast has read and there is room again. */
         if (!w5_net_rx(p, (uint16_t)n)) {
             uint32_t now = time_us_32();
+            if (eth_dropping) { net_in_full_drop++; return true; }
             if (!eth_full_since) eth_full_since = now | 1u;
             if (now - eth_full_since < 5000u) { net_in_full++; return false; }
-            eth_full_since = 0; net_in_full_drop++;
+            eth_full_since = 0; eth_dropping = true; net_in_full_drop++;
             return true;
         }
-        eth_full_since = 0;
+        eth_full_since = 0; eth_dropping = false;
         net_in++;
         return true;
     case LINK_CH_TEST:
@@ -1842,6 +1855,16 @@ static void board_check(void) {}
 static uint32_t pass_max_us; static const char *pass_max_what;
 #define PASS_T(call) do { uint32_t t_ = time_us_32(); call; uint32_t d_ = time_us_32() - t_; \
                           if (d_ > pass_max_us) { pass_max_us = d_; pass_max_what = #call; } } while (0)
+/* a MISO timing other than the default (dccheck's sweep) goes back by itself 30 s after it was last
+   set: a sweep whose last "back to default" was lost must not leave the W5500 damaged */
+static void miso_watch(void) {
+    uint8_t d; bool sy;
+    w5_get_miso(&d, &sy);
+    if ((d || !sy) && !dl_ahead(&miso_hold, time_us_32())) {
+        w5_set_miso(0, true);
+        status("w5500: MISO timing back to the default (30 s after the last change)");
+    }
+}
 static void pass_report(void) {
     static uint32_t last;
     uint32_t now = time_us_32();
@@ -1886,6 +1909,7 @@ int main(void) {
         PASS_T(ser_bridge_task());
         PASS_T(spi_report());
         PASS_T(console_task());
+        miso_watch();
         PASS_T(hello_task());
         force_task();
         PASS_T(capture_task());

@@ -61,6 +61,10 @@ static int fill(uint8_t *b, unsigned sz, unsigned i, unsigned hdr) {
     return (int)sz;
 }
 
+/* packets to the Dreamcast that the box itself dropped on this way: the W5500 cable's link full, or the
+   serial queue full. Where the loss was, here or after the box, is the first thing a lossy run needs
+   (serial at 1562500 lost 12 of 48, 2026-12-17: box or Dreamcast?). */
+static uint32_t box_drops(const char *w) { return w[0] == 'W' ? dc_eth_tx_drops() : w[0] == 'B' ? 0 : ppp_queue_drops(); }
 static void line_test(int s, uint8_t *b, unsigned n, unsigned sz, const struct sockaddr_in *to, socklen_t tl) {
     uint32_t line;
     const char *w = way(to->sin_addr.s_addr, &line);
@@ -69,7 +73,7 @@ static void line_test(int s, uint8_t *b, unsigned n, unsigned sz, const struct s
     say_line("line test (%s): %u datagrams of %u bytes to the Dreamcast, one every %.1f ms", w, n, sz, (double)gap_us / 1000);
     int64_t t = esp_timer_get_time();
     unsigned failed = 0;
-    uint32_t drop0 = dc_eth_tx_drops();
+    uint32_t drop0 = box_drops(w);
     for (unsigned i = 0; i < n; i++) {
         wait_until(t);
         b[0] = (uint8_t)(i >> 8); b[1] = (uint8_t)i; b[2] = (uint8_t)(n >> 8); b[3] = (uint8_t)n;
@@ -79,8 +83,10 @@ static void line_test(int s, uint8_t *b, unsigned n, unsigned sz, const struct s
     }
     if (failed) say_line("line test: %u of %u datagrams could not be sent here (no room in the box)", failed, n);
     vTaskDelay(pdMS_TO_TICKS(200));
-    uint32_t dropped = dc_eth_tx_drops() - drop0;
-    if (dropped) say_line("line test: %lu frames to the W5500 cable dropped in the box (its link to the cable was full)", (unsigned long)dropped);
+    uint32_t dropped = box_drops(w) - drop0;
+    if (w[0] == 'W') { if (dropped) say_line("line test: %lu frames to the W5500 cable dropped in the box (its link to the cable was full)", (unsigned long)dropped); }
+    else if (line) say_line("line test (%s): %lu of %u dropped in the box (its queue to the line full)%s", w, (unsigned long)dropped, n,
+                            dropped ? "" : ": any missing ones were lost after the box");
 }
 
 static void speed_down(int s, uint8_t *b, unsigned sz, unsigned step_ms, const struct sockaddr_in *to, socklen_t tl) {
@@ -108,7 +114,7 @@ static void speed_down(int s, uint8_t *b, unsigned sz, unsigned step_ms, const s
              (unsigned)(kbs[0] / 1024), (unsigned)(kbs[ns - 1] / 1024));
     uint32_t sdrop[SPEED_MAX_STEPS] = { 0 };
     for (unsigned st = 0; st < ns; st++) {
-        uint32_t d0 = dc_eth_tx_drops();
+        uint32_t d0 = box_drops(w);
         uint64_t gap_us = (uint64_t)sz * 1000000ull / kbs[st];
         unsigned cnt = (unsigned)((uint64_t)kbs[st] * step_ms / 1000 / sz);
         if (cnt < 4) cnt = 4;
@@ -123,12 +129,13 @@ static void speed_down(int s, uint8_t *b, unsigned sz, unsigned step_ms, const s
             t += (int64_t)gap_us;
         }
         vTaskDelay(pdMS_TO_TICKS(line ? 400 : 100));   /* the queues empty between the steps */
-        sdrop[st] = dc_eth_tx_drops() - d0;
+        sdrop[st] = box_drops(w) - d0;
     }
-    if (!line) {                                  /* where the W5500's losses were: here, or after the box */
+    if (w[0] != 'B') {                            /* where the losses were: here, or after the box */
         char dl[96]; int dn = 0; uint32_t tot = 0;
         for (unsigned st = 0; st < ns; st++) { tot += sdrop[st]; dn += snprintf(dl + dn, sizeof dl - (size_t)dn, "%s%lu", st ? " " : "", (unsigned long)sdrop[st]); }
-        if (tot && w[0] == 'W') say_line("speed test (W5500 cable): dropped in the box per step (its link to the cable full): %s", dl);
+        if (w[0] == 'W') { if (tot) say_line("speed test (W5500 cable): dropped in the box per step (its link to the cable full): %s", dl); }
+        else say_line("speed test (%s): dropped in the box per step (its queue to the line full): %s", w, dl);
     }
     vTaskDelay(pdMS_TO_TICKS(line ? 1500 : 300));
     for (int k = 0; k < 3; k++) {                 /* what was sent per step, 3 times (one may be lost) */

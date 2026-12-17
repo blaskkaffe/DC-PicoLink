@@ -10,14 +10,15 @@
 #   w5500 udp.burst speed kos.drops          "speed" = speed.down, speed.up; "ping" = every ping;
 #   serial ser.at fast                       "fast" = the call at 1562500; the set-up always runs
 # A step that cannot run (no modem, no BBA) is skipped and said so.
-# 2026-12-17: the auto-baud after long uptimes (every rate), the W5500's silent losses (kos.drops),
-# the line test's stack in the W5500 speed step, the link with a full receive buffer.
-# "sd files" is left out this round: after it the W5500 hung at DHCP in both runs.
+# 2026-12-17 (evening): serial passed at every rate on 0.5.0.15; 1562500 still lost 12 of 48 (the box now says
+# whether it dropped them itself), the W5500 MISO timing sweep (which setting has no bad checksums), the
+# cable no longer holds its link through a W5500 overflow, the USB modem after a restart of the box.
+# Unplug and plug in the USB modem before the run.
 serial ser.at fast
+speed serial
+w5500 miso.sweep
 w5500 udp.burst speed kos.drops ping
 speed w5500
-w5500
-speed serial
-modem udp.burst speed kos.drops
+modem
 sd read
 switch 2

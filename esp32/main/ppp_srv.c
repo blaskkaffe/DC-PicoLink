@@ -72,6 +72,7 @@ static int carrier;                         /* who carries the call: 0 = the ser
 static volatile bool up;
 static bool enabled = true;
 static struct { uint32_t sessions, dials, stray, lwip_drop, q_drop; } cnt;
+uint32_t ppp_queue_drops(void) { return cnt.q_drop; }   /* burst.c: drops in the box on the serial way */
 
 #define say say_line
 
