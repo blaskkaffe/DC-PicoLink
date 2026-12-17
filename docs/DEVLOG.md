@@ -691,3 +691,9 @@ a mistake gives a status line instead of a crash.
   and whose they are (to decide on more sockets from evidence: 24 are shared by everything), the page
   shows "reconnecting..." and says it lost the box only after three missed polls, and a poll gives up
   after 6 s.
+* 0.5.0.16 on the console: the USB modem was found and answered (the wake-up before AT works), but ATA
+  came 51 s after the dial and no PPP followed; after that modem call every switch to serial failed
+  (the cable saw no byte from the Dreamcast at all), where 0.5.0.15 passed 17 of 17: the plan now runs
+  the switching before the modem to tell. The MISO sweep's results were all dropped by the plan's
+  filter (named miso.*, the step said miso.sweep): now miso.sweep.*; "fast" (sync off) broke the W5500
+  (garbage MAC, 26 resyncs) and goes last.

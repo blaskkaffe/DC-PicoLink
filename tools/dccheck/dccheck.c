@@ -631,9 +631,12 @@ static void miso_sweep(void) {
     /* from the default outwards; the PIO simulation reads right up to d7 (fast9) at KallistiOS's fastest
        80 ns bits, so the far end may break the link: then the sweep stops there */
     static const struct { uint8_t d; bool sync; const char *nm; } set[] = {
-        { 0, true, "miso.d0" }, { 0, false, "miso.fast" }, { 1, true, "miso.d1" }, { 2, true, "miso.d2" },
-        { 3, true, "miso.d3" }, { 4, true, "miso.d4" }, { 5, true, "miso.d5" }, { 6, true, "miso.d6" },
-        { 7, true, "miso.d7" }, { 8, true, "miso.d8" } };
+        { 0, true, "miso.sweep.d0" }, { 1, true, "miso.sweep.d1" }, { 2, true, "miso.sweep.d2" },
+        { 3, true, "miso.sweep.d3" }, { 4, true, "miso.sweep.d4" }, { 5, true, "miso.sweep.d5" }, { 6, true, "miso.sweep.d6" },
+        { 7, true, "miso.sweep.d7" }, { 8, true, "miso.sweep.d8" }, { 0, false, "miso.sweep.fast" } };
+    /* names under "miso.sweep": the plan's "w5500 miso.sweep" keeps only those (miso.d0 ... were dropped by the
+       filter, 2026-12-17); "fast" last: on the console it broke the W5500 (garbage MAC, 26 resyncs), so the
+       sweep stops there, after the delays */
     enum { NS = sizeof set / sizeof set[0], PER = 2, N = 128 };
     int best = -1, best_bad = 1 << 30;
     for (int k = 0; k < NS; k++) {
@@ -654,8 +657,8 @@ static void miso_sweep(void) {
         progress("MISO timing: the link is down at that setting; the cable goes back by itself in 30 s...");
         thd_sleep(31000);
     }
-    if (best < 0) { result("miso.best", 'F', "no setting got datagrams through"); return; }
-    result("miso.best", best_bad == 0 ? 'P' : 'F', "%s: %d of %d lost or damaged (sync %s, %u cycles); the cable is back at its default",
+    if (best < 0) { result("miso.sweep.best", 'F', "no setting got datagrams through"); return; }
+    result("miso.sweep.best", best_bad == 0 ? 'P' : 'F', "%s: %d of %d lost or damaged (sync %s, %u cycles); the cable is back at its default",
            set[best].nm, best_bad, PER * N, set[best].sync ? "on" : "off", set[best].d);
 }
 
