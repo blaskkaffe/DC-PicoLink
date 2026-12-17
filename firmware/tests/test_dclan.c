@@ -149,6 +149,7 @@ int main(void) {
         CHECK(!dcl_recent_has(&r, 51745 + 215, 6, IP(1, 2, 3, 4), 1000 + 51745 + 215), "another sender: the Dreamcast's");
         CHECK(!dcl_recent_has(&r, 51745 + 215, 6, gw, 1000 + 51745 + 215 + DCL_RECENT_MS + 1), "after DCL_RECENT_MS: the Dreamcast's");
         CHECK(!dcl_recent_has(&r, 0, 6, gw, 0), "port 0: never");
+        CHECK(!dcl_recent_has(&r, 51745 + 215, 6, gw, 1000u + 51745u + 215u + 2200000000u), "25 days later: the Dreamcast's (signed time read it as recent again)");
     }
 
     if (fails) { printf("dclan: %d failures\n", fails); return 1; }
