@@ -248,6 +248,10 @@ bool wifi_sta_up(void);
 
 /* pubip.c: our public Internet address (0 = not known yet) */
 uint32_t pubip_get(void);
+void dcnow_own_id(char *id65);
+const char *wifi_sta_ssid(void);
+const char *wifi_ap_name(void);
+bool privacy_on(void);                                /* session.c: personal data out of shared logs (on by default) */
 void pubip_hint(uint32_t host_order);                  /* the router's public outside address (UPnP), a fallback */
 void pubip_start(void);
 void wifi_start(void);

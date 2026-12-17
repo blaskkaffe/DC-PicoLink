@@ -80,6 +80,7 @@ static void own_id(char *id) {                /* SHA-256 of the Wi-Fi MAC as tex
     sha_hex(macs, id);
 }
 static void my_id(char *id) { own_id(id); }
+void dcnow_own_id(char *id65) { own_id(id65); }      /* session.c: kept out of shared logs */
 
 size_t dcnow_id_json(char *o, size_t cap) {
     char own[65]; own_id(own);

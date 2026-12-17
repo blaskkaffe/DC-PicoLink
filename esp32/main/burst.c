@@ -205,5 +205,5 @@ static void task(void *arg) {
 }
 
 void burst_start(void) {                             /* stack in PSRAM: it never touches the flash, UDP only */
-    task_ext(task, "linetest", 4096, NULL, 4, NULL);
+    task_ext(task, "linetest", 8192, NULL, 4, NULL);   /* 4096 overflowed in the W5500 speed step (step lists, answers, say_line), 2026-12-15 */
 }

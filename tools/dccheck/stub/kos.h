@@ -47,3 +47,5 @@ int dbgio_dev_select(const char *name);
 
 typedef struct { uint32_t pkt_sent, pkt_send_failed, pkt_recv, pkt_recv_bad_size, pkt_recv_bad_chksum, pkt_recv_bad_proto; } net_ipv4_stats_t;
 static inline net_ipv4_stats_t net_ipv4_get_stats(void) { net_ipv4_stats_t s = {0}; return s; }
+typedef struct { uint32_t pkt_sent, pkt_send_failed, pkt_recv, pkt_recv_bad_size, pkt_recv_bad_chksum, pkt_recv_no_sock; } net_udp_stats_t;
+static inline net_udp_stats_t net_udp_get_stats(void) { net_udp_stats_t s = {0}; return s; }

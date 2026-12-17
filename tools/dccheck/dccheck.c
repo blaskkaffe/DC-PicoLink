@@ -82,7 +82,26 @@ static void show(uint16_t col, const char *fmt, ...) {
 #define C_OK   0x07E0
 #define C_BAD  0xF800
 #define C_WARN 0xFFE0
+/* a plan step may name only some checks ("w5500 udp.burst speed"): want() says whether a check runs.
+   A word matches a check of that name and its sub-checks ("speed" = speed.down, speed.up, ...;
+   "ping" = ping.box.56, ...); the way's own set-up (address, call, PPP) always runs and reports. */
+static char only[160];
+static bool want(const char *name) {
+    if (!only[0]) return true;
+    char w[160]; snprintf(w, sizeof w, "%s", only);
+    for (char *t = strtok(w, " "); t; t = strtok(NULL, " ")) {
+        size_t l = strlen(t);
+        if (!strncmp(name, t, l) && (name[l] == 0 || name[l] == '.' || name[l] == '@')) return true;
+    }
+    return false;
+}
+static bool setup_result(const char *n) {
+    static const char *const s[] = { "net", "ppp", "ser.dial", "ser.call", "modem", "w5500", "dhcp", "bba", "sd.init", "auto" };
+    for (unsigned i = 0; i < sizeof s / sizeof s[0]; i++) { size_t l = strlen(s[i]); if (!strncmp(n, s[i], l) && (n[l] == 0 || n[l] == '.' || n[l] == '@')) return true; }
+    return false;
+}
 static void result(const char *name, char st, const char *fmt, ...) {
+    if (!want(name) && !setup_result(name)) return;
     char v[96]; va_list a; va_start(a, fmt); vsnprintf(v, sizeof v, fmt, a); va_end(a);
     rep_add(&rep, name, st, "%s", v);
     char t[160]; snprintf(t, sizeof t, "%s %s %s", st == 'P' ? "ok  " : st == 'F' ? "FAIL" : st == 'S' ? "skip" : "    ", name, v);
@@ -629,9 +648,19 @@ static void speed_up(void) {
 
 /* the way's speed: integrity at a steady rate, then down and up in steps */
 static void speed_checks(void) {
-    line_burst();
-    speed_down();
-    speed_up();
+    /* what KallistiOS threw away on the way in, without a word: a datagram the cable handed over
+       (RECV) but dccheck never saw (W5500, 2026-12-15: 3-8 % at 25-600 KB/s with nothing dropped in
+       the box or the cable) shows up here as a bad UDP checksum if its bytes were damaged on the wire */
+    net_ipv4_stats_t i0 = net_ipv4_get_stats(); net_udp_stats_t u0 = net_udp_get_stats();
+    if (want("udp.burst")) line_burst();
+    if (want("speed.down")) speed_down();
+    if (want("speed.up")) speed_up();
+    net_ipv4_stats_t i1 = net_ipv4_get_stats(); net_udp_stats_t u1 = net_udp_get_stats();
+    unsigned long ub = u1.pkt_recv_bad_chksum - u0.pkt_recv_bad_chksum, us = u1.pkt_recv_bad_size - u0.pkt_recv_bad_size,
+                  un = u1.pkt_recv_no_sock - u0.pkt_recv_no_sock, ib = i1.pkt_recv_bad_chksum - i0.pkt_recv_bad_chksum,
+                  isz = i1.pkt_recv_bad_size - i0.pkt_recv_bad_size;
+    result(nm("kos.drops"), ub || us || ib || isz ? 'F' : 'P', "KallistiOS dropped: UDP bad checksum %lu, bad size %lu, no socket %lu; IP bad checksum %lu, bad size %lu",
+           ub, us, un, ib, isz);
 }
 
 static uint32_t http_data_ms;                    /* the last http(): when its last byte came (from the start) */
@@ -719,21 +748,21 @@ static void net_checks(void) {
     result("net.addr", 'P', "%d.%d.%d.%d gw %d.%d.%d.%d dns %d.%d.%d.%d (%s)", n->ip_addr[0], n->ip_addr[1], n->ip_addr[2], n->ip_addr[3],
            n->gateway[0], n->gateway[1], n->gateway[2], n->gateway[3], n->dns[0], n->dns[1], n->dns[2], n->dns[3],
            dcnet ? "the Dreamcast network: the box maps it to a home address if it has one" : "a home or VPN address");
-    ping_test("ping.box.56", 56, 10);
-    ping_test("ping.box.512", 512, 5);
-    ping_test("ping.box.1400", 1400, 3);
+    if (want("ping.box.56")) ping_test("ping.box.56", 56, 10);
+    if (want("ping.box.512")) ping_test("ping.box.512", 512, 5);
+    if (want("ping.box.1400")) ping_test("ping.box.1400", 1400, 3);
 
     /* DNS: the first answer goes upstream, the second comes from the box's cache. A name that
        exists everywhere: whether a game's own names exist depends on the DNS server, not the box */
     static const char *KNOWN = "dreamcast.online";
     struct in_addr m; uint32_t t1 = 0, t2 = 0;
-    bool r1 = resolve(KNOWN, &m, &t1);
+    bool r1 = want("dns") && resolve(KNOWN, &m, &t1);
     result("dns.first", r1 ? 'P' : 'F', "%s: %s in %lu ms", KNOWN, r1 ? inet_ntoa(m) : "no answer", (unsigned long)t1);
     struct in_addr m2; bool r2 = r1 && resolve(KNOWN, &m2, &t2);
     if (r1) result("dns.cached", r2 ? (t2 <= t1 ? 'P' : 'I') : 'F', "again: %s in %lu ms%s", r2 ? inet_ntoa(m2) : "no answer", (unsigned long)t2,
                    r2 && t2 * 2 < t1 ? " (from the cache)" : "");
     struct in_addr x; uint32_t t3 = 0;
-    bool r3 = resolve("dccheck-does-not-exist.dreamcast.online", &x, &t3);
+    bool r3 = want("dns") && resolve("dccheck-does-not-exist.dreamcast.online", &x, &t3);
     result("dns.nxdomain", r3 ? 'F' : 'P', "%s in %lu ms", r3 ? "got an address for a name that does not exist" : "no such name, as it should", (unsigned long)t3);
 
     /* Quake III: the master's server list over UDP, then each server's ping (getinfo). Whether
@@ -741,7 +770,8 @@ static void net_checks(void) {
        DCNet): information, not a fault of the box */
     static const char *MASTER = "master.id-q3a.games.sega.net";
     uint32_t tq = 0;
-    if (resolve(MASTER, &m, &tq)) {
+    if (!want("q3")) {}
+    else if (resolve(MASTER, &m, &tq)) {
         result("q3.dns", 'P', "%s: %s in %lu ms", MASTER, inet_ntoa(m), (unsigned long)tq);
         int servers = 0, pk = 0; uint8_t sv[8][6]; int nsv = 0; uint32_t first = 0;
         q3_master(m, &pk, &first, &servers, sv, &nsv);
@@ -763,7 +793,8 @@ static void net_checks(void) {
 
     /* NTP: UDP to the Internet */
     struct in_addr ntp; uint32_t tn = 0;
-    if (resolve("pool.ntp.org", &ntp, &tn)) {
+    if (!want("udp.ntp")) {}
+    else if (resolve("pool.ntp.org", &ntp, &tn)) {
         uint8_t q[48] = { 0x1b }, a[96]; uint32_t f = 0; int pk = 0;
         int k = udp_ask(ntp, 123, q, sizeof q, a, sizeof a, 3000, &f, &pk);
         result("udp.ntp", k >= 48 ? 'P' : 'F', k >= 48 ? "answer in %lu ms" : "no answer from %s", k >= 48 ? (unsigned long)f : 0ul, inet_ntoa(ntp));
@@ -775,7 +806,7 @@ static void net_checks(void) {
 
     /* HTTP: the box's own page (TCP through the link), then the Internet */
     struct in_addr box; memcpy(&box.s_addr, box_ip, 4);
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 2 && want("tcp.box"); i++) {
         size_t by = 0; uint32_t tk = 0;
         int c = http(box, "box", "GET", "/", NULL, 0, &by, &tk, 60000);   /* the page is ~29 KB: 20 s over a 14400 modem; cut short, the
                                                                               rest still filled the line during the next tests */
@@ -792,14 +823,15 @@ static void net_checks(void) {
         if (late_close) result("tcp.close", 'I', "the box's close (FIN) reached the program %lu ms after the last byte", (unsigned long)(tk - td));
     }
     struct in_addr web; uint32_t tw = 0;
-    if (resolve("dreamcast.online", &web, &tw)) {
+    if (!want("tcp.internet")) {}
+    else if (resolve("dreamcast.online", &web, &tw)) {
         size_t by = 0; uint32_t tk = 0;
         int c = http(web, "dreamcast.online", "GET", "/", NULL, 0, &by, &tk, 20000);
         result("tcp.internet", c > 0 ? 'P' : 'F', "dreamcast.online: HTTP %d, %u bytes in %lu ms", c, (unsigned)by, (unsigned long)tk);
     } else result("tcp.internet", 'F', "dreamcast.online: no address");
 
     /* the box's own Internet (speedtest.c): the other half of the way to a game server */
-    {
+    if (want("box.uplink")) {
         static uint8_t ub[256]; size_t ul = 0;
         progress("box uplink: measuring (about 15 s)...");
         int c = http_get_buf(box, "/api/speedtest?run=1", ub, sizeof ub - 1, &ul, 90000, false);
@@ -820,7 +852,9 @@ static bool path_serial(void) {
     bool any = false;
     /* 230400 is 260417 on the Dreamcast, then the fastest SCIF rates up to 1562500 and straight back */
     static const int rates[] = { 115200, 57600, 230400, 520833, 781250, 1562500, 115200 };
-    for (unsigned i = 0; i < sizeof rates / sizeof rates[0]; i++) any |= at_rate(rates[i]);
+    /* with a plan that does not ask for ser.at, only the first rate (the call needs it) */
+    unsigned nr = want("ser.at") ? sizeof rates / sizeof rates[0] : 1;
+    for (unsigned i = 0; i < nr; i++) any |= at_rate(rates[i]);
     if (!any) { result("ser.dial", 'S', "the box never answered AT: is PPP over the cable on (page), the cable linked?"); return false; }
     char got[96];
     int d = at("ATDT1111111", "CONNECT", 10000, got, sizeof got);
@@ -1264,6 +1298,7 @@ static void test_run(char kind, unsigned sub, bool interactive) {
               : kind == 'U' ? "sd" : kind == 'L' ? "speed" : "switch";
     const char *sec = path_name;
     rep_init(&rep, DCC_BUILD, path_name);
+    if (only[0]) rep_log(&rep, "only these checks (the test plan's step): %s", only);
     report_sent = sd_saved = false;
     show(C_TXT, "testing: %s", path_name);
     sp_left_up = 0;
@@ -1295,7 +1330,7 @@ static void test_run(char kind, unsigned sub, bool interactive) {
         bool up = kind == 'A' ? path_serial() : kind == 'B' ? path_w5500() : kind == 'X' ? path_modem() : path_bba();
         if (up) {
             net_checks();
-            if (kind == 'A') {
+            if (kind == 'A' && (want("fast") || want("udp.burst") || want("speed.down") || want("speed.up") || want("kos.drops"))) {
                 /* then the Dreamcast's fastest rate: a second call at 1562500 with the line test and the
                    speed down and up; the report goes out on it (or on a new call at 115200) */
                 ppp_hangup(true); net_shutdown();
@@ -1370,28 +1405,41 @@ static void plan_fetch(struct in_addr box) {
     plan_have = c == 200 && !strncmp(plan, "source ", 7);
     plan_armed = plan_have && strstr(plan, "\nauto 1\n");
 }
-typedef struct { char kind; unsigned sub; char name[24]; } step_t;
+typedef struct { char kind; unsigned sub; char name[24]; char only[96]; } step_t;
 static int plan_parse(step_t *st, int cap) {
     int n = 0;
     for (char *l = plan; l && *l && n < cap; ) {
         char *e = strchr(l, '\n'); if (e) *e = 0;
         char *h = strchr(l, '#'); if (h) *h = 0;
-        char w1[16] = "", w2[16] = ""; int k = sscanf(l, "%15s %15s", w1, w2);
-        step_t s = { 0, 0, "" };
+        char line[200]; snprintf(line, sizeof line, "%s", l);
+        if (h) *h = '#';
+        char *w[12]; int k = 0;
+        for (char *t = strtok(line, " \t\r"); t && k < 12; t = strtok(NULL, " \t\r")) w[k++] = t;
+        step_t s; memset(&s, 0, sizeof s);
+        int first_check = 1;                       /* words after the way (and its argument) name checks */
         if (k >= 1) {
-            if (!strcmp(w1, "serial")) s.kind = 'A';
-            else if (!strcmp(w1, "w5500")) s.kind = 'B';
-            else if (!strcmp(w1, "modem")) s.kind = 'X';
-            else if (!strcmp(w1, "bba")) s.kind = 'Y';
-            else if (!strcmp(w1, "switch")) { s.kind = 'D'; s.sub = k == 2 ? (unsigned)atoi(w2) : 2; }
-            else if (!strcmp(w1, "wait")) { s.kind = 'W'; s.sub = k == 2 ? (unsigned)atoi(w2) : 10; }
-            else if (!strcmp(w1, "sd")) { s.kind = 'U'; s.sub = !strcmp(w2, "files") ? SDT_FILE : !strcmp(w2, "isp") ? SDT_ISP : SDT_READ; }
-            else if (!strcmp(w1, "speed")) {
-                s.kind = 'L';
-                s.sub = !strcmp(w2, "w5500") ? SP_W55 : !strcmp(w2, "modem") ? SP_MDM : !strcmp(w2, "bba") ? SP_BBA
-                      : !strcmp(w2, "all") ? SP_SER | SP_W55 | SP_MDM | SP_BBA : SP_SER;
+            const char *a = k >= 2 ? w[1] : "";
+            if (!strcmp(w[0], "serial")) s.kind = 'A';
+            else if (!strcmp(w[0], "w5500")) s.kind = 'B';
+            else if (!strcmp(w[0], "modem")) s.kind = 'X';
+            else if (!strcmp(w[0], "bba")) s.kind = 'Y';
+            else if (!strcmp(w[0], "switch")) { s.kind = 'D'; s.sub = k >= 2 ? (unsigned)atoi(a) : 2; first_check = 2; }
+            else if (!strcmp(w[0], "wait")) { s.kind = 'W'; s.sub = k >= 2 ? (unsigned)atoi(a) : 10; first_check = 2; }
+            else if (!strcmp(w[0], "sd")) { s.kind = 'U'; s.sub = !strcmp(a, "files") ? SDT_FILE : !strcmp(a, "isp") ? SDT_ISP : SDT_READ; first_check = 2; }
+            else if (!strcmp(w[0], "speed")) {
+                s.kind = 'L'; first_check = 2;
+                s.sub = !strcmp(a, "w5500") ? SP_W55 : !strcmp(a, "modem") ? SP_MDM : !strcmp(a, "bba") ? SP_BBA
+                      : !strcmp(a, "all") ? SP_SER | SP_W55 | SP_MDM | SP_BBA : SP_SER;
             }
-            if (s.kind) { snprintf(s.name, sizeof s.name, "%s%s%s", w1, k == 2 ? " " : "", k == 2 ? w2 : ""); st[n++] = s; }
+            if (s.kind) {
+                int o = snprintf(s.name, sizeof s.name, "%s", w[0]);
+                if (first_check == 2 && k >= 2) snprintf(s.name + o, sizeof s.name - (size_t)o, " %s", a);
+                for (int i = first_check; i < k; i++) {
+                    size_t ol = strlen(s.only);
+                    snprintf(s.only + ol, sizeof s.only - ol, "%s%s", ol ? " " : "", w[i]);
+                }
+                st[n++] = s;
+            }
         }
         if (e) *e = '\n';
         l = e ? e + 1 : NULL;
@@ -1417,7 +1465,10 @@ static void plan_run(void) {
         snprintf(pq, sizeof pq, "/api/testplan?step=%d&of=%d&name=%s", i + 1, n, nm);
         box_post(pq);
         if (st[i].kind == 'W') { thd_sleep(st[i].sub * 1000u); continue; }
+        snprintf(only, sizeof only, "%s", st[i].only);   /* only these checks (empty: all) */
+        if (only[0]) show(C_DIM, "only: %s", only);
         test_run(st[i].kind, st[i].sub, false);
+        only[0] = 0;
         res[i].pass = rep.pass; res[i].fail = rep.fail; res[i].skip = rep.skip;
         int fl = 0;
         for (int k = 0; k < rep.n; k++) if (rep.r[k].st == 'F' && fl < (int)sizeof res[i].failed - 22)
@@ -1430,8 +1481,8 @@ static void plan_run(void) {
     for (int i = 0; i < n; i++) {
         char nm[20]; snprintf(nm, sizeof nm, "%d %s", i + 1, st[i].name);
         if (st[i].kind == 'W') { rep_add(&rep, nm, 'I', "waited %u s", st[i].sub); continue; }
-        rep_add(&rep, nm, res[i].fail ? 'F' : res[i].pass ? 'P' : 'S', "pass=%d fail=%d skip=%d%s%s", res[i].pass, res[i].fail, res[i].skip,
-                res[i].failed[0] ? "; failed: " : "", res[i].failed);
+        rep_add(&rep, nm, res[i].fail ? 'F' : res[i].pass ? 'P' : 'S', "pass=%d fail=%d skip=%d%s%s%s%s", res[i].pass, res[i].fail, res[i].skip,
+                res[i].failed[0] ? "; failed: " : "", res[i].failed, st[i].only[0] ? "; only " : "", st[i].only);
     }
     memset(con, 0, sizeof con); memset(conc, 0, sizeof conc); vid_clear(0, 0, 0);
     show(C_TXT, "automatic test run: done, %d steps", n);

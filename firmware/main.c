@@ -207,7 +207,8 @@ static inline bool log_up(void) { return sd_link_up || link_up; }
 static uint32_t cur_baud = 0;             /* rate the host (DreamPi, dc-tool) asked for */
 static float wire_baud = 0;               /* rate actually on the wire */
 static float auto_baud = 0;               /* != 0: following the DC's measured rate */
-static uint32_t baud_holdoff_until;       /* no auto-follow right after a host change */
+#include "deadline_model.h"
+static dl_t baud_holdoff;                  /* no auto-follow right after a host change (wrap-proof: deadline_model.h) */
 static uint meter_sm;
 static volatile uint32_t pending_baud = 0;   /* 0 = none */
 static volatile uint32_t pending_old_bytes;  /* bytes to send at the old rate */
@@ -231,7 +232,7 @@ static void apply_baud(uint32_t req) {
     auto_baud = 0;
     set_wire_baud(dc_effective_baud(req));
     cur_baud = req;
-    baud_holdoff_until = time_us_32() + 1500000u;
+    dl_set(&baud_holdoff, time_us_32(), 1500000u);
 }
 
 /* ---- RX DMA (PIO RX FIFO -> ring) -------------------------------------- */
@@ -1009,7 +1010,7 @@ static void spi_report(void) {
 #endif
     if (net_out || net_in)
         status("w5500: USB network %s; frames to Pi %lu, from Pi %lu (dropped while socket closed/not W5500: %lu, buffer-full waits %lu, "
-               "dropped after 20 ms full: %lu)",
+               "dropped after 5 ms full: %lu)",
                usb_pc() ? "up" : "down", (unsigned long)net_out, (unsigned long)net_in,
                (unsigned long)net_in_drop, (unsigned long)net_in_full, (unsigned long)net_in_full_drop);
 }
@@ -1148,7 +1149,7 @@ static void autobaud_task(void) {
         /* every SCIF rate up to the Dreamcast's fastest, 1562500 (1 Mbaud and up for games and
            dccheck since 0.5.0.10; it stopped at 400000 before). Faster than that is a glitch. */
         if (rate > AB_MAX_RATE) { abc.cand = 0; abc.n = 0; continue; }
-        if ((int32_t)(now - baud_holdoff_until) < 0) continue;
+        if (dl_ahead(&baud_holdoff, now)) continue;
         /* framing errors are counted from the first window of this candidate on,
            so slow traffic (a game retrying "AT" once a second) still adds up (baud_model.h) */
         if (!abc_step(&abc, rate, wire_baud, clean, fe_count)) continue;
@@ -1235,7 +1236,7 @@ static bool sdlk_write_block(uint32_t lba, const uint8_t *d) {
 static sdlk_cable_t sdlk;
 
 static void sdcard_task(void) {
-    static uint32_t next_try;
+    static dl_t wait;                                /* the next look for a card (wrap-proof: a stale (int32_t) test stopped the search 36 min in 72) */
     static const char *said_why;
     uint32_t now = time_us_32();
     if (sd_link_up) {                                /* the Pi serves the SD card */
@@ -1252,9 +1253,9 @@ static void sdcard_task(void) {
     }
     if (!sdc_attached) {
         static bool tried;                           /* always once at start; then not while serial runs (a search costs a few ms) */
-        if (tried && ((int32_t)(now - next_try) < 0 || seen_mode == MODE_SERIAL)) return;
+        if (tried && (dl_ahead(&wait, now) || seen_mode == MODE_SERIAL)) return;
         tried = true;
-        next_try = now + 2000000u;
+        dl_set(&wait, now, 2000000u);
         if (!sdl_init(&sdcard)) {
             if (said_why != sdcard.why && log_up()) {
                 said_why = sdcard.why;
@@ -1272,7 +1273,7 @@ static void sdcard_task(void) {
     if (!src_poll(false)) {
         sdl_src_detach(&sdsrc, &sdcard);
         sdc_attached = false;
-        next_try = now + 1000000u;
+        dl_set(&wait, now, 1000000u);
         status("SD card: removed or not answering (%lu blocks read, %lu written, %lu errors, %lu bad CRCs read again)",
                (unsigned long)sdcard.reads, (unsigned long)sdcard.writes, (unsigned long)sdcard.errors, (unsigned long)sdcard.crc_bad);
     }
@@ -1514,11 +1515,13 @@ static bool link_deliver(void) {
            takes) held the whole link: the cable's own packets to the ESP32 waited too, its W5500
            send buffer filled, and after 3 s the ESP32 took the link for down (dccheck's speed.up,
            2026-12-13: 115 of 35000 datagrams arrived). A real W5500 drops what does not fit; the
-           cable waits up to 20 ms for room (a burst the Dreamcast is about to read), then drops. */
+           cable waits up to 5 ms for room (a burst the Dreamcast is about to read), then drops. 20 ms
+           still let the link stand for seconds in all (246 drops in one run = 5 s, and the ESP32 took
+           the link for down, 2026-12-15): every refused packet holds both ways. */
         if (!w5_net_rx(p, (uint16_t)n)) {
             uint32_t now = time_us_32();
             if (!eth_full_since) eth_full_since = now | 1u;
-            if (now - eth_full_since < 20000u) { net_in_full++; return false; }
+            if (now - eth_full_since < 5000u) { net_in_full++; return false; }
             eth_full_since = 0; net_in_full_drop++;
             return true;
         }
@@ -1673,10 +1676,10 @@ static void led_task(void) {
     last_us = now;
     uint32_t ms = now / 1000u;
     /* without the link: is anything arriving? (transactions clocked, or damaged packets) */
-    static uint32_t seen_x, seen_bad, active_until;
+    static uint32_t seen_x, seen_bad; static dl_t active;
     uint32_t bad = link_rx.crc_bad + link_rx.cobs_bad + link_rx.bad_hdr + link_rx.too_long;
-    if (lspi_xfers != seen_x || bad != seen_bad) { seen_x = lspi_xfers; seen_bad = bad; active_until = now + 1500000u; }
-    bool damaged = !link_up && (int32_t)(active_until - now) > 0;
+    if (lspi_xfers != seen_x || bad != seen_bad) { seen_x = lspi_xfers; seen_bad = bad; dl_set(&active, now, 1500000u); }
+    bool damaged = !link_up && dl_ahead(&active, now);
     /* the SD card: flickers here, and the count to the box so its LED flickers too (at most 10 a second) */
     uint32_t sd = spi_stats.sd_frames;
     if (sd != sd_sent && link_up && ms - sd_sent_ms >= 100u) {
