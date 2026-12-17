@@ -1293,7 +1293,7 @@ static bool path_modem(void) {
     if (!modem_init()) { result("modem", 'S', "no modem in this Dreamcast"); return false; }
     ppp_init();
     int rate = 0; uint64_t t0 = ms();
-    int e = ppp_modem_init("111", 0, &rate);
+    int e = ppp_modem_init("1111111", 0, &rate);     /* 7 digits, as games: the box logs what it heard */
     if (e == 0) result("modem.dial", 'P', "connected at %d bps after %lu ms", rate, (unsigned long)(ms() - t0));
     else result("modem.dial", 'F', "no connection (%d: %s) after %lu ms: a USB modem on the box? a line to it?",
                 e, e == -2 ? "no dial tone" : e == -3 ? "dial failed" : e == -4 ? "no carrier in 60 s" : "modem init",
@@ -1323,9 +1323,17 @@ static bool path_modem(void) {
     net_init(0);
     return true;
 }
+/* KallistiOS keeps net_default_dev after the device behind it is gone (ppp_shutdown unregisters the PPP
+   interface but leaves it the default), and net_dev_init only picks one when there is none: a W5500 or
+   BBA brought up after a call asked DHCP on the dead PPP link and never sent a byte (session 6: the
+   modem step's report was lost). Every fresh start of the network forgets a default that is no longer registered. */
+static int net_fresh(void) {
+    if (net_default_dev && !(net_default_dev->flags & NETIF_REGISTERED)) net_set_default(NULL);
+    return net_init(0);
+}
 static bool path_dhcp(const char *what) {
     uint64_t t0 = ms();
-    int r = net_init(0);                  /* DHCP from the box, up to 60 s */
+    int r = net_fresh();                  /* DHCP from the box, up to 60 s */
     netif_t *n = net_default_dev;
     bool ok = r == 0 && n && n->ip_addr[0];
     result("dhcp", ok ? 'P' : 'F', "%s: %s after %lu ms", what, ok ? "address" : "no address", (unsigned long)(ms() - t0));
@@ -1421,7 +1429,7 @@ static void self_update(void) {
     if (w5500_adapter_init(NULL, true) < 0) { show(C_DIM, "no W5500 answered: staying with this dccheck"); return; }
     uint8_t *img = NULL;
     netif_t *n;
-    if (net_init(0) != 0 || !(n = net_default_dev) || !n->ip_addr[0]) { show(C_DIM, "no address from the box: staying with this dccheck"); goto down; }
+    if (net_fresh() != 0 || !(n = net_default_dev) || !n->ip_addr[0]) { show(C_DIM, "no address from the box: staying with this dccheck"); goto down; }
     struct in_addr box; memcpy(&box.s_addr, n->gateway, 4);
     plan_fetch(box);                                     /* the automatic test run's plan, and whether it is armed */
     char t[200]; size_t len = 0;
@@ -1673,7 +1681,7 @@ static char plan[4096]; static bool plan_have;
 static bool w55_up_quiet(struct in_addr *box) {
     if (loaded_serial() || w5500_adapter_init(NULL, true) < 0) return false;
     netif_t *n;
-    if (net_init(0) != 0 || !(n = net_default_dev) || !n->ip_addr[0]) { net_shutdown(); w5500_off(); return false; }
+    if (net_fresh() != 0 || !(n = net_default_dev) || !n->ip_addr[0]) { net_shutdown(); w5500_off(); return false; }
     memcpy(&box->s_addr, n->gateway, 4);
     memcpy(box_ip, n->gateway, 4);
     return true;

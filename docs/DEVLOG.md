@@ -749,3 +749,14 @@ Expected if this is the cause: rise/irq has wrong reads, almost all "as the next
 fall/irq none, if the falling edge is in time. If fall breaks the reads instead, the sample point is
 earlier than pio_sim assumes and the fix moves to KallistiOS (interrupts off per byte in
 scif_spi_read_data), which only helps programs built with it.
+
+### 2026-12-17: session 6 (0.5.0.18)
+- The modem step ended (no hang); CONNECT 33600 after 25 s of training, but the Dreamcast's modem sent
+  14 bytes in the 27 s call and the box none (the PPP server waits for an LCP request). The step's own
+  report never came: KallistiOS left net_default_dev on the unregistered PPP interface and the W5500's
+  net_init asked DHCP there (dccheck: net_fresh forgets an unregistered default before net_init).
+- The MISO sweep's rise + sync off broke the Dreamcast's writes (its own address went out as
+  192.84.98.2): only SCLK skips the synchronizer, so MOSI is read out of step with it. The new sweep
+  has no sync-off setting.
+- Keys: dccheck dialled 111, the box heard 11 (session 5: 1111); openMenu loses the first key too.
+  The box now logs when each key came after the dial tone started; dccheck dials 7 digits.
