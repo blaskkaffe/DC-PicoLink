@@ -673,13 +673,13 @@ static void raw_slow_read(uint8_t *rd, size_t n, bool fall) {
     RAW_SCSPTR2 = lo;
     irq_restore(m);
 }
-static void spi_raw(bool fall) {
+static void spi_raw(bool fall, const char *tag) {
     enum { N = 1024, R = 400 };
     for (int i = 0; i < N; i++) raw_pat[i] = (uint8_t)((i * 37) ^ (i >> 3) ^ (i & 64 ? 0x55 : 0xA3));
-    if (scif_spi_init() < 0) { result(fall ? "miso.sweep.f.raw" : "miso.sweep.r.raw", 'S', "the serial port is not free for SPI"); return; }
+    if (scif_spi_init() < 0) { char e[20]; snprintf(e, sizeof e, "miso.sweep.%s", tag); result(e, 'S', "the serial port is not free for SPI"); return; }
     static const uint8_t hw[3] = { 0x00, 0x00, (2 << 3) | 4 }, hr[3] = { 0x00, 0x00, (2 << 3) };   /* socket 0 TX buffer at 0 */
     raw_frame(hw, NULL, raw_pat, N, false);
-    static const char *const how[3] = { "irq", "noirq", "slow" };
+    static const char *const how[3] = { "irq", "noi", "slo" };   /* KallistiOS's read, the same with interrupts off, the slow read */
     for (int mode = 0; mode < 3; mode++) {
         uint32_t bad_reads = 0, bits = 0, nx = 0, pv = 0, both = 0, none = 0, pos[8] = { 0 }, grp[4] = { 0 }, shown = 0;
         uint64_t t0 = ms();
@@ -691,7 +691,7 @@ static void spi_raw(bool fall) {
                 uint8_t x = raw_rd[i] ^ raw_pat[i];
                 if (!x) continue;
                 bad = true; grp[i & 3]++;
-                if (shown < 6) { shown++; rep_log(&rep, "raw %s %s: read %d byte %d: %02x, should be %02x (before %02x, after %02x)", fall ? "fall" : "rise", how[mode], r, i,
+                if (shown < 3) { shown++; rep_log(&rep, "raw %s %s: read %d byte %d: %02x, should be %02x (before %02x, after %02x)", tag, how[mode], r, i,
                                                  raw_rd[i], raw_pat[i], i ? raw_pat[i - 1] : 0, i < N - 1 ? raw_pat[i + 1] : 0); }
                 for (int k = 0; k < 8; k++) if (x >> (7 - k) & 1) {
                     int g = i * 8 + k, got = (raw_rd[i] >> (7 - k)) & 1;
@@ -702,11 +702,11 @@ static void spi_raw(bool fall) {
             }
             if (bad) bad_reads++;
         }
-        char snm[20]; snprintf(snm, sizeof snm, "miso.sweep.%c.%s", fall ? 'f' : 'r', how[mode]);
+        char snm[20]; snprintf(snm, sizeof snm, "miso.sweep.%s.%s", tag, how[mode]);
         result(snm, bad_reads ? 'F' : 'P', "%lu/%d reads wrong, %lu bits: next %lu prev %lu both %lu none %lu",
                (unsigned long)bad_reads, R, (unsigned long)bits, (unsigned long)nx, (unsigned long)pv, (unsigned long)both, (unsigned long)none);
         rep_log(&rep, "raw %s %s: %lu ms; wrong bits by bit 7..0: %lu %lu %lu %lu %lu %lu %lu %lu; wrong bytes by place in 4: %lu %lu %lu %lu",
-                fall ? "fall" : "rise", how[mode], (unsigned long)(ms() - t0),
+                tag, how[mode], (unsigned long)(ms() - t0),
                 (unsigned long)pos[0], (unsigned long)pos[1], (unsigned long)pos[2], (unsigned long)pos[3],
                 (unsigned long)pos[4], (unsigned long)pos[5], (unsigned long)pos[6], (unsigned long)pos[7],
                 (unsigned long)grp[0], (unsigned long)grp[1], (unsigned long)grp[2], (unsigned long)grp[3]);
@@ -714,54 +714,55 @@ static void spi_raw(bool fall) {
     scif_spi_shutdown();
 }
 static void miso_sweep(void) {
-    /* the cable's MISO edge (w5500.miso.edge): "rise" (as built) puts each bit out right after the
-       rising edge on which the Dreamcast took the one before, "fall" holds it to the falling edge, as
-       a real W5500 does, so a load an interrupt made late still reads it; sync off answers 8 ns
-       sooner, which the falling edge may need (pio_sim: from 36 ns before the Dreamcast's rising edge
-       on, against 28 with sync on). Each setting: the raw read (interrupts on and off), then the line
-       test. The default first; "fast" with the rising edge broke the W5500 (session 4): not tried. */
-    static const struct { bool fall, sync; const char *nm; } set[] = {
-        { false, true, "miso.sweep.rise" }, { true, true, "miso.sweep.fall" } };
-    /* no sync-off setting: session 6 (0.5.0.18) ran rise + sync off and the Dreamcast's own packets came
-       out with bits shifted (192.168.98.2 as 192.84.98.2): only the clock skips the synchronizer, so
-       MOSI is sampled out of step and the writes break, not only the reads */
+    /* the cable's MISO pad (w5500.miso.drive / .slew): session 7 showed neither interrupts nor the MISO
+       edge decide the ~6 % wrong reads; the ribbon to the Dreamcast is 8 cm with one ground for every
+       signal, so how hard and how fast the pin switches is next. 4 mA slow is the default (October:
+       8 mA fast broke cable->DC reads now and then). Each setting: the raw read (KallistiOS's read with
+       interrupts on and off, dccheck's slow read), then the line test. A setting that breaks the link
+       is waited out (the cable goes back by itself 30 s after the last change) and the sweep goes on. */
+    static const struct { uint8_t ma; bool fast; const char *tag; } set[] = {
+        { 4, false, "r4s" }, { 2, false, "r2s" }, { 8, false, "r8s" }, { 12, false, "r12s" }, { 4, true, "r4f" }, { 12, true, "r12f" } };
     enum { NS = sizeof set / sizeof set[0], PER = 2, N = 128 };
     int best = -1, best_bad = 1 << 30;
-    bool net_ok = true;
+    struct in_addr bx;
     for (int k = 0; k < NS; k++) {
-        progress("MISO edge %d of %d: %s...", k + 1, NS, set[k].nm);
-        char l[96]; snprintf(l, sizeof l, "set w5500.miso.delay 0\nset w5500.miso.edge %s\nset w5500.miso.sync %s\n",
-                             set[k].fall ? "fall" : "rise", set[k].sync ? "on" : "off");
-        if (k && !cable_set(l)) {
-            /* the cable applies it before it answers: a lost answer is the setting breaking the reads */
-            result(set[k].nm, 'I', "the box's answer did not come back at this setting: reads broken");
-            net_ok = false;
-            break;
-        }
-        /* the raw read needs the serial port to itself: the network goes down meanwhile */
+        char nm[20]; snprintf(nm, sizeof nm, "miso.sweep.%s", set[k].tag);
+        progress("MISO pad %d of %d: %u mA %s...", k + 1, NS, (unsigned)set[k].ma, set[k].fast ? "fast" : "slow");
+        char l[160]; snprintf(l, sizeof l, "set w5500.miso.delay 0\nset w5500.miso.edge rise\nset w5500.miso.sync on\n"
+                              "set w5500.miso.drive %u\nset w5500.miso.slew %s\n", (unsigned)set[k].ma, set[k].fast ? "fast" : "slow");
+        bool told = k == 0 || cable_set(l);        /* the default needs no change */
+        uint64_t t_set = ms();
+        /* the raw read needs the serial port to itself: the network goes down meanwhile; the cable
+           applies a setting before it answers, so a lost answer still leaves it set */
         net_shutdown(); w5500_off();
-        spi_raw(set[k].fall);
-        struct in_addr bx;
-        if (!w55_up_quiet(&bx)) { result(set[k].nm, 'I', "no network after the raw read at this setting"); net_ok = false; break; }
+        spi_raw(false, set[k].tag);
+        if (!w55_up_quiet(&bx)) {
+            result(nm, 'I', "%s; no network at this setting", told ? "set" : "answer lost");
+            uint64_t w = ms() - t_set;
+            progress("MISO pad: the link is down at %u mA %s; the cable goes back by itself in 30 s...", (unsigned)set[k].ma, set[k].fast ? "fast" : "slow");
+            if (w < 31000) thd_sleep((int)(31000 - w));
+            net_shutdown(); w5500_off();
+            if (!w55_up_quiet(&bx)) { result("miso.sweep.best", 'F', "no network after the cable went back: sweep ended"); return; }
+            continue;
+        }
         net_udp_stats_t u0 = net_udp_get_stats();
         int ok = 0, wrong = 0, sent = 0;
         for (int r = 0; r < PER; r++) { int o, w; sweep_burst(N, &o, &w); ok += o; wrong += w; sent += N; if (!o) break; }
         net_udp_stats_t u1 = net_udp_get_stats();
         uint32_t bad = u1.pkt_recv_bad_chksum - u0.pkt_recv_bad_chksum;
         int lost = sent - ok;
-        result(set[k].nm, 'I', "%d/%d arrived, %lu with a bad UDP checksum (dropped by KallistiOS), %d damaged", ok, sent, (unsigned long)bad, wrong);
+        result(nm, 'I', "%u mA %s: %d/%d arrived, %lu bad UDP checksum, %d damaged", (unsigned)set[k].ma, set[k].fast ? "fast" : "slow",
+               ok, sent, (unsigned long)bad, wrong);
         if (ok && lost + wrong < best_bad) { best_bad = lost + wrong; best = k; }
-        if (ok * 2 < sent) { rep_log(&rep, "miso.sweep: %s is past the edge; the rest is skipped", set[k].nm); break; }
     }
-    if (!net_ok || !cable_set("set w5500.miso.delay 0\nset w5500.miso.edge rise\nset w5500.miso.sync on\n")) {
-        progress("MISO edge: the link is down at that setting; the cable goes back by itself in 30 s...");
+    if (!cable_set("set w5500.miso.delay 0\nset w5500.miso.edge rise\nset w5500.miso.sync on\nset w5500.miso.drive 4\nset w5500.miso.slew slow\n")) {
+        progress("MISO pad: no answer; the cable goes back by itself in 30 s...");
         thd_sleep(31000);
-        struct in_addr bx;
         if (!net_default_dev || !net_default_dev->ip_addr[0]) { net_shutdown(); w5500_off(); w55_up_quiet(&bx); }
     }
     if (best < 0) { result("miso.sweep.best", 'F', "no setting got datagrams through"); return; }
-    result("miso.sweep.best", best_bad == 0 ? 'P' : 'F', "%s: %d of %d lost or damaged; the cable is back at its default (rise, sync on)",
-           set[best].nm, best_bad, PER * N);
+    result("miso.sweep.best", best_bad == 0 ? 'P' : 'F', "%u mA %s: %d of %d lost or damaged; back at 4 mA slow",
+           (unsigned)set[best].ma, set[best].fast ? "fast" : "slow", best_bad, PER * N);
 }
 
 /* the speed down to the Dreamcast (box: burst.c "DCSPEED"): steps of rising rates; the fastest step

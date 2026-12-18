@@ -15,7 +15,10 @@
  *   get/set w5500.miso.sync on|off -> the clock pin's input synchronizer (off: answers 2 cycles sooner)
  *   get/set w5500.miso.edge rise|fall -> when the next MISO bit goes out: right after the rising edge
  *                                (as built) or at the falling edge, as a real W5500
- *   get w5500.*               -> all three
+ *   get/set w5500.miso.drive 2|4|8|12 -> the MISO pin's drive strength in mA (default 4)
+ *   get/set w5500.miso.slew slow|fast -> its slew rate (default slow); the pin is also serial TX and SD
+ *                                DAT0: a test setting, back to 4 mA slow 30 s after the last change
+ *   get w5500.*               -> all five
  *
  * Unknown keys answer "err <key> unknown"; a message without the "dc1" first line
  * gets no answer (rule of the language).
@@ -40,6 +43,8 @@ typedef struct {
     uint8_t miso_delay;    /* read and written: the W5500 MISO timing (spi_slave.c w5_set_miso) */
     bool miso_sync;
     bool miso_fall;        /* w5500.miso.edge fall */
+    uint8_t miso_ma;       /* w5500.miso.drive: 2, 4, 8 or 12 */
+    bool miso_fast;        /* w5500.miso.slew fast */
     bool set_miso;         /* written: apply miso_delay / miso_sync */
 } cable_api_t;
 
@@ -65,7 +70,10 @@ static inline void cable_get(cable_api_t *s, cable_out_t *o, const char *k, size
     if (w5 || KEY("w5500.miso.delay")) cable_put(o, "ok w5500.miso.delay %u\n", (unsigned)s->miso_delay);
     if (w5 || KEY("w5500.miso.sync")) cable_put(o, "ok w5500.miso.sync %s\n", s->miso_sync ? "on" : "off");
     if (w5 || KEY("w5500.miso.edge")) cable_put(o, "ok w5500.miso.edge %s\n", s->miso_fall ? "fall" : "rise");
-    if (w5 || KEY("w5500.miso.delay") || KEY("w5500.miso.sync") || KEY("w5500.miso.edge")) return;
+    if (w5 || KEY("w5500.miso.drive")) cable_put(o, "ok w5500.miso.drive %u\n", (unsigned)s->miso_ma);
+    if (w5 || KEY("w5500.miso.slew")) cable_put(o, "ok w5500.miso.slew %s\n", s->miso_fast ? "fast" : "slow");
+    if (w5 || KEY("w5500.miso.delay") || KEY("w5500.miso.sync") || KEY("w5500.miso.edge") || KEY("w5500.miso.drive") ||
+        KEY("w5500.miso.slew")) return;
     if (KEY("hello")) {
         cable_put(o, "ok hello.kind cable\nok hello.name DC-PicoLink\nok hello.version %s\nok hello.api 1\nok hello.caps api,link,fwup\n", s->version);
         return;
@@ -114,6 +122,14 @@ static inline void cable_set(cable_api_t *s, cable_out_t *o, const char *a, size
         if (strcmp(val, "rise") && strcmp(val, "fall")) { cable_put(o, "err w5500.miso.edge range\n"); return; }
         s->miso_fall = val[0] == 'f'; s->set_miso = true;
         cable_put(o, "ok w5500.miso.edge %s\n", val);
+    } else if (kl == 16 && memcmp(a, "w5500.miso.drive", 16) == 0) {
+        if (strcmp(val, "2") && strcmp(val, "4") && strcmp(val, "8") && strcmp(val, "12")) { cable_put(o, "err w5500.miso.drive range\n"); return; }
+        s->miso_ma = (uint8_t)atoi(val); s->set_miso = true;
+        cable_put(o, "ok w5500.miso.drive %s\n", val);
+    } else if (kl == 15 && memcmp(a, "w5500.miso.slew", 15) == 0) {
+        if (strcmp(val, "slow") && strcmp(val, "fast")) { cable_put(o, "err w5500.miso.slew range\n"); return; }
+        s->miso_fast = val[0] == 'f'; s->set_miso = true;
+        cable_put(o, "ok w5500.miso.slew %s\n", val);
     } else if ((kl == 9 && memcmp(a, "link.mode", 9) == 0) || (kl == 16 && memcmp(a, "link.serial.wire", 16) == 0) ||
                (kl == 10 && memcmp(a, "link.route", 10) == 0)) {
         cable_put(o, "err %.*s readonly\n", (int)kl, a);
