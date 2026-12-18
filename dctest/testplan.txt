@@ -1,0 +1,24 @@
+# dccheck's automatic test run. The box hands this to dccheck (GitHub's newest test build, unless the
+# page set its own plan); arm it with "Automatic test run" on the page, then start dccheck.
+# One step a line, # starts a comment:
+#   serial | w5500 | modem | bba             a path's tests (as A, B, X, Y in the menu)
+#   speed serial|w5500|modem|bba|all         the speed menu (serial: a call at every rate to 1562500)
+#   speed serial 1562500                     that rate only, twice: KallistiOS as it is (100 Hz) and with
+#                                            its scheduler at 1000 Hz (results @1.5M and @1.5Mh)
+#   sd read | sd files | sd isp              the cable's SD slot (the parts that need no person)
+#   switch <rounds>                          the switching test (serial speeds, SD, W5500)
+#   wait <seconds>                           a pause (the box settles, a game's idle time)
+# After a path (and after speed's/sd's/switch's argument), more words pick only those checks:
+#   w5500 udp.burst speed kos.drops          "speed" = speed.down, speed.up; "ping" = every ping;
+#   serial ser.at fast                       "fast" = the call at 1562500; the set-up always runs
+# A step that cannot run (no modem, no BBA) is skipped and said so.
+# 2026-12-17 (night): a short run on the two open faults only (about 4 minutes).
+# W5500: the raw read (a 1 KB pattern read 400 times) with KallistiOS's read, interrupts on and off, and
+# dccheck's own slow read, at six MISO pad settings (2/4/8/12 mA slow, 4 and 12 mA fast; 2026-12-18); each wrong bit sorted (next /
+# previous / both / none) and placed (bit in the byte, byte in the 4-byte group); then the line test.
+# 1562500: what reaches the Dreamcast's serial port (ser.dcrx: frames good and bad, KallistiOS's 1 KB
+# ring full), at 100 Hz and at 1000 Hz. The full plan (serial at every rate, switching, SD, modem) is
+# in git history: tools/dccheck/testplan.txt before this change.
+w5500 miso.sweep
+speed serial 1562500
+w5500 udp.burst speed kos.drops
