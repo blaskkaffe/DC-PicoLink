@@ -14,7 +14,7 @@
 # A step that cannot run (no modem, no BBA) is skipped and said so.
 # 2026-12-17 (night): a short run on the two open faults only (about 4 minutes).
 # W5500: the raw read (a 1 KB pattern read 400 times) with KallistiOS's read, interrupts on and off, and
-# dccheck's own slow read, at the rising and at the falling MISO edge; each wrong bit sorted (next /
+# dccheck's own slow read, at six MISO pad settings (2/4/8/12 mA slow, 4 and 12 mA fast; 2026-12-18); each wrong bit sorted (next /
 # previous / both / none) and placed (bit in the byte, byte in the 4-byte group); then the line test.
 # 1562500: what reaches the Dreamcast's serial port (ser.dcrx: frames good and bad, KallistiOS's 1 KB
 # ring full), at 100 Hz and at 1000 Hz. The full plan (serial at every rate, switching, SD, modem) is

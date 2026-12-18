@@ -784,3 +784,12 @@ fetch had used it up) and nothing showed; now a "Save" button appears when that 
   now counts what the Dreamcast's port took (ser.dcrx: PPP frames good / bad FCS, reads that found the ring
   full or paused) and the plan's "speed serial 1562500" runs that rate at 100 Hz and again at 1000 Hz.
 - The plan is now a short run on these two faults (W5500 raw read in detail, 1562500 twice, a W5500 check).
+
+### 2026-12-18: the MISO pad as a test setting
+The adapter: an 8 cm ribbon, one ground for every signal and device. Green "W5500 Lite" modules are
+said to fail over the rear serial port where the bigger blue ones work (no decoupling, weaker signal
+integrity), and October's fast slew / 8 mA broke cable->DC reads: how the MISO pin switches may be the
+cause, not when. The cable gets w5500.miso.drive 2|4|8|12 and w5500.miso.slew slow|fast (GPIO pad of
+PIN_TX; back to 4 mA slow 30 s after the last change with the other MISO settings); dccheck's sweep runs
+the raw read (irq / noi / slo) and the line test at 4, 2, 8, 12 mA slow and 4, 12 mA fast, and waits out
+a setting that breaks the link instead of ending. Results miso.sweep.<r4s|r2s|r8s|r12s|r4f|r12f>[.irq|.noi|.slo].

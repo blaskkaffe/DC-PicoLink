@@ -209,6 +209,16 @@ static float wire_baud = 0;               /* rate actually on the wire */
 static float auto_baud = 0;               /* != 0: following the DC's measured rate */
 #include "deadline_model.h"
 static dl_t miso_hold;                     /* a changed W5500 MISO timing stays this long (miso_watch) */
+/* the MISO pad (PIN_TX: also serial TX and SD DAT0) for dccheck's sweep: 4 mA slow is the default and
+   comes back 30 s after the last change. The ribbon to the Dreamcast has one ground for every signal:
+   how hard and how fast the pin switches may decide what the Dreamcast reads (2026-12-18) */
+static uint8_t pad_ma = 4; static bool pad_fast;
+static void pad_set(uint8_t ma, bool fast) {
+    gpio_set_drive_strength(PIN_TX, ma == 2 ? GPIO_DRIVE_STRENGTH_2MA : ma == 8 ? GPIO_DRIVE_STRENGTH_8MA :
+                                     ma == 12 ? GPIO_DRIVE_STRENGTH_12MA : GPIO_DRIVE_STRENGTH_4MA);
+    gpio_set_slew_rate(PIN_TX, fast ? GPIO_SLEW_RATE_FAST : GPIO_SLEW_RATE_SLOW);
+    pad_ma = ma; pad_fast = fast;
+}
 static dl_t baud_holdoff;                  /* no auto-follow right after a host change (wrap-proof: deadline_model.h) */
 static uint meter_sm;
 static volatile uint32_t pending_baud = 0;   /* 0 = none */
@@ -1480,12 +1490,14 @@ static bool link_deliver(void) {
                           .force = dc_force, .route_ser = ser_to_link() ? "esp32" : ser_bridge() ? "usb<->esp32 (no Dreamcast)" : "usb",
                           .route_eth = eth_bridge() ? "usb<->esp32 (no Dreamcast)" : eth_to_link() ? "esp32" : "usb" };
         w5_get_miso(&s.miso_delay, &s.miso_sync, &s.miso_fall);
+        s.miso_ma = pad_ma; s.miso_fast = pad_fast;
         size_t k = cable_api_handle(&s, (const char *)p, n, out, sizeof out);
         if (s.set_miso) {
             w5_set_miso(s.miso_delay, s.miso_sync, s.miso_fall);
+            pad_set(s.miso_ma, s.miso_fast);
             dl_set(&miso_hold, time_us_32(), 30000000u);
-            status("w5500: MISO now at the %s edge, %u cycles after it, input sync %s", s.miso_fall ? "falling" : "rising",
-                   (unsigned)s.miso_delay, s.miso_sync ? "on" : "off");
+            status("w5500: MISO now at the %s edge, %u cycles after it, input sync %s, %u mA %s", s.miso_fall ? "falling" : "rising",
+                   (unsigned)s.miso_delay, s.miso_sync ? "on" : "off", (unsigned)pad_ma, pad_fast ? "fast" : "slow");
         }
         if (s.set_baud) request_baud(s.set_baud, ser_in_wr - ser_in_rd);
         if (s.set_force != 0xFF) force_req = s.set_force;
@@ -1861,9 +1873,10 @@ static uint32_t pass_max_us; static const char *pass_max_what;
 static void miso_watch(void) {
     uint8_t d; bool sy, fa;
     w5_get_miso(&d, &sy, &fa);
-    if ((d || !sy || fa) && !dl_ahead(&miso_hold, time_us_32())) {
+    if ((d || !sy || fa || pad_ma != 4 || pad_fast) && !dl_ahead(&miso_hold, time_us_32())) {
         w5_set_miso(0, true, false);
-        status("w5500: MISO timing back to the default (30 s after the last change)");
+        pad_set(4, false);
+        status("w5500: MISO back to the default: rising edge, 4 mA slow (30 s after the last change)");
     }
 }
 static void pass_report(void) {
