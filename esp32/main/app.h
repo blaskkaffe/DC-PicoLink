@@ -65,6 +65,9 @@ bool vstore_block(uint64_t h, uint8_t *out512);
 void vcard_start(void);
 void vcard_register(void *httpd_handle);
 bool vcard_from_cable(const uint8_t *p, size_t n);      /* false: not for it */
+bool vcard_put(const char *path, const uint8_t *d, uint32_t n);   /* a file from the cloud; false = not now */
+bool vcard_unsaved(void);
+int vstore_cloud(const char *path);                     /* -1 not a file for the cloud, 0 not there yet, 1 it is */
 bool vcard_in_use(void);                                /* the Dreamcast used it in the last seconds */
 void cablefw_size_hint(size_t uf2_bytes);             /* cablefw.c: the .uf2's size, before its first piece */
 void dial_note(const char *number);                  /* ppp_srv.c: a word about a number some games refuse */

@@ -40,7 +40,10 @@
   with no card in the slot, the Dreamcast sees a 64 MB card in the box with openMenu's folder on it, so openMenu's
   Serial VMU (restore before a game, backup at the next start, five slots) works unchanged. The files are in the
   same flash store, with their last five versions.
-* Next: the virtual card's files in the cloud too; real numbers with real saves (compression, how many fit);
+* **Serial VMU images in the cloud** (`svmucloud_model.h`; host-tested with two consoles and one cloud, not on hardware
+  yet): each slot goes to the same Google Drive or WebDAV folder as the save backups, with its last five versions; a
+  newer image comes down on another box. A game that is running keeps its slot; two different results are both kept.
+* Next: real numbers with real saves (compression, how many fit);
   Dropbox; encryption by passphrase.
 
 ## 2. SD card on a physical slot

@@ -54,11 +54,12 @@ static inline uint32_t cs_crc32(const void *d, size_t n) {
     return ~c;
 }
 
-typedef struct { uint32_t version, time, size, crc; char box[24]; } cs_state_t;
+typedef struct { uint32_t version, time, size, crc; char box[24]; char title[64]; } cs_state_t;   /* title: Serial VMU images only */
 
 static inline size_t cs_state_build(const cs_state_t *s, char *out, size_t cap) {
     int n = snprintf(out, cap, "dcplink-save 1\nversion %lu\ntime %lu\nsize %lu\ncrc %08lx\nbox %s\n",
                      (unsigned long)s->version, (unsigned long)s->time, (unsigned long)s->size, (unsigned long)s->crc, s->box);
+    if (s->title[0] && n > 0 && (size_t)n < cap) n += snprintf(out + n, cap - (size_t)n, "title %s\n", s->title);
     return n > 0 && (size_t)n < cap ? (size_t)n : 0;
 }
 static inline bool cs_state_parse(const char *t, size_t n, cs_state_t *s) {
@@ -79,6 +80,7 @@ static inline bool cs_state_parse(const char *t, size_t n, cs_state_t *s) {
             else if (!strcmp(line, "size")) s->size = (uint32_t)strtoul(val, NULL, 10);
             else if (!strcmp(line, "crc")) { s->crc = (uint32_t)strtoul(val, NULL, 16); c = true; }
             else if (!strcmp(line, "box")) { cs_cpy(s->box, sizeof s->box, val); }
+            else if (!strcmp(line, "title")) { cs_cpy(s->title, sizeof s->title, val); }
         }
         i = e + 1;
     }

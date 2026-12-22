@@ -134,6 +134,9 @@ static VCL_ATTR void vcl_cable_poll(vcl_cable_t *z, uint32_t now, bool dc_busy) 
 /* ---- the box: answers from the virtual card. The includer has vcard_model.h in and defines
    VCL_REPLY(p, n) (false: no room) ---- */
 #ifdef VCL_REPLY
+#ifndef VCL_ON_START
+#define VCL_ON_START(v) false             /* before a new layout: true = there are files to put in, lay it out */
+#endif
 #define VCL_FRESH_AT 32u                  /* blocks held before a new start is worth a new layout */
 static inline uint16_t vcl_crc16(const uint8_t *p, size_t n) {
     uint16_t c = 0;
@@ -144,7 +147,7 @@ static inline uint16_t vcl_crc16(const uint8_t *p, size_t n) {
    cable sends it again) */
 static inline int vcl_box_rx(vc_t *v, const uint8_t *p, size_t n) {
     static uint8_t m[7 + 514];
-    if (p[0] == 'i') { if (v->ovn > VCL_FRESH_AT) vc_fresh(v); return 0; }
+    if (p[0] == 'i') { if (!v->writes_since_commit && (VCL_ON_START(v) || v->ovn > VCL_FRESH_AT)) vc_fresh(v); return 0; }
     if (n >= 8 && p[0] == 'r') {
         uint32_t lba = vcl__g32(p + 3);
         m[0] = 'd'; memcpy(m + 1, p + 1, 2);

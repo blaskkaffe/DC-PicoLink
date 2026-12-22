@@ -313,11 +313,11 @@ Leaderboards, downloads and chat, over the modem.
 * The automatic test run: W5500 raw read at six MISO settings, 1562500 with KallistiOS's receiver and dccheck's
   own, the modem with dccheck's own dialling.
 * Serial above 500k, the W5500's wrong bits, the restarts of the serial SD card.
-* **openMenu's Serial VMU on the virtual SD card** (page, *Saves*; off by default): with no card in the slot.
+* **openMenu's Serial VMU on the virtual SD card** (page, *Saves*; off by default): with no card in the slot,
+  and its images' copy in the cloud (Google Drive or WebDAV).
 
 **Then:**
 
-* **Online storage** for the virtual card's files (a copy in the cloud, as the save backups have).
 * Decide about the serial packet queue (off for now), after serial is tested. It lets game packets pass a
   download on the serial line; with only the game on the line it changes nothing.
 * Report the two KallistiOS faults ([upstream/](upstream/README.md)).

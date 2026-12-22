@@ -95,7 +95,7 @@ typedef struct {
     /* the overlay: the Dreamcast's blocks, open addressing on lba */
     uint16_t *cl;                                      /* cluster -> its place in pool[] (VC_NONE: free), so a FAT block costs no search */
     uint16_t *pn;                                      /* place in pool[] -> the node */
-    vc_ov_t *ov, *ov2; uint8_t *ovd; uint32_t ovcap, ovn, ovslots; uint32_t *ovfree; uint32_t nfree;
+    vc_ov_t *ov, *ov2; uint8_t **ovd; uint32_t ovcap, ovn, ovslots; uint32_t *ovfree; uint32_t nfree;
     uint8_t *dirbuf;                                   /* VC_DIRMAX: a directory made up */
     uint8_t *filebuf;                                  /* VC_FILEMAX: a file read for a commit (only there during one) */
     uint32_t writes_since_commit;
@@ -107,7 +107,7 @@ static inline uint32_t vc__h(uint32_t lba, uint32_t cap) { return (lba * 2654435
 static inline uint8_t *vc__ov_get(vc_t *v, uint32_t lba) {
     if (!v->ovn || !lba) return NULL;                  /* 0 marks a free entry: block 0 (the MBR) is never held */
     for (uint32_t i = vc__h(lba, v->ovcap), k = 0; k < v->ovcap; k++, i = (i + 1) & (v->ovcap - 1)) {
-        if (v->ov[i].lba == lba) return v->ovd + (size_t)v->ov[i].slot * VC_BS;
+        if (v->ov[i].lba == lba) return v->ovd[v->ov[i].slot];
         if (!v->ov[i].lba) return NULL;
     }
     return NULL;
@@ -116,8 +116,10 @@ static inline uint8_t *vc__ov_put(vc_t *v, uint32_t lba) {
     uint8_t *d = vc__ov_get(v, lba);
     if (d) return d;
     if (!v->nfree) return NULL;                                     /* full: the caller commits */
+    uint8_t **m = &v->ovd[v->ovfree[v->nfree - 1]];                 /* a block's memory is only there while it is held */
+    if (!*m && !(*m = VC_ALLOC(VC_BS))) return NULL;
     for (uint32_t i = vc__h(lba, v->ovcap); ; i = (i + 1) & (v->ovcap - 1))
-        if (!v->ov[i].lba) { v->ov[i].lba = lba; v->ov[i].slot = v->ovfree[--v->nfree]; v->ovn++; return v->ovd + (size_t)v->ov[i].slot * VC_BS; }
+        if (!v->ov[i].lba) { v->ov[i].lba = lba; v->ov[i].slot = v->ovfree[--v->nfree]; v->ovn++; return v->ovd[v->ov[i].slot]; }
 }
 /* drop blocks: the rest goes into the spare table (putting entries back into the same table left holes in
    front of others, which were then not found: the Dreamcast's own FAT blocks "disappeared" after a commit) */
@@ -126,7 +128,7 @@ static inline void vc__ov_drop_if(vc_t *v, bool (*drop)(vc_t *, uint32_t)) {
     memset(n, 0, sizeof *n * v->ovcap);
     for (uint32_t i = 0; i < v->ovcap; i++) {
         if (!o[i].lba) continue;
-        if (drop(v, o[i].lba)) { v->ovfree[v->nfree++] = o[i].slot; v->ovn--; continue; }
+        if (drop(v, o[i].lba)) { VC_FREE(v->ovd[o[i].slot]); v->ovd[o[i].slot] = NULL; v->ovfree[v->nfree++] = o[i].slot; v->ovn--; continue; }
         uint32_t j = vc__h(o[i].lba, v->ovcap);
         while (n[j].lba) j = (j + 1) & (v->ovcap - 1);
         n[j] = o[i];
@@ -377,6 +379,13 @@ static inline int vc_rebuild(vc_t *v) {
     vc__place(v);
     return nfiles;
 }
+/* a file that came from elsewhere (the cloud): only right before vc_fresh, which gives it its place. False: no room */
+static inline bool vc_add(vc_t *v, const char *path, uint32_t size, uint32_t id) {
+    bool made; int n = vc__mkpath(v, path, &made);
+    if (n < 0) return false;
+    v->node[n].size = size; v->node[n].id = id; v->node[n].kept = 1;
+    return true;
+}
 /* the Dreamcast starts the card anew (no program has it mounted): laid out afresh from the files known here, so
    nothing written is held any more. Quick (no provider). Not with writes still to be handed over. */
 static inline bool vc_fresh(vc_t *v) {
@@ -581,6 +590,7 @@ static inline int vc_commit(vc_t *v) {
 }
 
 static inline void vc_free(vc_t *v) {
+    for (uint32_t i = 0; v->ovd && i < v->ovslots; i++) VC_FREE(v->ovd[i]);
     VC_FREE(v->ov); VC_FREE(v->ov2); VC_FREE(v->cl); VC_FREE(v->pn); VC_FREE(v->ovd); VC_FREE(v->ovfree); VC_FREE(v->dirbuf); VC_FREE(v->filebuf);
     memset(v, 0, sizeof *v);
 }
@@ -594,7 +604,8 @@ static inline bool vc_init(vc_t *v, const vc_prov_t *p, uint32_t ovblocks) {
     v->ov2 = VC_ALLOC(sizeof(vc_ov_t) * v->ovcap);
     v->cl = VC_ALLOC(sizeof(uint16_t) * (VC_NCLUS + 2));
     v->pn = VC_ALLOC(sizeof(uint16_t) * VC_POOL);
-    v->ovd = VC_ALLOC((size_t)v->ovslots * VC_BS);
+    v->ovd = VC_ALLOC(sizeof(uint8_t *) * v->ovslots);
+    if (v->ovd) memset(v->ovd, 0, sizeof(uint8_t *) * v->ovslots);
     v->ovfree = VC_ALLOC(sizeof(uint32_t) * v->ovslots);
     v->dirbuf = VC_ALLOC(VC_DIRMAX);
     if (!v->ov || !v->ov2 || !v->cl || !v->pn || !v->ovd || !v->ovfree || !v->dirbuf) return false;
