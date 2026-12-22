@@ -107,5 +107,5 @@ extern spi_stats_t spi_stats;
 
 void w5500_spi_init(void);              /* call on core0 before launching core1 */
 void core1_main(void);
-void w5_set_miso(uint8_t delay, bool sync, bool fall);   /* the W5500 MISO timing (cable_api.h w5500.miso.*) */
+bool w5_set_miso(uint8_t delay, bool sync, bool fall);   /* the W5500 MISO timing (cable_api.h w5500.miso.*) */
 void w5_get_miso(uint8_t *delay, bool *sync, bool *fall);

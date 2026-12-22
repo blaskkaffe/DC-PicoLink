@@ -793,3 +793,28 @@ cause, not when. The cable gets w5500.miso.drive 2|4|8|12 and w5500.miso.slew sl
 PIN_TX; back to 4 mA slow 30 s after the last change with the other MISO settings); dccheck's sweep runs
 the raw read (irq / noi / slo) and the line test at 4, 2, 8, 12 mA slow and 4, 12 mA fast, and waits out
 a setting that breaks the link instead of ending. Results miso.sweep.<r4s|r2s|r8s|r12s|r4f|r12f>[.irq|.noi|.slo].
+
+### 2026-12-22: code review: the MISO delay and edge never reached the hardware
+PIO instruction memory is write-only on the RP2040 (INSTR_MEM: ACCESS "WO"). w5__patch and w5__swap read
+the loaded instruction back first, did not recognise the value and returned: from 0.5.0.16 to 0.5.0.21
+"MISO timing now N cycles" and "MISO now at the falling edge" were said but not done. Only sync off
+(another register) and the pad settings did anything. pio_sim swapped the instructions itself, so the
+tests could not see it. Withdrawn: "neither the MISO edge nor the delay decides it" (sessions 5-7), and
+with it the reason to suspect the ribbon, the ground and the drive strength.
+What the sessions do say: every wrong bit whose kind was reported equals the next bit, none the one
+before (4 runs, 130 bits). Noise would give both. A load of RXD that comes >= ~40 ns late gives exactly
+that with the rising edge (pio_sim: 0x04 read as 0x0c / 0x00 / 0x05); with interrupts off a quarter
+fewer, so most stalls are not interrupts (a cache line fill or memory refresh would do: not measured).
+With the falling edge pio_sim reads right at any stall up to 1 us. Whether the bit is out in time in the
+real clock-low time is the open question (October: "seen one clock late"); the sweep now measures it.
+Now: the program as loaded is kept in RAM and only written (w5_miso_model.h, tests/test_w5_miso.c); the
+status line says what is set; sync off covers MOSI too, so the two stay in step. The sweep: r0, f0, f0n,
+r8, p2, p12.
+Also seen, not changed:
+- sd_spi.pio puts MISO out at the rising edge too: the same late load damages serial SD. KallistiOS
+  checks the CRC and repeats the whole read once, silently, so "0 failed reads" does not mean clean.
+- 10-19 SD restarts during dccheck's 1 MB read, none of them inside a read (rd_cut 0): not explained.
+- A bad RECV pointer drops every buffered frame; the cable knows the true frame boundary (its own
+  rx_rd plus the length it wrote there) and could step over just the one.
+- scif.c's ring does not check for full, and its pause (CTS driven low) is hidden because the cable
+  holds that line low too; through the 1k the cable could look for it.
