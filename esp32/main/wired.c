@@ -59,6 +59,7 @@ typedef struct {
     esp_netif_t *up_if, *bba_if;
     esp_netif_t *volatile cur;                    /* where received frames go */
     volatile bool present, link_on, foreign_dhcp;
+    volatile int mbit;                            /* the socket's speed: 10, 100, 0 not known (USB) */
     volatile int role;
     volatile int64_t last_dc_us;
     ipf_t ipf, ipf_in;
@@ -145,7 +146,7 @@ static void free_cb(void *h, void *buf) { (void)h; free(buf); }
 static void on_eth(void *arg, esp_event_base_t base, int32_t id, void *data) {
     (void)arg; (void)base;
     if (!eth || *(esp_eth_handle_t *)data != eth) return;
-    if (id == ETHERNET_EVENT_CONNECTED) P[0].link_on = true;
+    if (id == ETHERNET_EVENT_CONNECTED) { eth_speed_t v; P[0].mbit = esp_eth_ioctl(eth, ETH_CMD_G_SPEED, &v) != ESP_OK ? 0 : v == ETH_SPEED_100M ? 100 : v == ETH_SPEED_10M ? 10 : 0; P[0].link_on = true; }
     else if (id == ETHERNET_EVENT_DISCONNECTED || id == ETHERNET_EVENT_STOP) P[0].link_on = false;
 }
 
@@ -326,10 +327,10 @@ void wired_set_fast(bool on) {
 static size_t port_json(const wport_t *p, char *out, size_t cap) {
     return (size_t)snprintf(out, cap,
         "{\"kind\":\"%s\",\"present\":%s,\"link\":%s,\"role\":\"%s\",\"ip\":\"%s\",\"frames_in\":%lu,\"frames_out\":%lu,"
-        "\"in_dropped\":%lu,\"out_dropped\":%lu,\"leases\":%lu,\"other_dhcp_seen\":%lu}",
+        "\"in_dropped\":%lu,\"out_dropped\":%lu,\"leases\":%lu,\"other_dhcp_seen\":%lu,\"mbit\":%d}",
         p->kind, p->present ? "true" : "false", p->link_on ? "true" : "false", role_name[p->role], p->cnt.ip,
         (unsigned long)p->cnt.rx, (unsigned long)p->cnt.tx, (unsigned long)p->cnt.rx_drop, (unsigned long)p->cnt.tx_drop,
-        (unsigned long)p->cnt.leases, (unsigned long)p->cnt.foreign);
+        (unsigned long)p->cnt.leases, (unsigned long)p->cnt.foreign, p->link_on ? p->mbit : 0);
 }
 /* the page: "present"/"role" for the whole (a BBA socket first, then an uplink), each port in "ports" */
 size_t wired_info_json(char *out, size_t cap) {
