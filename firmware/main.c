@@ -1498,7 +1498,7 @@ static bool link_deliver(void) {
     case LINK_CH_API: {
         static char out[600];
         if (LINK_TX_SIZE - (link_tx_wr - link_tx_rd) < LINK_MAX_WIRE) return false;
-        cable_api_t s = { .version = DC_VERSION, .mode = dc_mode, .baud = cur_baud, .wire = (uint32_t)(wire_baud + 0.5f),
+        cable_api_t s = { .version = DC_VERSION, .mode = dc_mode, .sd = !sd.present ? 0 : dl_ahead(&dc_sd_busy, time_us_32()) ? 2 : 1, .baud = cur_baud, .wire = (uint32_t)(wire_baud + 0.5f),
                           .force = dc_force, .route_ser = ser_to_link() ? "esp32" : ser_bridge() ? "usb<->esp32 (no Dreamcast)" : "usb",
                           .route_eth = eth_bridge() ? "usb<->esp32 (no Dreamcast)" : eth_to_link() ? "esp32" : "usb" };
         w5_get_miso(&s.miso_delay, &s.miso_sync, &s.miso_fall);
