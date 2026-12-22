@@ -19,7 +19,7 @@ static int fails;
 #define SD_DMA_BUSY() false
 #define SD_FLUSH() ((void)0)
 #define SD_FILL(v) ((void)(v))
-#define HOST_WRITE(p, n) ((void)(p), (void)(n))
+#define HOST_WRITE(p, n) ((void)(p), (uint32_t)(n))
 #define HOST_WRITE_AVAIL() 0u
 #include "../sd_model.h"
 sd_shared_t sd;
@@ -59,7 +59,7 @@ static void step(void) {
     }
     while (nb && (int32_t)(now - qb[0].at) >= 0) { pkt_t k = qb[0]; memmove(qb, qb + 1, sizeof(pkt_t) * (size_t)--nb); vcl_cable_rx(&cab, k.d, k.n, now); }
     if (cab.offered && !cab.on) vcl_attach(&cab);
-    vcl_cable_poll(&cab, now);
+    vcl_cable_poll(&cab, now, false);
 }
 static uint32_t rd_max, wr_max;
 /* core1's part: publish a read run, take each slot when it is ready; a block comes over SPI in ~400 us */
@@ -111,7 +111,7 @@ int main(void) {
     vc_prov_t p = { 0, p_list, p_read, p_store, p_remove, p_accept };
     now = 0xFFF00000u;                                 /* the 71.6-minute clock wraps during the test */
     t_off = now;
-    CHECK(vc_init(&v, &p, 384));
+    CHECK(vc_init(&v, &p, 352));
     CHECK(!sd.present);
     for (int i = 0; i < 100000 && !sd.present; i++) step();
     CHECK(sd.present && sd.blocks == (VC_BLOCKS & ~1023u));
@@ -141,6 +141,7 @@ int main(void) {
         }
         printf("loss %d.%d %%: longest wait for a block %u us, for a write %u us; %u requests repeated\n", loss / 10, loss % 10, rd_max, wr_max, cab.again);
         CHECK(rd_max < 50000 && wr_max < 400000);
+        if (round == 0) { uint32_t h = v.ovn; sd.reinits++; for (int i = 0; i < 5000; i++) step(); CHECK(h <= VCL_FRESH_AT || !v.ovn); }   /* the next start of the Dreamcast */
         if (round == 1) { vc_rebuild(&v); }            /* the box restarted between two starts of the Dreamcast */
     }
     CHECK(lost > 20);

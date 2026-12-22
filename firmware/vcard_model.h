@@ -19,7 +19,7 @@
  * (docs/SAVES.md). The provider may store a file differently (a VMU image with its free blocks blank):
  * it is read back as the provider gives it after a commit.
  *
- * Geometry: an MBR with one FAT16 partition at block 2048, 128 MB, 4 KB clusters, 2 FATs of 128
+ * Geometry: an MBR with one FAT16 partition at block 2048, 64 MB, 4 KB clusters, 2 FATs of 64
  * blocks (the second is never kept: it reads as the first), 512 root entries. FAT16 has no FSInfo
  * block to keep in step, and KallistiOS and FatFs both mount it.
  *
@@ -40,10 +40,10 @@
 
 #define VC_BS        512u
 #define VC_PART      2048u
-#define VC_PSECT     262144u                          /* 128 MB */
+#define VC_PSECT     131072u                          /* 64 MB: 16000 clusters, the box keeps two bytes for each */
 #define VC_BLOCKS    (VC_PART + VC_PSECT)
 #define VC_RSVD      4u
-#define VC_FATSZ     128u
+#define VC_FATSZ     64u
 #define VC_NFAT      2u
 #define VC_ROOTENT   512u
 #define VC_ROOTSZ    (VC_ROOTENT * 32u / VC_BS)
@@ -59,7 +59,7 @@
 
 #define VC_NAME      48                               /* one path component */
 #define VC_PATH      160
-#define VC_NODES     700                              /* files and folders: 300 games with an image each */
+#define VC_NODES     400                              /* files and folders: 130 games with an image and a title each */
 #define VC_POOL      8192u                            /* cluster numbers of all chains (32 MB of files) */
 #define VC_DIRMAX    (16u * 1024u)                    /* a directory's entries, made up whole */
 #ifndef VC_FILEMAX
@@ -97,7 +97,7 @@ typedef struct {
     uint16_t *pn;                                      /* place in pool[] -> the node */
     vc_ov_t *ov, *ov2; uint8_t *ovd; uint32_t ovcap, ovn, ovslots; uint32_t *ovfree; uint32_t nfree;
     uint8_t *dirbuf;                                   /* VC_DIRMAX: a directory made up */
-    uint8_t *filebuf;                                  /* VC_FILEMAX: a file read for a commit */
+    uint8_t *filebuf;                                  /* VC_FILEMAX: a file read for a commit (only there during one) */
     uint32_t writes_since_commit;
     uint32_t stored, removed, refused, too_big;        /* counts for the status line */
 } vc_t;
@@ -364,8 +364,9 @@ static inline int vc__mkpath(vc_t *v, const char *path, bool *made_file) {
     }
     return parent;
 }
+static inline void vc__place(vc_t *v);
 static inline int vc_rebuild(vc_t *v) {
-    v->nnode = 0; v->npool = 0;
+    v->nnode = 0;
     vc__add_node(v, "", -1, true);                     /* the root (no clusters: the fixed root area) */
     char path[VC_PATH]; uint32_t size, id; int nfiles = 0;
     for (int i = 0; v->p.list(v->p.ctx, i, path, sizeof path, &size, &id); i++) {
@@ -373,6 +374,31 @@ static inline int vc_rebuild(vc_t *v) {
         if (n < 0 || !made) continue;
         v->node[n].size = size; v->node[n].id = id; v->node[n].kept = 1; nfiles++;
     }
+    vc__place(v);
+    return nfiles;
+}
+/* the Dreamcast starts the card anew (no program has it mounted): laid out afresh from the files known here, so
+   nothing written is held any more. Quick (no provider). Not with writes still to be handed over. */
+static inline bool vc_fresh(vc_t *v) {
+    if (v->writes_since_commit) return false;
+    int16_t *to = VC_ALLOC(sizeof(int16_t) * VC_NODES);
+    if (!to) return false;
+    int n = 1;                                         /* parents come before their children; files not kept go */
+    for (int i = 1; i < v->nnode; i++) {
+        if (!v->node[i].dir && !v->node[i].kept) continue;
+        vc_node_t nd = v->node[i];
+        nd.parent = to[nd.parent > 0 ? nd.parent : 0];
+        to[i] = (int16_t)n; v->node[n++] = nd;
+    }
+    v->nnode = n;
+    VC_FREE(to);
+    vc__place(v);
+    return true;
+}
+/* clusters for every node, in a row; what was written is forgotten */
+static inline void vc__place(vc_t *v) {
+    v->npool = 0;
+    for (int i = 0; i < v->nnode; i++) v->node[i].nclus = 0;
     uint16_t next = 2;
     for (int i = 1; i < v->nnode; i++) {               /* directories: as many clusters as their listing needs */
         if (!v->node[i].dir) continue;
@@ -384,7 +410,6 @@ static inline int vc_rebuild(vc_t *v) {
     vc__index(v);
     vc__ov_drop_if(v, vc__drop_all);
     v->writes_since_commit = 0;
-    return nfiles;
 }
 
 /* ---- reading the card as the Dreamcast left it ---- */
@@ -474,23 +499,36 @@ static inline bool vc__ov_in_chain(vc_t *v, const uint16_t *ch, uint32_t n) {
 static bool vc__drop_kept(vc_t *v, uint32_t lba) {
     if (lba < VC_DATA) return false;
     uint32_t k; int o = vc__owner(v, 2 + (lba - VC_DATA) / VC_SPC, &k);
-    return o >= 0 && !v->node[o].dir && v->node[o].kept;
+    /* only as far as the file's size: KallistiOS writes a file's data first and its size after, so a commit in the
+       middle of a file sees "0 bytes" with the first cluster already there */
+    return o >= 0 && !v->node[o].dir && v->node[o].kept && k * VC_CLUS + (lba - VC_DATA) % VC_SPC * VC_BS < v->node[o].size;
+}
+
+/* held, but no different from what would be made up: KallistiOS writes a whole cluster of zeros for every new
+   folder, and the FAT blocks of known chains come out the same. Held for good, 15 games filled the overlay. */
+static bool vc__drop_same(vc_t *v, uint32_t lba) {
+    uint8_t b[VC_BS]; const uint8_t *o = vc__ov_get(v, lba);
+    if (!o) return false;
+    vc__gen(v, lba, b);
+    return !memcmp(o, b, VC_BS);
 }
 
 /* hand the Dreamcast's changes to the provider; returns files stored + removed, -1 on no memory */
 static inline int vc_commit(vc_t *v) {
     vc_parse_t ps = { 0 };
+    v->filebuf = VC_ALLOC(VC_FILEMAX);
+    if (!v->filebuf) return -1;
     ps.cap = VC_NODES;
     ps.f = VC_ALLOC(sizeof(vc_pf_t) * (size_t)ps.cap);
     ps.pool = VC_ALLOC(sizeof(uint16_t) * VC_POOL);
-    if (!ps.f || !ps.pool) { VC_FREE(ps.f); VC_FREE(ps.pool); return -1; }
+    if (!ps.f || !ps.pool) { VC_FREE(ps.f); VC_FREE(ps.pool); VC_FREE(v->filebuf); v->filebuf = NULL; return -1; }
     vc__parse_dir(v, &ps, -1, 0, "", 0);
 #ifdef VC_DEBUG
     for (int i = 0; i < ps.n; i++) printf("  parsed %s%s first %u size %u clus %u parent %d\n", ps.f[i].path, ps.f[i].dir ? "/" : "", ps.f[i].first, ps.f[i].size, ps.f[i].nclus, ps.f[i].parent);
 #endif
     int changes = 0;
     uint8_t *kept = VC_ALLOC((size_t)ps.n + 1); uint32_t *ids = VC_ALLOC(sizeof(uint32_t) * ((size_t)ps.n + 1)), *sizes = VC_ALLOC(sizeof(uint32_t) * ((size_t)ps.n + 1));
-    if (!kept || !ids || !sizes) { VC_FREE(kept); VC_FREE(ids); VC_FREE(sizes); VC_FREE(ps.f); VC_FREE(ps.pool); return -1; }
+    if (!kept || !ids || !sizes) { VC_FREE(kept); VC_FREE(ids); VC_FREE(sizes); VC_FREE(ps.f); VC_FREE(ps.pool); VC_FREE(v->filebuf); v->filebuf = NULL; return -1; }
     for (int i = 0; i < ps.n; i++) {
         vc_pf_t *f = &ps.f[i];
         if (f->dir || !v->p.accept(v->p.ctx, f->path)) continue;
@@ -536,8 +574,9 @@ static inline int vc_commit(vc_t *v) {
     }
     vc__index(v);
     vc__ov_drop_if(v, vc__drop_kept);
+    vc__ov_drop_if(v, vc__drop_same);
     v->writes_since_commit = 0;
-    VC_FREE(kept); VC_FREE(ids); VC_FREE(sizes); VC_FREE(ps.f); VC_FREE(ps.pool);
+    VC_FREE(kept); VC_FREE(ids); VC_FREE(sizes); VC_FREE(ps.f); VC_FREE(ps.pool); VC_FREE(v->filebuf); v->filebuf = NULL;
     return changes;
 }
 
@@ -558,8 +597,7 @@ static inline bool vc_init(vc_t *v, const vc_prov_t *p, uint32_t ovblocks) {
     v->ovd = VC_ALLOC((size_t)v->ovslots * VC_BS);
     v->ovfree = VC_ALLOC(sizeof(uint32_t) * v->ovslots);
     v->dirbuf = VC_ALLOC(VC_DIRMAX);
-    v->filebuf = VC_ALLOC(VC_FILEMAX);
-    if (!v->ov || !v->ov2 || !v->cl || !v->pn || !v->ovd || !v->ovfree || !v->dirbuf || !v->filebuf) return false;
+    if (!v->ov || !v->ov2 || !v->cl || !v->pn || !v->ovd || !v->ovfree || !v->dirbuf) return false;
     for (uint32_t i = 0; i < v->ovslots; i++) v->ovfree[v->nfree++] = v->ovslots - 1 - i;
     vc_rebuild(v);
     return true;

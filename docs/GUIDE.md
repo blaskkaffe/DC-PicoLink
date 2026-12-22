@@ -330,6 +330,10 @@ own pins, **never** to the Dreamcast's wires.
    Dreamcast reads or writes the card.
 5. **On the Dreamcast:** start openMenu (or any SD program); it finds the card on the serial port.
 
+**No card reader?** With the stack, the box can stand in for a card: the page, *Saves*, *Virtual SD card (testing)*.
+openMenu then finds a card with its Serial VMU folder on it, and the files stay in the box's memory. A real card in
+the slot always comes first. (Written, not tried on a Dreamcast yet.)
+
 Good to know:
 * On a DreamPi, the Pi's SD image (`dcsd`) is used instead while it runs; the reader waits.
 * Copying files from the page: reset the Dreamcast afterwards, before you save from a game, so it

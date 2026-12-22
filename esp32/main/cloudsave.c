@@ -110,10 +110,8 @@ static bool store_open(void) {
         }
     }
     if (!st) st = ext_alloc(sizeof *st);
-    if (!fbuf) fbuf = ext_alloc(FILE_MAX);
-    if (!fbuf2) fbuf2 = ext_alloc(FILE_MAX);
     if (!gtok) gtok = ext_alloc(sizeof *gtok);
-    if (!st || !fbuf || !fbuf2 || !gtok) { snprintf(last_err, sizeof last_err, "out of memory"); return false; }
+    if (!st || !gtok) { snprintf(last_err, sizeof last_err, "out of memory"); return false; }
     ss_flash_t f = { NULL, f_read, f_prog, f_erase, (uint32_t)part->size };
     st->keep = SS_KEEP;
     int r = ss_mount(st, &f);
@@ -743,6 +741,9 @@ static void cs_task(void *arg) {
             if (!ok) { vTaskDelay(pdMS_TO_TICKS(10000)); continue; }
         }
         if (svc == SVC_GOOGLE && g_signing && wifi_sta_up()) g_signin_poll();
+        if (!fbuf) fbuf = ext_alloc(FILE_MAX);           /* only for the sync: the virtual SD card needs the store without them */
+        if (!fbuf2) fbuf2 = ext_alloc(FILE_MAX);
+        if (!fbuf || !fbuf2) { snprintf(last_err, sizeof last_err, "out of memory"); continue; }
         int64_t now = esp_timer_get_time();
         if (!svc || !wifi_sta_up() || busy() || g_signing) continue;
         if (sync_now || !last_full_us || now - last_full_us >= FULL_EVERY_US) { sync_now = false; sync_all(); }

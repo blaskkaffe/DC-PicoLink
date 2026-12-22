@@ -1274,7 +1274,7 @@ static void sdcard_task(void) {
     if (!sdc_attached) {
         if (vcl.offered && !vcl.on) { vcl_attach(&vcl); status("SD card: the box's virtual card (%lu MB); the Dreamcast sees it as its SD card", (unsigned long)(vcl.blocks / 2048u)); }
         bool had = vcl.on;
-        vcl_cable_poll(&vcl, now);
+        vcl_cable_poll(&vcl, now, dl_ahead(&dc_sd_busy, now));
         if (had && !vcl.on) status("SD card: the box's virtual card is gone");
         if (vcl.on && dl_ahead(&dc_sd_busy, now)) return;   /* in use: a card put in the slot now is looked for afterwards */
         static bool tried;                           /* always once at start; then not while serial runs (a search costs a few ms) */

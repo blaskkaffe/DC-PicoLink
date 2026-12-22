@@ -5,7 +5,7 @@
  *
  * What the Dreamcast writes stays in PSRAM until it left the card alone for COMMIT_IDLE_US; then the changed files
  * go to flash, never while the Dreamcast is online (dc_session_busy: the store refuses). Off until switched on on
- * the page; the memory (about 450 KB of PSRAM) and the task are only there while it is on. The task's stack is
+ * the page; the memory (about 300 KB of PSRAM, 220 KB more for the moment of a commit) and the task are only there while it is on. The task's stack is
  * internal: it reads and writes flash.
  */
 #include <string.h>
@@ -33,7 +33,7 @@ static bool reply(const void *p, size_t n) {
 #define VCL_REPLY(p, n) reply((p), (n))
 #include "vcardlink_model.h"
 
-#define OVERLAY         384u                 /* blocks the Dreamcast wrote, held until they are in flash */
+#define OVERLAY         352u                 /* blocks the Dreamcast wrote, held until they are in flash */
 #define COMMIT_IDLE_US  3000000LL
 #define ROOT            "OPENMENU"
 
@@ -159,7 +159,7 @@ again:
 }
 /* from the link's receive task: never waits; a lost request is repeated by the cable */
 bool vcard_from_cable(const uint8_t *p, size_t n) {
-    if (!n || (p[0] != 'r' && p[0] != 'w')) return false;
+    if (!n || (p[0] != 'r' && p[0] != 'w' && p[0] != 'i')) return false;
     if (up && mb && n <= 600) xMessageBufferSend(mb, p, n, 0);
     return true;
 }
@@ -176,6 +176,7 @@ static const char *start(void) {
 static esp_err_t get_vcard(httpd_req_t *r) {
     char q[200], path[VC_PATH];
     if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK && httpd_query_key_value(q, "get", path, sizeof path) == ESP_OK) {
+        { char *o = path, *c = path; for (; *c; c++) if (*c == '%' && c[1] && c[2]) { char x[3] = { c[1], c[2], 0 }; *o++ = (char)strtol(x, NULL, 16); c += 2; } else *o++ = *c; *o = 0; }
         uint8_t *d = NULL; uint32_t size = 0; bool ok = false;
         xSemaphoreTake(vlk, portMAX_DELAY);
         int i = up ? vc__node_by_path(v, path) : -1;

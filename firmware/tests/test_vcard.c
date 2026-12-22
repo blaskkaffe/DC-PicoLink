@@ -112,7 +112,7 @@ int main(void) {
     CHECK(same_as_provider("OPENMENU/OPENMENU.CFG", "OPENMENU/OPENMENU.CFG"));
     CHECK(same_as_provider("OPENMENU/SAVES/HDR-0001/SLOT1.VMU", "OPENMENU/SAVES/HDR-0001/SLOT1.VMU"));
     CHECK(same_as_provider("OPENMENU/SAVES/T-8101N/TITLE.TXT", "OPENMENU/SAVES/T-8101N/TITLE.TXT"));
-    DWORD fre = 0; FATFS *pfs; CHECK(f_getfree("", &fre, &pfs) == FR_OK && fre > 30000);
+    DWORD fre = 0; FATFS *pfs; CHECK(f_getfree("", &fre, &pfs) == FR_OK && fre > 15000);
 
     /* openMenu's backup after a game, its settings, LASTDISC; a file outside OPENMENU; a delete */
     pattern(big, sizeof big, 4);

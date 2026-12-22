@@ -8,10 +8,12 @@
  *                            no more); every second   'w' seq:u16 lba:u32 data[512]  a written block
  *     'd' gen:u16 lba:u32 data[512] crc:u16 (as on
  *                            the SD bus, high first)
- *     'a' seq:u16            the written block is held
+ *     'a' seq:u16            the written block is held    'i'   the Dreamcast starts the card anew
  * Integers little-endian. The link drops a damaged packet, so both requests are repeated: a read after
  * VCL_RD_AGAIN_US without its next block, a write after VCL_WR_AGAIN_US without its 'a' (writing the same block
  * twice changes nothing). KallistiOS gives a block 50-100 ms and a write 500 ms.
+ * 'i': CMD0 with no read or write in the seconds before. KallistiOS also starts the card over after a failed read,
+ * with the card still mounted (it must stay as it is then), but that follows the read at once.
  * A card in the slot and the Pi's dcsd come before this one (main.c). The box silent for VCL_GONE_US: the card is
  * taken out, a waiting write is let go.
  * Host-compilable: tests/test_vcardlink.c (FatFs on top, a link that loses packets).
@@ -43,6 +45,7 @@ typedef struct {
     uint32_t gen, start, count, ready, asked, t_ask;
     bool w_out; uint32_t t_w;         /* block wr_ack + 1 is on its way */
     uint32_t reads, writes, again;
+    uint32_t inits; bool say_i;       /* the last sd.reinits seen */
 } vcl_cable_t;
 
 static VCL_ATTR void vcl_detach(vcl_cable_t *z) {
@@ -94,10 +97,12 @@ static VCL_ATTR bool vcl_cable_rx(vcl_cable_t *z, const uint8_t *p, size_t n, ui
     return false;
 }
 /* call often while it is the Dreamcast's card */
-static VCL_ATTR void vcl_cable_poll(vcl_cable_t *z, uint32_t now) {
+static VCL_ATTR void vcl_cable_poll(vcl_cable_t *z, uint32_t now, bool dc_busy) {
     static uint8_t m[7 + 512];
     if (z->offered && (uint32_t)(now - z->t_offer) > VCL_GONE_US) { z->offered = false; vcl_detach(z); }
+    if (sd.reinits != z->inits) { z->inits = sd.reinits; z->say_i = !dc_busy; }
     if (!z->on) return;
+    if (z->say_i) { m[0] = 'i'; if (!VCL_SEND(m, 1)) return; z->say_i = false; }
     if (sd.wr_ack != sd.wr_seq) {                      /* written blocks first, in order */
         sd.src_busy = 1;
         if (!z->w_out || (uint32_t)(now - z->t_w) > VCL_WR_AGAIN_US) {
@@ -129,6 +134,7 @@ static VCL_ATTR void vcl_cable_poll(vcl_cable_t *z, uint32_t now) {
 /* ---- the box: answers from the virtual card. The includer has vcard_model.h in and defines
    VCL_REPLY(p, n) (false: no room) ---- */
 #ifdef VCL_REPLY
+#define VCL_FRESH_AT 32u                  /* blocks held before a new start is worth a new layout */
 static inline uint16_t vcl_crc16(const uint8_t *p, size_t n) {
     uint16_t c = 0;
     while (n--) { c = (uint16_t)((c >> 8) | (c << 8)); c ^= *p++; c ^= (uint8_t)(c & 0xFF) >> 4; c ^= (uint16_t)(c << 12); c ^= (uint16_t)((c & 0xFF) << 5); }
@@ -138,6 +144,7 @@ static inline uint16_t vcl_crc16(const uint8_t *p, size_t n) {
    cable sends it again) */
 static inline int vcl_box_rx(vc_t *v, const uint8_t *p, size_t n) {
     static uint8_t m[7 + 514];
+    if (p[0] == 'i') { if (v->ovn > VCL_FRESH_AT) vc_fresh(v); return 0; }
     if (n >= 8 && p[0] == 'r') {
         uint32_t lba = vcl__g32(p + 3);
         m[0] = 'd'; memcpy(m + 1, p + 1, 2);
