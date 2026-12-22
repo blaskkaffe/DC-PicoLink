@@ -114,7 +114,7 @@ int main(void) {
         n = cable_api_handle(&s, q, strlen(q), out, sizeof out); out[n] = 0;
         CHECK(strcmp(out, "dc1\nok link.mode serial\nok link.serial.baud 115200\nok link.serial.wire 57600\nok link.force w5500\n"
                           "ok link.route serial=esp32 network=usb\nok link.slot none\nok link.sd none\n") == 0);
-        for (s.slot = 0; s.slot < 3; s.slot++) { q = "dc1\nget link.slot"; n = cable_api_handle(&s, q, strlen(q), out, sizeof out); out[n] = 0; CHECK(strcmp(out, s.slot == 0 ? "dc1\nok link.slot none\n" : s.slot == 1 ? "dc1\nok link.slot empty\n" : "dc1\nok link.slot card\n") == 0); }
+        for (s.slot = 0; s.slot < 4; s.slot++) { q = "dc1\nget link.slot"; n = cable_api_handle(&s, q, strlen(q), out, sizeof out); out[n] = 0; CHECK(strcmp(out, s.slot == 0 ? "dc1\nok link.slot none\n" : s.slot == 1 ? "dc1\nok link.slot empty\n" : s.slot == 2 ? "dc1\nok link.slot card\n" : "dc1\nok link.slot fault\n") == 0); }
         s.slot = 0;
         for (s.sd = 1; s.sd < 3; s.sd++) { s.sd_src = s.sd == 1 ? "esp32" : "card"; q = "dc1\nget link.sd"; n = cable_api_handle(&s, q, strlen(q), out, sizeof out); out[n] = 0; CHECK(strcmp(out, s.sd == 1 ? "dc1\nok link.sd ready esp32\n" : "dc1\nok link.sd active card\n") == 0); }
         s.sd = 0;

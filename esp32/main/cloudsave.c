@@ -439,10 +439,15 @@ static int g_changes(char (*out)[SS_KEY], int max) {
     return unknown ? -2 : k;
 }
 
+/* which way a save goes now, for the home card's arrow: 1 to the cloud, 2 from it (state.txt is only the comparison) */
+static volatile uint8_t way; static volatile int64_t way_us;
+static void go_way(const char *key, const char *name, uint8_t w) { if (key && strcmp(name, "state.txt")) { way = w; way_us = esp_timer_get_time(); } }
 static int be_get(const char *key, const char *name, uint8_t *out, size_t cap, size_t *got) {
+    go_way(key, name, 2);
     return svc == SVC_DAV ? dav_get(key, name, out, cap, got) : svc == SVC_GOOGLE ? g_get(key, name, out, cap, got) : -1;
 }
 static int be_put(const char *key, const char *name, const void *d, size_t n, const char *mime) {
+    go_way(key, name, 1);
     return svc == SVC_DAV ? dav_put(key, name, d, n, mime) : svc == SVC_GOOGLE ? g_put(key, name, d, n, mime) : -1;
 }
 static int be_list(char (*names)[SS_KEY], int max) {
@@ -850,12 +855,17 @@ static size_t jstr(char *o, size_t cap, const char *s) {
     return k;
 }
 
-/* the home card: "flash" 0 not used, 1 it keeps files (the virtual SD card, VMU saves); "cloud" 0 off, 1 on, 2 copying
-   now, 3 a problem (last_err). The cloud gets what is in the flash, never what is on a card in the slot. */
+/* the home card: "flash" 0 not used, 1 it keeps files (the virtual SD card, VMU saves), 3 it does not work; "cloud" 0 off,
+   1 on, 2 comparing or copying, 3 a problem ("err"); "way" 1 a save goes up now, 2 down (kept 3 s: the page asks once a
+   second). The cloud gets what is in the flash, never what is on a card in the slot. */
 size_t store_info_json(char *out, size_t cap) {
-    bool ready = on && (svc == SVC_DAV ? d_url[0] != 0 : svc == SVC_GOOGLE && g_ref[0]);
-    return (size_t)snprintf(out, cap, "{\"use\":%s,\"vcard\":%s,\"flash\":%d,\"cloud\":%d,\"svc\":%d}", sdfs_using() ? "true" : "false",
-                            vcard_up() ? "true" : "false", vcard_up() || on, !ready ? 0 : fbuf ? 2 : last_err[0] ? 3 : 1, svc);
+    bool ready = on && (svc == SVC_DAV ? d_url[0] != 0 : svc == SVC_GOOGLE && g_ref[0]), fail = on && task && !mounted && last_err[0];
+    bool moved = way && esp_timer_get_time() - way_us < 3000000;
+    size_t k = (size_t)snprintf(out, cap, "{\"use\":%s,\"vcard\":%s,\"flash\":%d,\"cloud\":%d,\"way\":%d,\"svc\":%d,\"err\":", sdfs_using() ? "true" : "false",
+                                vcard_up() ? "true" : "false", fail ? 3 : vcard_up() || on, fail ? 0 : ready && (fbuf || moved) ? 2 : on && svc && last_err[0] ? 3 : ready,
+                                moved ? way : 0, svc);
+    k += jstr(out + k, cap - k, on ? last_err : "");
+    return k + (size_t)snprintf(out + k, cap - k, "}");
 }
 
 /* GET /api/saves */
