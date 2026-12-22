@@ -70,6 +70,7 @@ static char state_txt[96];               /* what the sync does / did, for the pa
 static char last_err[160];
 static int64_t last_sync_us;
 static volatile bool sync_now;
+static bool err_net;                                     /* last_err says the cloud did not answer: gone at its next answer */
 static int64_t last_cloud_us, last_full_us;
 #define NDIRTY 64
 static char (*dirty)[SS_KEY]; static int ndirty;        /* saves changed here since they were last synced (PSRAM; under lk) */
@@ -662,7 +663,8 @@ static void sync_all(void) {
     }
     xSemaphoreGive(lk);
     int nc = be_list(cl, NKEYS);
-    if (nc < 0) { snprintf(last_err, sizeof last_err, "the cloud did not answer the list (%d)", -nc); last_sync_us = esp_timer_get_time(); free(keys); free(cl); return; }
+    if (nc >= 0 && err_net) { err_net = false; last_err[0] = 0; }
+    if (nc < 0) { err_net = true; snprintf(last_err, sizeof last_err, "the cloud did not answer the list (%d)", -nc); last_sync_us = esp_timer_get_time(); free(keys); free(cl); return; }
     for (int i = 0; i < nc && nk < NKEYS; i++) {
         bool seen = false; for (int j = 0; j < nk; j++) if (!strcmp(keys[j], cl[i])) seen = true;
         if (!seen) cs_cpy(keys[nk++], SS_KEY, cl[i]);
@@ -688,9 +690,10 @@ static void sync_poll(void) {
     if (now - last_cloud_us >= CLOUD_POLL_US) {
         last_cloud_us = now;
         int n = be_changes(keys, NDIRTY);
+        if (n >= 0 && err_net) { err_net = false; last_err[0] = 0; }
         if (n == -2) { if (svc == SVC_GOOGLE || now - last_full_us >= BLIND_EVERY_US) sync_all(); }
         else if (n > 0) sync_some(keys, n, "saves changed in the cloud");
-        else if (n < 0 && n != -2) snprintf(last_err, sizeof last_err, "the cloud did not answer (%d)", -n);
+        else if (n < 0) { err_net = true; snprintf(last_err, sizeof last_err, "the cloud did not answer (%d)", -n); }
     }
     free(keys);
 }
@@ -845,6 +848,14 @@ static size_t jstr(char *o, size_t cap, const char *s) {
     }
     o[k++] = '"'; o[k] = 0;
     return k;
+}
+
+/* the home card: "flash" 0 not used, 1 it keeps files (the virtual SD card, VMU saves); "cloud" 0 off, 1 on, 2 copying
+   now, 3 a problem (last_err). The cloud gets what is in the flash, never what is on a card in the slot. */
+size_t store_info_json(char *out, size_t cap) {
+    bool ready = on && (svc == SVC_DAV ? d_url[0] != 0 : svc == SVC_GOOGLE && g_ref[0]);
+    return (size_t)snprintf(out, cap, "{\"use\":%s,\"vcard\":%s,\"flash\":%d,\"cloud\":%d,\"svc\":%d}", sdfs_using() ? "true" : "false",
+                            vcard_up() ? "true" : "false", vcard_up() || on, !ready ? 0 : fbuf ? 2 : last_err[0] ? 3 : 1, svc);
 }
 
 /* GET /api/saves */

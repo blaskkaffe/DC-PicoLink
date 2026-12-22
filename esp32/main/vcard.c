@@ -53,6 +53,7 @@ static char (*fpath)[VC_PATH];
 static int nfile;
 static int hash_of = -1; static uint64_t *hh; static uint32_t nhh;   /* the block list of the file read last */
 
+bool vcard_up(void) { return up; }
 bool vcard_in_use(void) { return up && last_use_us && esp_timer_get_time() - last_use_us < 5000000; }
 
 /* files from the cloud the card does not show yet: a mounted card must not change, so they are put in when

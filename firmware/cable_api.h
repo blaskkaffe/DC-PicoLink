@@ -9,7 +9,8 @@
  *   set link.serial.baud N    -> like a USB host changing the line coding
  *   get link.force / set link.force auto|serial|spi|w5500|sd
  *   get link.route            -> where serial / network traffic goes: "usb" or "esp32"
- *   get link.sd               -> none | ready | active      (the Dreamcast's SD card: here, used in the last 3 s)
+ *   get link.sd               -> none | ready <src> | active <src>   the Dreamcast's SD card: here, or used in the
+ *                                last 3 s; src: card (in the slot), esp32 (its virtual card) or pi
  *   get link.*                -> all of the above
  *   get/set w5500.miso.delay N -> PIO cycles (4 ns) the W5500's MISO bit waits after the Dreamcast's
  *                                rising clock edge, 0..15 (0: as built). For dccheck's MISO timing sweep.
@@ -37,6 +38,7 @@ typedef struct {
     uint8_t force;         /* 0 auto .. 4 sd (FORCE_* order) */
     const char *route_ser, *route_eth;
     uint8_t sd;            /* 0 none, 1 ready, 2 active */
+    const char *sd_src;    /* "card", "esp32", "pi" */
     /* written by the handler (the caller applies them) */
     uint32_t set_baud;     /* 0 = no change asked */
     uint8_t set_force;     /* 0xFF = no change asked */
@@ -86,7 +88,7 @@ static inline void cable_get(cable_api_t *s, cable_out_t *o, const char *k, size
     if (all || KEY("link.serial.wire")) { cable_put(o, "ok link.serial.wire %lu\n", (unsigned long)s->wire); any = true; }
     if (all || KEY("link.force")) { cable_put(o, "ok link.force %s\n", cable_force_names[s->force < 5 ? s->force : 0]); any = true; }
     if (all || KEY("link.route")) { cable_put(o, "ok link.route serial=%s network=%s\n", s->route_ser, s->route_eth); any = true; }
-    if (all || KEY("link.sd")) { cable_put(o, "ok link.sd %s\n", s->sd == 2 ? "active" : s->sd ? "ready" : "none"); any = true; }
+    if (all || KEY("link.sd")) { if (s->sd) cable_put(o, "ok link.sd %s %s\n", s->sd == 2 ? "active" : "ready", s->sd_src ? s->sd_src : "card"); else cable_put(o, "ok link.sd none\n"); any = true; }
     if (!any) cable_put(o, "err %.*s unknown\n", (int)kl, k);
 #undef KEY
 }

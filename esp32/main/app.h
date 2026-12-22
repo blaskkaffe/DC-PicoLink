@@ -63,6 +63,9 @@ int vstore_hashes(const char *path, uint64_t *hh, uint32_t *nblk);
 bool vstore_block(uint64_t h, uint8_t *out512);
 /* vcard.c: the virtual SD card for openMenu's Serial VMU */
 void vcard_start(void);
+bool vcard_up(void);
+bool sdfs_using(void);                                  /* sdfs.c: this board reads or holds the card in the slot now */
+size_t store_info_json(char *out, size_t cap);          /* cloudsave.c: for the home card: flash, cloud, who uses the card */
 void vcard_register(void *httpd_handle);
 bool vcard_from_cable(const uint8_t *p, size_t n);      /* false: not for it */
 bool vcard_put(const char *path, const uint8_t *d, uint32_t n);   /* a file from the cloud; false = not now */

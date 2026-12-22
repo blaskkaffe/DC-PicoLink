@@ -48,6 +48,11 @@ static bool owning;                       /* we hold the card for writing (SDLK_
 static uint16_t mount_dcw;                /* the Dreamcast's write count when the FAT was read */
 static int64_t last_write_us;
 static bool shared(void) { return (e.state & SDLK_SHARE) != 0; }
+/* reading or writing in the last 3 s, or holding it so that the Dreamcast waits */
+bool sdfs_using(void) {
+    int64_t t = esp_timer_get_time();
+    return owning || (fs && !lost && !shared()) || (last_op_us && t - last_op_us < 3000000) || (last_write_us && t - last_write_us < 3000000);
+}
 
 /* link task: one packet from the cable */
 void sdfs_from_cable(const uint8_t *p, size_t n) {
