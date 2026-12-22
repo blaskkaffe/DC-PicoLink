@@ -1493,7 +1493,8 @@ static bool link_deliver(void) {
         s.miso_ma = pad_ma; s.miso_fast = pad_fast;
         size_t k = cable_api_handle(&s, (const char *)p, n, out, sizeof out);
         if (s.set_miso) {
-            w5_set_miso(s.miso_delay, s.miso_sync, s.miso_fall);
+            if (!w5_set_miso(s.miso_delay, s.miso_sync, s.miso_fall)) status("w5500: MISO timing NOT changed: the shifter program is not the expected one");
+            w5_get_miso(&s.miso_delay, &s.miso_sync, &s.miso_fall);      /* say what is set, not what was asked */
             pad_set(s.miso_ma, s.miso_fast);
             dl_set(&miso_hold, time_us_32(), 30000000u);
             status("w5500: MISO now at the %s edge, %u cycles after it, input sync %s, %u mA %s", s.miso_fall ? "falling" : "rising",

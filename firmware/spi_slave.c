@@ -143,31 +143,20 @@ static uint spi_off;
    late, and a bit already changed at the rising edge is read as the next one (docs/DEVLOG.md
    2026-12-17; pio_sim reads right with the falling edge from 28 ns before the Dreamcast's rising edge
    on, 36 with sync off, against up to 18 ns after it with the rising edge). */
+#include "w5_miso_model.h"
 static uint8_t w5_miso_delay; static bool w5_miso_sync = true, w5_miso_fall;
-static void w5__swap(uint idx, bool fall) {
-    uint16_t a = (uint16_t)SPI_PIO->instr_mem[spi_off + idx], b = (uint16_t)SPI_PIO->instr_mem[spi_off + idx + 1];
-    bool is_rise = a == 0x6001u && (b & 0xFFE0u) == 0x2000u, is_fall = (a & 0xFFE0u) == 0x2000u && b == 0x6001u;
-    if (!(is_rise || is_fall) || is_fall == fall) return;   /* the program changed, or already so */
-    /* the wait goes in first: for one instruction both slots wait (one bit not shifted out) rather
-       than both shift (one bit lost); a frame running through it in those few ns reads one bit wrong */
-    uint16_t w = is_rise ? b : a;
-    if (fall) { SPI_PIO->instr_mem[spi_off + idx] = w; SPI_PIO->instr_mem[spi_off + idx + 1] = 0x6001u; }
-    else { SPI_PIO->instr_mem[spi_off + idx + 1] = w; SPI_PIO->instr_mem[spi_off + idx] = 0x6001u; }
-}
-static void w5__patch(uint idx, uint8_t d) {
-    uint16_t v = (uint16_t)SPI_PIO->instr_mem[spi_off + idx];
-    if ((v & 0xE0FFu) != 0x4001u) return;            /* not `in pins, 1`: the program changed, leave it */
-    SPI_PIO->instr_mem[spi_off + idx] = (uint16_t)((v & ~0x1F00u) | ((uint16_t)d << 8));
-}
-void w5_set_miso(uint8_t delay, bool sync, bool fall) {
+static w5m_t w5m;                                    /* the program as loaded: instruction memory cannot be read */
+static void w5m_write(uint32_t idx, uint16_t v) { SPI_PIO->instr_mem[spi_off + idx] = v; }
+bool w5_set_miso(uint8_t delay, bool sync, bool fall) {
     if (delay > 15) delay = 15;
-    w5__patch(w5500_spi_offset_hdr + 2, delay);
-    w5__patch(w5500_spi_offset_bits + 3, delay);
-    if (sync) hw_clear_bits(&SPI_PIO->input_sync_bypass, 1u << PIN_DC_CTS_SENSE);
-    else hw_set_bits(&SPI_PIO->input_sync_bypass, 1u << PIN_DC_CTS_SENSE);
-    w5__swap(w5500_spi_wrap_target + 2, fall);
-    w5__swap(w5500_spi_offset_bits, fall);
+    if (!w5m_apply(&w5m, delay, fall, w5m_write)) return false;
+    /* MOSI with the clock: with only the clock past the synchronizer the two were out of step and the
+       Dreamcast's writes came in shifted (session 6: 192.168.98.2 as 192.84.98.2) */
+    const uint32_t by = 1u << PIN_DC_CTS_SENSE | 1u << PIN_RX;
+    if (sync) hw_clear_bits(&SPI_PIO->input_sync_bypass, by);
+    else hw_set_bits(&SPI_PIO->input_sync_bypass, by);
     w5_miso_delay = delay; w5_miso_sync = sync; w5_miso_fall = fall;
+    return true;
 }
 void w5_get_miso(uint8_t *delay, bool *sync, bool *fall) { *delay = w5_miso_delay; *sync = w5_miso_sync; *fall = w5_miso_fall; }
 enum { P_W5500, P_SD };
@@ -246,6 +235,10 @@ void w5500_spi_init(void) {
     w5_prog.instructions = w5_ins;
     sd_prog.instructions = sd_ins;
     spi_off = pio_add_program(SPI_PIO, &w5_prog);
+    _Static_assert(sizeof w5_ins <= sizeof w5m.cur, "w5m.cur holds the whole program");
+    memcpy(w5m.cur, w5_ins, sizeof w5_ins);
+    w5m.in1 = w5500_spi_offset_hdr + 2; w5m.in2 = w5500_spi_offset_bits + 3;
+    w5m.out1 = w5500_spi_wrap_target + 2; w5m.out2 = w5500_spi_offset_bits;
     pio_sm_config c = w5500_spi_program_get_default_config(spi_off);
     sm_config_set_in_pins(&c, PIN_RX);
     sm_config_set_out_pins(&c, PIN_TX, 1);
