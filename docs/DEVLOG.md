@@ -818,3 +818,20 @@ Also seen, not changed:
   rx_rd plus the length it wrote there) and could step over just the one.
 - scif.c's ring does not check for full, and its pause (CTS driven low) is hidden because the cable
   holds that line low too; through the 1k the cable could look for it.
+
+### 2026-12-22: serial above 500k: a bug in KallistiOS's receiver, and a second loss at 1562500
+From sessions 5-7: the box dropped none in the line test. At 520833 and 781250 now and then exactly one
+datagram is missing, the last (47); at 115200 and 230400 never. At 1562500 the last one and 9-12 more.
+- The last one: scif.c's rb_cnt-- in the reader is not protected from the rb_cnt++ in the interrupt
+  (dccheck.elf: load at 8c0435f4, store at 8c04360c). Bytes counted away stay in the ring until later
+  ones come: the end of the last frame never does. A model of that ring with the instruction count of
+  the binary gives the pattern (115200 none; from 520833 on 47 of 48, the last missing, depending on the
+  reader's pauses); with a safe count 48 of 48 at every rate. It hits every KallistiOS program that
+  reads serial by interrupt; dcload and official games have their own code.
+- The others at 1562500: not explained by it. The candidates are the port's 16-byte FIFO (77 us from the
+  trigger) while another interrupt runs, and the 1 KB ring (6.5 ms). The missing ones lean towards every
+  second datagram, as the 60 Hz screen interrupt would hit them, but that is weak (p about 0.06).
+- dccheck now has its own receiver (sr_irq): no shared count, 8 KB, overruns counted. "speed serial
+  <rate>" runs KallistiOS's (@1.5M) and then its own (@1.5Mf); it replaces the 1000 Hz run.
+Also run: all model tests under the address and undefined-behaviour checkers (no faults; two tests do not
+free their memory) and cppcheck over box, cable and dccheck (nothing real).

@@ -34,6 +34,11 @@ void *maple_dev_status(maple_device_t *d);
 typedef uint32_t irq_mask_t;
 irq_mask_t irq_disable(void);
 void irq_restore(irq_mask_t m);
+typedef uint32_t irq_t; typedef struct irq_context irq_context_t;
+int irq_set_handler(irq_t code, void (*h)(irq_t, irq_context_t *, void *), void *data);
+#define EXC_SCIF_ERI 0x0700
+#define EXC_SCIF_RXI 0x0720
+#define EXC_SCIF_BRI 0x0740
 typedef int file_t;
 #define O_DIR 0x1000
 file_t fs_open(const char *fn, int mode);
