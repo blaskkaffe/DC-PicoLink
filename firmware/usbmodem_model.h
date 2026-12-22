@@ -70,6 +70,18 @@ static inline bool usbm_data_byte(usbm_rx_t *r, uint8_t b) {
     return false;
 }
 
+/* what the Dreamcast sent in a call: the modem's own "\r\nNO CARRIER\r\n" is not from the Dreamcast (sessions
+   6 and 7 said "14 bytes from the Dreamcast": it was that line, and nothing had come) */
+#define USBM_NO_CARRIER_LEN 14u
+static inline uint32_t usbm_call_bytes(uint32_t raw, bool no_carrier) {
+    return no_carrier && raw >= USBM_NO_CARRIER_LEN ? raw - USBM_NO_CARRIER_LEN : raw;
+}
+/* The call after one that connected and brought no byte is answered without error correction (AT\N0),
+   once: KallistiOS's modem has none, and its first PPP bytes can land in the box's modem's search for it. Games
+   have it and keep it. `plain`: this call was already answered so. Calls the Dreamcast gave up at once
+   say nothing. */
+static inline bool usbm_plain_next(uint32_t bytes, uint32_t secs, bool plain) { return !plain && bytes == 0 && secs >= 10; }
+
 /* Dial tone (350 + 440 Hz) as 8-bit unsigned samples at 8000 Hz. The two tones repeat together
    every 800 samples, so one table of 800 is the whole tone. `sine` = sin(2*pi*k/800) * 32767.
    No sample is DLE, which would need doubling on the way to the modem. */

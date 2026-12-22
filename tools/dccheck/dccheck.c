@@ -27,6 +27,7 @@
 #include <dc/net/w5500_adapter.h>
 #include <dc/net/broadband_adapter.h>
 #include <dc/modem/modem.h>
+#include <dc/g2bus.h>
 #include <kos/net.h>
 #include <ppp/ppp.h>
 #include <fat/fs_fat.h>
@@ -1446,12 +1447,38 @@ static void *ppp_watchdog(void *a) {
     if (ppp_wd_armed) { ppp_wd_fired = true; _ppp_enter_phase(PPP_PHASE_DEAD); }
     return NULL;
 }
-/* ppp_modem_init with a chosen speed: KallistiOS's own always asks V.8 (up to 33600) */
-static int mdm_dial(const char *num, modem_speed_t sp, int *rate) {
+/* The modem's registers (dc/modem's MDP, 8 bits each): read by this program only, its set-up stays KallistiOS's. */
+#define MREG(x)   (0xA0600400u + (x) * 4u)
+#define MR(x)     g2_read_8(MREG(x))
+/* Dialling, one key at a time. KallistiOS's modem_dial (2026-10) switches the "buffer empty" interrupt on
+   BEFORE it writes the first key: the buffer is empty, so the interrupt writes the second key at once and the
+   first one goes over it (a key lost at the start of every number, seen in every KallistiOS program), and a
+   two-digit number never sends its second key ("length > 1" after the first was taken out). Here no
+   interrupt: a key is written when the modem says its buffer is empty. false = the modem did not take one. */
+static bool mdm_keys(const char *num) {
+    for (const char *c = num; *c; c++) {
+        if (*c < '0' || *c > '9') return false;
+        uint64_t t = ms();
+        while (!(MR(0x1E) & 0x08)) { if (ms() - t > 1000) return false; thd_sleep(1); }      /* TDBE */
+        g2_write_8(MREG(0x10), (uint8_t)(*c - '0'));
+        thd_sleep(2);                                  /* TDBE falls a little after the write */
+    }
+    return true;
+}
+/* what the Dreamcast's modem says about its transmitter: RTS, CTS, carrier, and room in its 128-byte send
+   buffer. "send buffer full" with nothing arriving at the box = the modem never sent; "room" = it did send */
+static void mdm_state(const char *tag, const char *when) {
+    uint8_t r8 = MR(0x08), rf = MR(0x0F), rd = MR(0x0D);
+    char nm[20]; snprintf(nm, sizeof nm, "mdm.%s%s", when, tag);
+    result(nm, 'I', "RTS %d CTS %d carrier %d async %d, send buffer %s, mode %02x", r8 & 1, (rf >> 5) & 1, (rf >> 7) & 1,
+           (r8 >> 7) & 1, (rd & 2) ? "has room" : "FULL", MR(0x12));
+}
+static int mdm_dial(const char *num, bool own, int *rate) {
     if (!modem_init()) return -1;
-    modem_set_mode(MODEM_MODE_REMOTE, sp);
+    modem_set_mode(MODEM_MODE_REMOTE, MODEM_SPEED_V8_AUTO);
     if (modem_wait_dialtone(5000)) { modem_shutdown(); return -2; }
-    if (!modem_dial(num)) { modem_shutdown(); return -3; }
+    thd_sleep(300);
+    if (!(own ? mdm_keys(num) : modem_dial(num) != 0)) { modem_shutdown(); return -3; }
     uint64_t t = ms();
     while (ms() - t < 60000 && modem_is_connecting()) thd_pass();
     if (!modem_is_connected()) { modem_shutdown(); return -4; }
@@ -1459,18 +1486,26 @@ static int mdm_dial(const char *num, modem_speed_t sp, int *rate) {
     return 0;
 }
 /* one call: dial, PPP over it (a watchdog ends a ppp_connect that never finishes), byte counts.
-   Session 7: at 33600 the Dreamcast's modem took 451 bytes and the box's got 14; the second call at
-   14400 (V.32bis) shows whether KallistiOS's modem carries data at all at a slower rate. */
-static bool mdm_call(const char *tag, modem_speed_t sp) {
+   Sessions 4-7: connected, the Dreamcast's modem took 451 bytes, the box's got none (the 14 it counted were
+   its own modem's NO CARRIER); the same calls worked on 2026-12-16. The Dreamcast's modem says "connected"
+   6-7 s before the box's: until then the box's modem still asks for error correction, which KallistiOS's
+   modem does not do, and PPP's first bytes (7E, the flag of the error correction's frames too) came in the
+   middle of it. quiet: nothing is sent for that long. */
+static bool mdm_call(const char *tag, bool own, int quiet_s) {
     char nm[20];
     ppp_init();
     int rate = 0; uint64_t t0 = ms();
-    int e = mdm_dial("1111111", sp, &rate);             /* 7 digits, as games: the box logs what it heard */
+    int e = mdm_dial("1234567", own, &rate);            /* seven different keys: the box logs which ones it heard */
     snprintf(nm, sizeof nm, "modem.dial%s", tag);
-    if (e == 0) result(nm, 'P', "connected at %d bps after %lu ms", rate, (unsigned long)(ms() - t0));
+    if (e == 0) result(nm, 'P', "connected at %d bps after %lu ms (%s dialling)", rate, (unsigned long)(ms() - t0), own ? "own" : "KallistiOS's");
     else result(nm, 'F', "no connection (%s) after %lu ms", e == -2 ? "no dial tone" : e == -3 ? "dial failed" : e == -4 ? "no carrier in 60 s" : "modem init",
                 (unsigned long)(ms() - t0));
     if (e != 0) { ppp_shutdown(); return false; }
+    mdm_state(tag, "up");
+    if (quiet_s) {
+        show(C_DIM, "modem: quiet for %d s (the box's modem finishes its set-up)...", quiet_s);
+        for (int i = 0; i < quiet_s * 10 && modem_is_connected(); i++) thd_sleep(100);
+    }
     memset(&mio, 0, sizeof mio);
     ppp_set_device(&mio_dev);
     ppp_set_login("dream", "cast");
@@ -1484,6 +1519,7 @@ static bool mdm_call(const char *tag, modem_speed_t sp) {
     snprintf(nm, sizeof nm, "ppp.connect%s", tag);
     result(nm, c == 0 ? 'P' : 'F', "%s after %lu ms%s", c == 0 ? "up" : "failed", (unsigned long)(ms() - t0),
            ppp_wd_fired ? " (no answer in 45 s)" : "");
+    mdm_state(tag, "ppp");
     snprintf(nm, sizeof nm, "modem.data%s", tag);
     result(nm, c == 0 ? 'I' : 'F', "sent %lu bytes, got %lu, %lu stalls of 1 s; carrier %s",
            (unsigned long)mio.tx, (unsigned long)mio.rx, (unsigned long)mio.stalls, modem_is_connected() ? "on" : "lost");
@@ -1501,11 +1537,12 @@ static bool path_modem(void) {
     ser_bps = 33600;
     show(C_DIM, "modem: dialling the box's USB modem...");
     if (!modem_init()) { result("modem", 'S', "no modem in this Dreamcast"); return false; }
-    if (mdm_call("", MODEM_SPEED_V8_AUTO)) return true;
-    show(C_DIM, "modem: again at 14400 (V.32bis)...");
+    if (mdm_call("", true, 10)) return true;
+    /* the box answers the call after one that brought nothing without error correction; dialled and started as
+       every KallistiOS program does, so this one says whether those work now */
+    show(C_DIM, "modem: again, as KallistiOS programs do...");
     thd_sleep(8000);                               /* the box hangs up and gives a dial tone again */
-    ser_bps = 14400;
-    return mdm_call("@14k", MODEM_SPEED_V32BIS_14400);
+    return mdm_call("@kos", false, 0);
 }
 /* KallistiOS keeps net_default_dev after the device behind it is gone (ppp_shutdown unregisters the PPP
    interface but leaves it the default), and net_dev_init only picks one when there is none: a W5500 or
