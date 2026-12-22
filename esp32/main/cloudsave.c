@@ -855,6 +855,23 @@ static size_t jstr(char *o, size_t cap, const char *s) {
     return k;
 }
 
+/* the page's web task only: counted every 10 s, not while the Dreamcast reads the virtual card (it waits for the same lock) */
+bool vstore_usage(int *vmu, unsigned long *free_kb) {
+    static int64_t t; static int nv; static uint32_t kb; static bool have;
+    if (!mounted) return false;
+    int64_t now = esp_timer_get_time();
+    if ((!have || now - t > 10000000) && !vcard_in_use() && xSemaphoreTake(lk, 0) == pdTRUE) {
+        t = now; nv = 0;
+        for (uint32_t i = 0; i < st->ns; i++)
+            if (st->sv[i].key[0] != '@' && !strchr(st->sv[i].key, '~') && ss_newest(st, st->sv[i].key, NULL) == st->sv[i].ver) nv++;
+        uint32_t live = ss_live_bytes(st), cap = ss_capacity(st);
+        kb = cap > live ? (cap - live) >> 10 : 0; have = true;
+        xSemaphoreGive(lk);
+    }
+    *vmu = nv; *free_kb = kb;
+    return have;
+}
+
 /* the home card: "flash" 0 not used, 1 it keeps files (the virtual SD card, VMU saves), 3 it does not work; "cloud" 0 off,
    1 on, 2 comparing or copying, 3 a problem ("err"); "way" 1 a save goes up now, 2 down (kept 3 s: the page asks once a
    second). The cloud gets what is in the flash, never what is on a card in the slot. */

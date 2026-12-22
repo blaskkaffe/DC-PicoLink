@@ -185,6 +185,7 @@ static char *tp_cache; static size_t tp_cache_n;   /* GitHub's plan as last fetc
                                                  (dccheck then missed the armed run, 2026-12-17) */
 static bool tp_armed;
 static char tp_state[120] = "no automatic run yet";
+bool testplan_running(void) { return !strncmp(tp_state, "running", 7); }
 void testplan_done(const char *result) {
     snprintf(tp_state, sizeof tp_state, "done: %s. Download the session log (or Copy log) for the results", result);
     say_line("automatic test run: done (%s); the session log has every report", result);

@@ -64,6 +64,12 @@ bool vstore_block(uint64_t h, uint8_t *out512);
 /* vcard.c: the virtual SD card for openMenu's Serial VMU */
 void vcard_start(void);
 bool vcard_up(void);
+void vcard_info(int *slots, char *title, size_t cap, int *slot);   /* its Serial VMU images; the game that runs ("" none) */
+bool dc_is_off(void);                                   /* link.c: the cable says the Dreamcast is off */
+void sdfs_start(void);                                  /* sdfs.c: looks at the card in the slot now and then */
+size_t sdfs_info_json(char *out, size_t cap);           /* its saves, its free space; the game that runs */
+bool testplan_running(void);                            /* dcprog.c */
+bool vstore_usage(int *vmu, unsigned long *free_kb);    /* cloudsave.c: VMU saves backed up, room in the flash store */
 bool sdfs_using(void);                                  /* sdfs.c: this board reads or holds the card in the slot now */
 size_t store_info_json(char *out, size_t cap);          /* cloudsave.c: for the home card: flash, cloud, who uses the card */
 void vcard_register(void *httpd_handle);

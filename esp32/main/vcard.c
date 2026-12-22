@@ -20,6 +20,7 @@
 #include "esp_http_server.h"
 #include "esp_timer.h"
 #include "nvs.h"
+#include "playing_model.h"
 #include "app.h"
 #include "link_model.h"
 #define VC_ALLOC(n)  ext_alloc(n)
@@ -53,7 +54,32 @@ static char (*fpath)[VC_PATH];
 static int nfile;
 static int hash_of = -1; static uint64_t *hh; static uint32_t nhh;   /* the block list of the file read last */
 
+static bool p_read(void *c, uint32_t id, uint32_t off, uint8_t *b, uint32_t n);
 bool vcard_up(void) { return up; }
+
+/* what is on it, for the page: looked at every 5 s by the card's own task (its files are in flash) */
+static play_t play; static char play_t1[48]; static int slots;
+static void look(void) {                                  /* under vlk */
+    int k = 0;
+    for (int i = 1; i < v->nnode; i++) if (!v->node[i].dir && v->node[i].kept) {
+        char p[VC_PATH]; vc__path(v, i, p, sizeof p);
+        char *s = strrchr(p, '/');
+        if (s && play_is_slot(s + 1)) k++;
+    }
+    slots = k;
+    if (dc_is_off()) { play_off(&play, n_written); play_t1[0] = 0; return; }
+    uint8_t b[512]; int l = vc__node_by_path(v, "OPENMENU/LASTDISC.TXT");
+    size_t n = l > 0 && v->node[l].kept && v->node[l].size <= 32 && p_read(NULL, v->node[l].id, 0, b, 512) ? v->node[l].size : 0;
+    if (!play_file(&play, (const char *)b, n, n_written)) { play_t1[0] = 0; return; }
+    char tp[VC_PATH], t[48] = ""; snprintf(tp, sizeof tp, "OPENMENU/SAVES/%s/TITLE.TXT", play.serial);
+    l = vc__node_by_path(v, tp);
+    if (l > 0 && v->node[l].kept && p_read(NULL, v->node[l].id, 0, b, 512)) play_title(t, sizeof t, (const char *)b, v->node[l].size < 512 ? v->node[l].size : 512);
+    strlcpy(play_t1, t[0] ? t : play.serial, sizeof play_t1);
+}
+void vcard_info(int *k, char *title, size_t cap, int *slot) {
+    *k = up ? slots : 0; *slot = play.slot;
+    strlcpy(title, up ? play_t1 : "", cap);
+}
 bool vcard_in_use(void) { return up && last_use_us && esp_timer_get_time() - last_use_us < 5000000; }
 
 /* files from the cloud the card does not show yet: a mounted card must not change, so they are put in when
@@ -155,7 +181,7 @@ static void vcard_task(void *arg) {
     (void)arg;
     static uint8_t *b;
     if (!b) b = ext_alloc(600);
-    int64_t t_offer = 0;
+    int64_t t_offer = 0, t_look = 0;
 again:
     while (on && b) {
         if (!up) {
@@ -177,6 +203,7 @@ again:
             if (r == 'w') { n_written++; last_write_us = last_use_us; }
             else if (r == 'r') n_read++;
         } else if (v->writes_since_commit && !dc_session_busy() && esp_timer_get_time() - last_use_us > COMMIT_IDLE_US) commit();
+        else if (now - t_look > 5000000 && now - last_use_us > 1000000) { t_look = now; look(); }   /* never while the Dreamcast reads */
         xSemaphoreGive(vlk);
     }
     offer(false);
