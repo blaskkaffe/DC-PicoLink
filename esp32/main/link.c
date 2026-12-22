@@ -277,7 +277,7 @@ static void deliver(const link_rx_t *r) {
         eth_from_dc(r->payload, r->n);        /* E-4: second network interface */
         break;
     case LINK_CH_SD:                          /* the slot card for the web page (sdfs.c) */
-        sdfs_from_cable(r->payload, r->n);
+        if (!vcard_from_cable(r->payload, r->n)) sdfs_from_cable(r->payload, r->n);
         break;
     case LINK_CH_FW:                          /* the cable's answers during its update (cablefw.c) */
         cablefw_from_cable(r->payload, r->n);

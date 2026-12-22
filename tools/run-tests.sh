@@ -66,7 +66,11 @@ if [ -n "${IDF_PATH:-}" ] && [ -f "$IDF_PATH/components/fatfs/src/ff.c" ]; then
     sed -e 's|#include "freertos/FreeRTOS.h"||; s|#include "freertos/semphr.h"||; s|#define FF_FS_REENTRANT\t1|#define FF_FS_REENTRANT\t0|' "$fs/ffconf.h" > "$ff/ffconf.h"
     if gcc -O1 -Wall -I. -I"$ff" -Itests/sdlink_stub tests/test_sdlink.c "$ff/ff.c" "$ff/ffunicode.c" -o "$out/test_sdlink" 2> "$out/sdlink.cc" && "$out/test_sdlink" > "$out/sdlink.log"; then
         echo "PASS test_sdlink: $(tail -1 "$out/sdlink.log")"; else echo "FAIL test_sdlink"; cat "$out/sdlink.cc"; tail "$out/sdlink.log"; fail=1; fi
-else echo "SKIP test_sdlink (set IDF_PATH for ESP-IDF's FatFs)"; fi
+    for t in vcard vcardlink; do        # the virtual SD card: the made-up FAT, then the whole way over the link
+        if gcc -O1 -Wall -Wno-format-truncation -I. -I"$ff" -Itests/sdlink_stub tests/test_$t.c "$ff/ff.c" "$ff/ffunicode.c" -o "$out/test_$t" 2> "$out/$t.cc" && "$out/test_$t" > "$out/$t.log"; then
+            echo "PASS test_$t: $(tail -1 "$out/$t.log")"; else echo "FAIL test_$t"; cat "$out/$t.cc"; tail "$out/$t.log"; fail=1; fi
+    done
+else echo "SKIP test_sdlink, test_vcard, test_vcardlink (set IDF_PATH for ESP-IDF's FatFs)"; fi
 # the ESP32's Dreamcast network (dc_eth.c) on ESP-IDF's own lwIP, NAPT and DHCP server: needs IDF_PATH
 if [ -n "${IDF_PATH:-}" ] && [ -f "$IDF_PATH/components/lwip/apps/dhcpserver/dhcpserver.c" ]; then
     if "$here/../esp32/tests/run-dcside-test.sh" > "$out/dcside.log" 2>&1; then echo "PASS dcside network: $(tail -1 "$out/dcside.log")"; else echo "FAIL dcside network"; tail -20 "$out/dcside.log"; fail=1; fi

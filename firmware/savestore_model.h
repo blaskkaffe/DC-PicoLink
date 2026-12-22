@@ -606,6 +606,20 @@ static inline int ss_get(ss_t *s, const char *key, uint32_t ver, uint8_t *buf, u
     return SS_OK;
 }
 
+/* a save's newest version block by block (the virtual SD card): its block hashes first, then any block of them */
+static inline int ss_hashes(ss_t *s, const char *key, uint64_t *hh, uint32_t *nblk) {
+    uint32_t i;
+    if (!ss_newest(s, key, &i)) return SS_ERR_NONE;
+    ss_save_t v = s->sv[i];
+    const uint8_t *m; uint16_t ml;
+    const uint8_t *hs = ss__save_hashes(s, &v, &m, &ml);
+    if (!hs) return SS_ERR_IO;
+    for (uint32_t k = 0; k < v.nblk; k++) hh[k] = ss__r64(hs + 8 * k);
+    *nblk = v.nblk;
+    return SS_OK;
+}
+static inline bool ss_block(ss_t *s, uint64_t h, uint8_t *out) { ss_blk_t *b = ss__find_blk(s, h); return b && ss__load_blk(s, b, out); }
+
 /* delete all versions of a key */
 static inline int ss_delete(ss_t *s, const char *key) {
     uint32_t newest = ss_newest(s, key, NULL);

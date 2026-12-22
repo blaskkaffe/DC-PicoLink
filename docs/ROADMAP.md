@@ -36,8 +36,12 @@
   by default): VMU saves in the ESP32's free 896 KB of flash, compressed and deduplicated
   (`savestore_model.h`), copied to WebDAV or Google Drive (`cloudsync_model.h`, `cloudsave.c`).
   Saves get in from the page (.DCI, .VMS + .VMI) for now.
-* Next: real numbers with real saves (compression, how many fit); openMenu's serial VMU backups
-  into the store (openMenu on hold); restore before a game starts; Dropbox; encryption by passphrase.
+* **Virtual SD card** (`vcard_model.h`, `vcardlink_model.h`, `esp32/main/vcard.c`; host-tested, not on hardware yet):
+  with no card in the slot, the Dreamcast sees a 64 MB card in the box with openMenu's folder on it, so openMenu's
+  Serial VMU (restore before a game, backup at the next start, five slots) works unchanged. The files are in the
+  same flash store, with their last five versions.
+* Next: the virtual card's files in the cloud too; real numbers with real saves (compression, how many fit);
+  Dropbox; encryption by passphrase.
 
 ## 2. SD card on a physical slot
 

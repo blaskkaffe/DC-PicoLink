@@ -533,6 +533,7 @@ void app_main(void) {
     dclan_start();
     portfwd_start();
     cloudsave_start();              /* before the page: its handlers use the store's lock */
+    vcard_start();
     web_start();
     tracelog_start();
     update_init();

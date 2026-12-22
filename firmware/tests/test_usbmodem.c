@@ -81,6 +81,9 @@ int main(void) {
        the box) ends its stream on DLE ETX; the line end after it ends any half-typed command */
     { const char w[] = USBM_WAKE;
       CHECK(sizeof w - 1 == 6 && w[0] == USBM_DLE && w[1] == 0x03 && w[2] == USBM_DLE && w[3] == '!' && w[4] == '\r' && w[5] == '\n'); }
+    /* a call that brought nothing: its NO CARRIER is not data; the next call goes without error correction, once */
+    CHECK(usbm_call_bytes(14, true) == 0 && usbm_call_bytes(14, false) == 14 && usbm_call_bytes(0, true) == 0 && usbm_call_bytes(465, true) == 451);
+    CHECK(usbm_plain_next(0, 27, false) && !usbm_plain_next(0, 27, true) && !usbm_plain_next(45, 27, false) && !usbm_plain_next(0, 3, false));
     printf(fails ? "usbmodem: %d FAILED\n" : "usbmodem: all ok\n", fails);
     return fails != 0;
 }

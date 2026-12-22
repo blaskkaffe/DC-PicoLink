@@ -65,6 +65,9 @@ static StreamBufferHandle_t nlq;             /* modem -> netlink.c */
 static volatile bool carrier;                /* the two modems are connected */
 static volatile bool dcd_seen, dcd;          /* the modem reports DCD (serial state) */
 static uint32_t stream_drop;
+static volatile uint32_t call_in;            /* bytes after CONNECT in this call (from data_cb) */
+static volatile bool call_nc;                /* ... and NO CARRIER was the end of them */
+static bool plain_next;                      /* answer the next call without error correction (usbm_plain_next) */
 static char capbuf[400];                     /* the modem's raw answer to a query (AT+VSM=?, AT+GMM ...) */
 static volatile size_t caplen;
 static volatile bool capturing;
@@ -105,7 +108,8 @@ static bool data_cb(const uint8_t *d, size_t n, void *arg) {
     } else if (phase == PH_DATA && i < n) {
         bool over = false;
         for (size_t k = i; k < n; k++) over |= usbm_data_byte(&rx, d[k]);
-        if (over) carrier = false;
+        call_in += (uint32_t)(n - i);
+        if (over) { carrier = false; call_nc = true; }
         if (to_stream) { size_t w = xStreamBufferSend(nlq, d + i, n - i, 0); stream_drop += (uint32_t)(n - i - w); }
         else if (via_dcnet) dcnet_from_dc(d + i, n - i);
         else ppp_modem_bytes(d + i, n - i);
@@ -374,6 +378,11 @@ static void one_call(void) {
     while (!via_dcnet && !capcom && now_ms() - heard < 8000) pause_ms(50);   /* DreamPi waits 8 s for PPP only */
 
     state = "answering";
+    bool plain = plain_next && !via_dcnet && cmd("AT\\N0", USBM_OK, 2000);
+    plain_next = false;
+    if (plain) say("USB modem: the last call brought no data; answering this one without error correction");
+    if (gone) return;
+    call_in = 0; call_nc = false;
     to_data = true;
     int64_t t_ata = now_ms();
     if (!cmd("ATA", USBM_CONNECT, 60000)) {
@@ -398,7 +407,7 @@ static void one_call(void) {
     }
     state = "in a call";
     int64_t t0 = now_ms();
-    uint32_t in0 = cnt.bytes_in, out0 = cnt.bytes_out;
+    uint32_t out0 = cnt.bytes_out;
     for (;;) {
         ev_t e;
         if (!wait_ev(&e, 500)) {
@@ -409,11 +418,13 @@ static void one_call(void) {
         if (e.what == EV_CALL_OVER) { if (!via_dcnet) say("USB modem: the Dreamcast ended the call"); break; }
         if (e.what == EV_RESP && e.val == USBM_NO_CARRIER) { say("USB modem: the line dropped (NO CARRIER)"); break; }
     }
+    uint32_t got = usbm_call_bytes(call_in, call_nc);
+    int secs = (int)((now_ms() - t0) / 1000);
     if (via_dcnet) { dcnet_hangup(); while (dcnet_active()) pause_ms(50); via_dcnet = false; }
-    else ppp_modem_call_end();
+    else { ppp_modem_call_end(); plain_next = usbm_plain_next(got, (uint32_t)secs, plain); }
     state = "hanging up";
-    say("USB modem: the call lasted %d s, %lu bytes from the Dreamcast, %lu to it", (int)((now_ms() - t0) / 1000),
-        (unsigned long)(cnt.bytes_in - in0), (unsigned long)(cnt.bytes_out - out0));
+    say("USB modem: the call lasted %d s, %lu bytes from the Dreamcast, %lu to it", secs,
+        (unsigned long)got, (unsigned long)(cnt.bytes_out - out0));
     if (!gone) { hang_up(); call_report(); }
 }
 

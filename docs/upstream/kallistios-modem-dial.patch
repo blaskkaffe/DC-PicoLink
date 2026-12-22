@@ -1,0 +1,31 @@
+diff --git a/kernel/arch/dreamcast/hardware/modem/mdata.c b/kernel/arch/dreamcast/hardware/modem/mdata.c
+index fb6335e..75aec6b 100644
+--- a/kernel/arch/dreamcast/hardware/modem/mdata.c
++++ b/kernel/arch/dreamcast/hardware/modem/mdata.c
+@@ -373,17 +373,21 @@ int modem_dial(const char *digits) {
+         modemDataUnlockFlag(&txBufferLockFlag);
+ 
+         if(primeBuffer) {
++            /* Send the first byte to the MDP. This has to come before the
++               interrupt is enabled: the MDP's buffer is empty, so the
++               interrupt fires at once and would write the second digit, which
++               this write would then replace. */
++            modemWrite(REGLOC(0x10), w);
++
+             /* If there's any data left in the local transmission buffer, set the
+                dialing flag and interrupts so the rest of the data is sent to the
+-               MDP's transmission buffer when an interrupt occurs */
+-            if(length > 1) {
++               MDP's transmission buffer when an interrupt occurs. The first
++               digit is already out of the buffer: one left is enough. */
++            if(length > 0) {
+                 modemCfg.flags |= MODEM_CFG_FLAG_DIALING;
+                 modemInternalSetupDialingInts(0);
+             }
+ 
+-            /* Send the first byte to the MDP */
+-            modemWrite(REGLOC(0x10), w);
+-
+             result = 1;
+         }
+     }

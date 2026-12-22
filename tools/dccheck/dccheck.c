@@ -27,6 +27,7 @@
 #include <dc/net/w5500_adapter.h>
 #include <dc/net/broadband_adapter.h>
 #include <dc/modem/modem.h>
+#include <dc/g2bus.h>
 #include <kos/net.h>
 #include <ppp/ppp.h>
 #include <fat/fs_fat.h>
@@ -525,10 +526,13 @@ static int udp_ask(struct in_addr to, int port, const void *q, size_t qn, uint8_
 static const char *path_name = "?";
 /* the speed tests' names carry the way or the serial rate when one report has several ("speed.down@1.5M") */
 static char stag[8];
-static const char *stag_sfx = "";                  /* "h": the run with the scheduler at 1000 Hz */
+static const char *stag_sfx = "";                  /* "f": the run with dccheck's own serial receiver */
 static int sp_rate;                                /* the plan's "speed serial <rate>": only that rate */
 /* what the Dreamcast's serial port took in (the counted device, sio_rx) */
 static struct { uint32_t bytes, good, bad, full, paused, maxcall; uint16_t fcs; uint32_t n; bool esc; } sio;
+/* dccheck's own receiver (sr_irq): used by the next serial call, and what it counted */
+static bool sio_own;
+static volatile struct { uint32_t orun, ferr, full, top, fifo; } sr;
 static const char *nm(const char *base) {
     static char b[4][24]; static int i;
     i = (i + 1) & 3;
@@ -932,6 +936,13 @@ static void speed_checks(void) {
            ub, us, un, ib, isz);
     if (!strcmp(path_name, "serial") || !strcmp(path_name, "speed")) {
         if (!ser_bps) return;
+        if (sio_own) {
+            result(nm("ser.dcrx"), sio.bad || sr.orun || sr.full ? 'F' : 'P', "own rx: %lu ok, %lu bad; %lu overruns, ring full %lu, top %lu B",
+                   (unsigned long)sio.good, (unsigned long)sio.bad, (unsigned long)sr.orun, (unsigned long)sr.full, (unsigned long)sr.top);
+            rep_log(&rep, "own serial receiver%s: %lu bytes; the port's FIFO held up to %lu of 16 when the interrupt came; %lu framing/break errors",
+                    stag, (unsigned long)sio.bytes, (unsigned long)sr.fifo, (unsigned long)sr.ferr);
+            return;
+        }
         result(nm("ser.dcrx"), sio.bad || sio.full || sio.paused ? 'F' : 'P', "%lu frames ok, %lu bad FCS; ring full %lu, paused %lu, top %lu B",
                (unsigned long)sio.good, (unsigned long)sio.bad, (unsigned long)sio.full, (unsigned long)sio.paused, (unsigned long)sio.maxcall);
         rep_log(&rep, "serial into the Dreamcast%s: %lu bytes; scheduler %u Hz", stag, (unsigned long)sio.bytes, (unsigned)thd_get_hz());
@@ -1216,6 +1227,47 @@ static void sio_byte(uint8_t c) {
     for (int k = 0; k < 8; k++) f = (f & 1) ? (uint16_t)((f >> 1) ^ 0x8408) : (uint16_t)(f >> 1);
     sio.fcs = f; sio.n++;
 }
+/* dccheck's own receiver (sio_own), to tell KallistiOS's driver from the line. KallistiOS's scif.c counts
+   its ring with rb_cnt++ in the interrupt and an unprotected rb_cnt-- in the reader (in dccheck's own
+   binary a dozen instructions lie between the load and the store): an interrupt in between makes the
+   bytes it added disappear from the count, and they stay in the ring until later ones push them out.
+   That is the line test's last datagram, alone missing at 520833 and 781250 (sessions 5, 6), never at
+   115200 (2026-12-22). Here the interrupt owns the head and the reader the tail, nothing is shared;
+   8 KB, 52 ms at 1562500. The port's own 16-byte FIFO lasts 77 us from its 4-byte trigger at 1562500:
+   an interrupt kept waiting longer loses bytes in the hardware, counted here. */
+#define SR_N 8192u
+static uint8_t sr_buf[SR_N]; static volatile uint32_t sr_head, sr_tail;
+static void sr_irq(irq_t code, irq_context_t *cx, void *d) {
+    (void)code; (void)cx; (void)d;
+    volatile uint8_t *rdr = (volatile uint8_t *)0xFFE80014;
+    volatile uint16_t *fsr = (volatile uint16_t *)0xFFE80010, *fdr = (volatile uint16_t *)0xFFE8001C, *lsr = (volatile uint16_t *)0xFFE80024;
+    uint32_t h = sr_head, lv = *fdr & 0x1F;
+    if (lv > sr.fifo) sr.fifo = lv;
+    while (*fdr & 0x1F) {
+        uint8_t c = *rdr;
+        if (h - sr_tail < SR_N) sr_buf[h++ % SR_N] = c; else sr.full++;
+    }
+    sr_head = h;
+    if (h - sr_tail > sr.top) sr.top = h - sr_tail;
+    if (*lsr & 1) { sr.orun++; *lsr = 0; }          /* overrun: the port stops receiving until this is cleared */
+    if (*fsr & 0x9C) sr.ferr++;
+    *fsr &= (uint16_t)~0x9F;                       /* ER BRK FER PER RDF DR: read as 1, then written 0 */
+}
+static void sr_start(void) {                       /* after ppp_scif_init: port set up, KallistiOS's handlers hooked */
+    irq_mask_t m = irq_disable();
+    sr_head = sr_tail = 0; sr.orun = sr.ferr = sr.full = sr.top = sr.fifo = 0;
+    irq_set_handler(EXC_SCIF_ERI, sr_irq, NULL);
+    irq_set_handler(EXC_SCIF_BRI, sr_irq, NULL);
+    irq_set_handler(EXC_SCIF_RXI, sr_irq, NULL);
+    irq_restore(m);
+}
+static int sr_read(void) {
+    uint32_t t = sr_tail;
+    if (t == sr_head) return -1;
+    uint8_t c = sr_buf[t % SR_N];
+    sr_tail = t + 1;
+    return c;
+}
 static int sio_init(ppp_device_t *self) { (void)self; return 0; }
 static int sio_shutdown(ppp_device_t *self) { (void)self; return scif_shutdown(); }
 static int sio_tx(ppp_device_t *self, const uint8_t *data, size_t len, uint32_t flags) {
@@ -1229,7 +1281,7 @@ static const uint8_t *sio_rx(ppp_device_t *self, ssize_t *out_len) {
     (void)self;
     if (*(volatile uint16_t *)0xFFE80020 & 0x20) sio.paused++;
     ssize_t cnt = 0; int rc;
-    while (cnt < 1024 && (rc = scif_read()) != -1) rb[cnt++] = (uint8_t)rc;
+    while (cnt < 1024 && (rc = sio_own ? sr_read() : scif_read()) != -1) rb[cnt++] = (uint8_t)rc;
     *out_len = cnt;
     if (!cnt) return NULL;
     sio.bytes += (uint32_t)cnt;
@@ -1252,6 +1304,7 @@ static bool ser_call(int rate) {
     if (ppp_scif_init(rate) < 0) { result(tn, 'F', "%d baud: ppp_scif_init failed", rate); return false; }
     memset(&sio, 0, sizeof sio); sio.fcs = 0xFFFF;
     ppp_set_device(&sio_dev);                      /* the same device, counted */
+    if (sio_own) sr_start();
     ppp_set_login("dream", "cast");
     uint64_t t1 = ms();
     int c = ppp_connect();
@@ -1313,16 +1366,15 @@ static void speed_run(unsigned what) {
             path_name = "serial";
             bool last = what == SP_SER, isup = false;
             if (sp_rate) {
-                /* the plan's "speed serial <rate>": that rate only, as KallistiOS runs (100 Hz), then
-                   again with the scheduler at 1000 Hz: a loss that goes away there is KallistiOS's ring
-                   overflowing between two runs of its PPP thread, not the line */
+                /* the plan's "speed serial <rate>": that rate only, with KallistiOS's receiver as it is,
+                   then with dccheck's own (sr_irq): what is lost only in the first is KallistiOS's
+                   driver; overruns in the second are interrupts kept waiting on the Dreamcast; lost in
+                   both without overruns is the line or the cable */
                 int one[1] = { sp_rate };
                 ser_speed_ladder(one, 1, false, &isup);
-                thd_set_hz(1000);
-                stag_sfx = "h";
+                sio_own = true; stag_sfx = "f";
                 ser_speed_ladder(one, 1, last, &isup);
-                stag_sfx = "";
-                thd_set_hz(100);
+                sio_own = false; stag_sfx = "";
             } else {
                 int best = ser_speed_ladder(rates, 5, last, &isup);
                 ser_speed_summary(best, 1562500);
@@ -1395,12 +1447,38 @@ static void *ppp_watchdog(void *a) {
     if (ppp_wd_armed) { ppp_wd_fired = true; _ppp_enter_phase(PPP_PHASE_DEAD); }
     return NULL;
 }
-/* ppp_modem_init with a chosen speed: KallistiOS's own always asks V.8 (up to 33600) */
-static int mdm_dial(const char *num, modem_speed_t sp, int *rate) {
+/* The modem's registers (dc/modem's MDP, 8 bits each): read by this program only, its set-up stays KallistiOS's. */
+#define MREG(x)   (0xA0600400u + (x) * 4u)
+#define MR(x)     g2_read_8(MREG(x))
+/* Dialling, one key at a time. KallistiOS's modem_dial (2026-10) switches the "buffer empty" interrupt on
+   BEFORE it writes the first key: the buffer is empty, so the interrupt writes the second key at once and the
+   first one goes over it (a key lost at the start of every number, seen in every KallistiOS program), and a
+   two-digit number never sends its second key ("length > 1" after the first was taken out). Here no
+   interrupt: a key is written when the modem says its buffer is empty. false = the modem did not take one. */
+static bool mdm_keys(const char *num) {
+    for (const char *c = num; *c; c++) {
+        if (*c < '0' || *c > '9') return false;
+        uint64_t t = ms();
+        while (!(MR(0x1E) & 0x08)) { if (ms() - t > 1000) return false; thd_sleep(1); }      /* TDBE */
+        g2_write_8(MREG(0x10), (uint8_t)(*c - '0'));
+        thd_sleep(2);                                  /* TDBE falls a little after the write */
+    }
+    return true;
+}
+/* what the Dreamcast's modem says about its transmitter: RTS, CTS, carrier, and room in its 128-byte send
+   buffer. "send buffer full" with nothing arriving at the box = the modem never sent; "room" = it did send */
+static void mdm_state(const char *tag, const char *when) {
+    uint8_t r8 = MR(0x08), rf = MR(0x0F), rd = MR(0x0D);
+    char nm[20]; snprintf(nm, sizeof nm, "mdm.%s%s", when, tag);
+    result(nm, 'I', "RTS %d CTS %d carrier %d async %d, send buffer %s, mode %02x", r8 & 1, (rf >> 5) & 1, (rf >> 7) & 1,
+           (r8 >> 7) & 1, (rd & 2) ? "has room" : "FULL", MR(0x12));
+}
+static int mdm_dial(const char *num, bool own, int *rate) {
     if (!modem_init()) return -1;
-    modem_set_mode(MODEM_MODE_REMOTE, sp);
+    modem_set_mode(MODEM_MODE_REMOTE, MODEM_SPEED_V8_AUTO);
     if (modem_wait_dialtone(5000)) { modem_shutdown(); return -2; }
-    if (!modem_dial(num)) { modem_shutdown(); return -3; }
+    thd_sleep(300);
+    if (!(own ? mdm_keys(num) : modem_dial(num) != 0)) { modem_shutdown(); return -3; }
     uint64_t t = ms();
     while (ms() - t < 60000 && modem_is_connecting()) thd_pass();
     if (!modem_is_connected()) { modem_shutdown(); return -4; }
@@ -1408,18 +1486,26 @@ static int mdm_dial(const char *num, modem_speed_t sp, int *rate) {
     return 0;
 }
 /* one call: dial, PPP over it (a watchdog ends a ppp_connect that never finishes), byte counts.
-   Session 7: at 33600 the Dreamcast's modem took 451 bytes and the box's got 14; the second call at
-   14400 (V.32bis) shows whether KallistiOS's modem carries data at all at a slower rate. */
-static bool mdm_call(const char *tag, modem_speed_t sp) {
+   Sessions 4-7: connected, the Dreamcast's modem took 451 bytes, the box's got none (the 14 it counted were
+   its own modem's NO CARRIER); the same calls worked on 2026-12-16. The Dreamcast's modem says "connected"
+   6-7 s before the box's: until then the box's modem still asks for error correction, which KallistiOS's
+   modem does not do, and PPP's first bytes (7E, the flag of the error correction's frames too) came in the
+   middle of it. quiet: nothing is sent for that long. */
+static bool mdm_call(const char *tag, bool own, int quiet_s) {
     char nm[20];
     ppp_init();
     int rate = 0; uint64_t t0 = ms();
-    int e = mdm_dial("1111111", sp, &rate);             /* 7 digits, as games: the box logs what it heard */
+    int e = mdm_dial("1234567", own, &rate);            /* seven different keys: the box logs which ones it heard */
     snprintf(nm, sizeof nm, "modem.dial%s", tag);
-    if (e == 0) result(nm, 'P', "connected at %d bps after %lu ms", rate, (unsigned long)(ms() - t0));
+    if (e == 0) result(nm, 'P', "connected at %d bps after %lu ms (%s dialling)", rate, (unsigned long)(ms() - t0), own ? "own" : "KallistiOS's");
     else result(nm, 'F', "no connection (%s) after %lu ms", e == -2 ? "no dial tone" : e == -3 ? "dial failed" : e == -4 ? "no carrier in 60 s" : "modem init",
                 (unsigned long)(ms() - t0));
     if (e != 0) { ppp_shutdown(); return false; }
+    mdm_state(tag, "up");
+    if (quiet_s) {
+        show(C_DIM, "modem: quiet for %d s (the box's modem finishes its set-up)...", quiet_s);
+        for (int i = 0; i < quiet_s * 10 && modem_is_connected(); i++) thd_sleep(100);
+    }
     memset(&mio, 0, sizeof mio);
     ppp_set_device(&mio_dev);
     ppp_set_login("dream", "cast");
@@ -1433,6 +1519,7 @@ static bool mdm_call(const char *tag, modem_speed_t sp) {
     snprintf(nm, sizeof nm, "ppp.connect%s", tag);
     result(nm, c == 0 ? 'P' : 'F', "%s after %lu ms%s", c == 0 ? "up" : "failed", (unsigned long)(ms() - t0),
            ppp_wd_fired ? " (no answer in 45 s)" : "");
+    mdm_state(tag, "ppp");
     snprintf(nm, sizeof nm, "modem.data%s", tag);
     result(nm, c == 0 ? 'I' : 'F', "sent %lu bytes, got %lu, %lu stalls of 1 s; carrier %s",
            (unsigned long)mio.tx, (unsigned long)mio.rx, (unsigned long)mio.stalls, modem_is_connected() ? "on" : "lost");
@@ -1450,11 +1537,12 @@ static bool path_modem(void) {
     ser_bps = 33600;
     show(C_DIM, "modem: dialling the box's USB modem...");
     if (!modem_init()) { result("modem", 'S', "no modem in this Dreamcast"); return false; }
-    if (mdm_call("", MODEM_SPEED_V8_AUTO)) return true;
-    show(C_DIM, "modem: again at 14400 (V.32bis)...");
+    if (mdm_call("", true, 10)) return true;
+    /* the box answers the call after one that brought nothing without error correction; dialled and started as
+       every KallistiOS program does, so this one says whether those work now */
+    show(C_DIM, "modem: again, as KallistiOS programs do...");
     thd_sleep(8000);                               /* the box hangs up and gives a dial tone again */
-    ser_bps = 14400;
-    return mdm_call("@14k", MODEM_SPEED_V32BIS_14400);
+    return mdm_call("@kos", false, 0);
 }
 /* KallistiOS keeps net_default_dev after the device behind it is gone (ppp_shutdown unregisters the PPP
    interface but leaves it the default), and net_dev_init only picks one when there is none: a W5500 or

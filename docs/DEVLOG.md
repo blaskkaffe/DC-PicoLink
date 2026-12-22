@@ -818,3 +818,51 @@ Also seen, not changed:
   rx_rd plus the length it wrote there) and could step over just the one.
 - scif.c's ring does not check for full, and its pause (CTS driven low) is hidden because the cable
   holds that line low too; through the 1k the cable could look for it.
+
+### 2026-12-22: serial above 500k: a bug in KallistiOS's receiver, and a second loss at 1562500
+From sessions 5-7: the box dropped none in the line test. At 520833 and 781250 now and then exactly one
+datagram is missing, the last (47); at 115200 and 230400 never. At 1562500 the last one and 9-12 more.
+- The last one: scif.c's rb_cnt-- in the reader is not protected from the rb_cnt++ in the interrupt
+  (dccheck.elf of 0.5.0.21: load at 8c0435f4, store at 8c04360c). Bytes counted away stay in the ring until later
+  ones come: the end of the last frame never does. A model of that ring with the instruction count of
+  the binary gives the pattern (115200 none; from 520833 on 47 of 48, the last missing, depending on the
+  reader's pauses); with a safe count 48 of 48 at every rate. It hits every KallistiOS program that
+  reads serial by interrupt; dcload and official games have their own code.
+- The others at 1562500: not explained by it. The candidates are the port's 16-byte FIFO (77 us from the
+  trigger) while another interrupt runs, and the 1 KB ring (6.5 ms). The missing ones lean towards every
+  second datagram, as the 60 Hz screen interrupt would hit them, but that is weak (p about 0.06).
+- dccheck now has its own receiver (sr_irq): no shared count, 8 KB, overruns counted. "speed serial
+  <rate>" runs KallistiOS's (@1.5M) and then its own (@1.5Mf); it replaces the 1000 Hz run.
+Also run: all model tests under the address and undefined-behaviour checkers (no faults; two tests do not
+free their memory) and cppcheck over box, cable and dccheck (nothing real).
+
+### 2026-12-22: KallistiOS's modem: a lost digit, and a call that carried nothing
+
+* **"14 bytes from the Dreamcast" were none:** `\r\nNO CARRIER\r\n` is 14 bytes, the box's own modem's. The count
+  leaves it out now. The "drop" after 27 s was dccheck hanging up after its PPP gave up (33 s).
+* **The same calls worked on 2026-12-16** (0.5.0.12: 33600, PPP up, every test passed), with the same KallistiOS
+  driver, so it is not dead, it depends on something. Both runs: the Dreamcast's modem says "connected" 6-7 s
+  before the box's says CONNECT. In that gap the box's modem still looks for error correction (V.42/MNP), which
+  KallistiOS's modem does not do and games do; PPP starts right in it, and its 7E is the flag of V.42's frames
+  too. In the good run PPP came up 0.3 s after CONNECT, so the bytes got through the search. **Likely, not
+  proven.** For the test run: dccheck stays quiet for 10 s after connecting; the box answers the call after one
+  that carried nothing without error correction (AT\\N0, once); dccheck reports its modem's RTS, CTS, carrier and
+  send buffer, which tells "never sent" from "sent and thrown away".
+* **Lost digits:** a fault in `modem_dial`, see docs/upstream. dccheck writes the keys itself and dials 1234567,
+  so the log shows which one is lost; its second call uses KallistiOS's dialling.
+
+### 2026-12-22: the virtual SD card
+
+* The unfinished model had: paths with a leading slash (nothing matched, everything was stored again); block 0 read
+  from an empty table entry (0 meant "free" too: no partition table after the first commit); a table that lost
+  entries when others were taken out.
+* ESP-IDF's FatFs was happy then. **KallistiOS's own FAT driver** (built on the PC, `firmware/tests/kosfat`) was not:
+  it writes a cluster of zeros for each new folder (held for good: full after 15 games), and a file's data before
+  its size (a commit in between lost the first 4 KB).
+* KallistiOS starts the card over (CMD0) after a failed read, still mounted: the card must stay as it is then. Only
+  a CMD0 with nothing before it is a new start.
+* PSRAM: about 300 KB while on, 220 KB more during a commit; 550 KB are free with nothing going on, but a dccheck
+  run went down to 12 KB (0.5.0.19). **To check on hardware:** the memory report with the card on. Leave it off for
+  the automatic test run.
+* The box handles one thing at a time: a read during a commit waits (the first image takes longest: every block is
+  packed). openMenu asks again on a failed restore. The status line says how long a commit took.

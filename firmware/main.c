@@ -1248,12 +1248,18 @@ static bool sdlk_write_block(uint32_t lba, const uint8_t *d) {
 #define SDLK_DC_WRITES()     sd.wr_seq
 #include "sdlink_model.h"
 static sdlk_cable_t sdlk;
+/* no card in the slot: the box's virtual one (vcardlink_model.h) */
+#define VCL_SEND(p, n)       link_send(LINK_CH_SD, (p), (n))
+#define VCL_ATTR             __attribute__((noinline, optimize("Os")))
+#include "vcardlink_model.h"
+static vcl_cable_t vcl;
 
 static void sdcard_task(void) {
     static dl_t wait;                                /* the next look for a card (wrap-proof: a stale (int32_t) test stopped the search 36 min in 72) */
     static const char *said_why;
     uint32_t now = time_us_32();
     if (sd_link_up) {                                /* the Pi serves the SD card */
+        vcl_detach(&vcl);
         if (sdc_attached) { sdc_attached = false; status("SD card: the Pi's dcsd serves the Dreamcast's SD card now; the slot rests"); }
         return;
     }
@@ -1266,6 +1272,11 @@ static void sdcard_task(void) {
         return;
     }
     if (!sdc_attached) {
+        if (vcl.offered && !vcl.on) { vcl_attach(&vcl); status("SD card: the box's virtual card (%lu MB); the Dreamcast sees it as its SD card", (unsigned long)(vcl.blocks / 2048u)); }
+        bool had = vcl.on;
+        vcl_cable_poll(&vcl, now, dl_ahead(&dc_sd_busy, now));
+        if (had && !vcl.on) status("SD card: the box's virtual card is gone");
+        if (vcl.on && dl_ahead(&dc_sd_busy, now)) return;   /* in use: a card put in the slot now is looked for afterwards */
         static bool tried;                           /* always once at start; then not while serial runs (a search costs a few ms) */
         if (tried && (dl_ahead(&wait, now) || seen_mode == MODE_SERIAL)) return;
         tried = true;
@@ -1278,6 +1289,7 @@ static void sdcard_task(void) {
             return;
         }
         said_why = NULL;
+        vcl_detach(&vcl);                            /* a real card comes first */
         sdl_src_attach(&sdsrc, &sdcard);
         sdc_attached = true;
         status("SD card: %lu MB %s in the slot; the Dreamcast sees it as its SD card",
@@ -1561,7 +1573,7 @@ static bool link_deliver(void) {
         link_test_rx(&link_test, p, n, time_us_32());
         return true;
     case LINK_CH_SD:                 /* the ESP32's web page and the slot card */
-        return sdlk_cable_rx(&sdlk, p, n, time_us_32());
+        return vcl_cable_rx(&vcl, p, n, time_us_32()) || sdlk_cable_rx(&sdlk, p, n, time_us_32());
     case LINK_CH_FW:                 /* new firmware (fwup_model.h) */
         if (LINK_TX_SIZE - (link_tx_wr - link_tx_rd) < LINK_MAX_WIRE) return false;
         fw_rx(p, n);

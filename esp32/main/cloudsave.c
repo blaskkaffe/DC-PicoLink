@@ -110,10 +110,8 @@ static bool store_open(void) {
         }
     }
     if (!st) st = ext_alloc(sizeof *st);
-    if (!fbuf) fbuf = ext_alloc(FILE_MAX);
-    if (!fbuf2) fbuf2 = ext_alloc(FILE_MAX);
     if (!gtok) gtok = ext_alloc(sizeof *gtok);
-    if (!st || !fbuf || !fbuf2 || !gtok) { snprintf(last_err, sizeof last_err, "out of memory"); return false; }
+    if (!st || !gtok) { snprintf(last_err, sizeof last_err, "out of memory"); return false; }
     ss_flash_t f = { NULL, f_read, f_prog, f_erase, (uint32_t)part->size };
     st->keep = SS_KEEP;
     int r = ss_mount(st, &f);
@@ -589,6 +587,7 @@ static void sync_all(void) {
     if (!keys || !cl) { free(keys); free(cl); return; }
     xSemaphoreTake(lk, portMAX_DELAY);
     for (uint32_t i = 0; i < st->ns && nk < 128; i++) {
+        if (st->sv[i].key[0] == '@') continue;              /* the virtual SD card's files: not copied to the cloud yet */
         bool seen = false; for (int j = 0; j < nk; j++) if (!strncmp(keys[j], st->sv[i].key, SS_KEY)) seen = true;
         if (!seen) cs_cpy(keys[nk++], SS_KEY, st->sv[i].key);
     }
@@ -676,6 +675,59 @@ static void g_signin_poll(void) {
     sync_now = true;
 }
 
+/* ---------- the virtual SD card's files (vcard.c) ----------
+   One save per file: the key is "@" and the hash of its path (keys are short), the path is the save's meta. Every
+   version shares its unchanged blocks with the one before, so SS_KEEP versions of a VMU image cost little. */
+static void vkey(const char *path, char *key) {
+    char up[SS_META_MAX]; size_t n = 0;
+    for (; path[n] && n < sizeof up; n++) up[n] = (char)(path[n] >= 'a' && path[n] <= 'z' ? path[n] - 32 : path[n]);
+    snprintf(key, SS_KEY, "@%016llx", (unsigned long long)ss_hash((const uint8_t *)up, n));
+}
+bool vstore_open(char *why, size_t cap) {
+    xSemaphoreTake(lk, portMAX_DELAY);
+    bool ok = store_open();
+    if (!ok) snprintf(why, cap, "%.90s", last_err);
+    xSemaphoreGive(lk);
+    return ok;
+}
+bool vstore_list(int want, char *path, size_t cap, uint32_t *size) {
+    bool ok = false; int seen = 0;
+    xSemaphoreTake(lk, portMAX_DELAY);
+    for (uint32_t i = 0; i < st->ns && !ok; i++) {
+        if (st->sv[i].key[0] != '@' || ss_newest(st, st->sv[i].key, NULL) != st->sv[i].ver || seen++ != want) continue;
+        const uint8_t *m; uint16_t ml; ss_save_t v = st->sv[i];
+        if (!ss__save_hashes(st, &v, &m, &ml) || !ml || ml >= cap) { want++; continue; }   /* damaged: the next one takes its place */
+        memcpy(path, m, ml); path[ml] = 0; *size = v.size; ok = true;
+    }
+    xSemaphoreGive(lk);
+    return ok;
+}
+int vstore_put(const char *path, const uint8_t *d, uint32_t n) {
+    char key[SS_KEY]; size_t l = strlen(path);
+    if (!l || l > SS_META_MAX || !n) return SS_ERR_ARG;
+    if (busy()) return SS_ERR_IO;                       /* no flash writes while the Dreamcast is online */
+    vkey(path, key);
+    xSemaphoreTake(lk, portMAX_DELAY);
+    uint32_t v; int r = ss_put(st, key, path, (uint16_t)l, d, n, now_unix(), &v);
+    xSemaphoreGive(lk);
+    return r;
+}
+int vstore_del(const char *path) {
+    char key[SS_KEY]; vkey(path, key);
+    if (busy()) return SS_ERR_IO;
+    xSemaphoreTake(lk, portMAX_DELAY); int r = ss_delete(st, key); xSemaphoreGive(lk);
+    return r;
+}
+int vstore_hashes(const char *path, uint64_t *hh, uint32_t *nblk) {
+    char key[SS_KEY]; vkey(path, key);
+    xSemaphoreTake(lk, portMAX_DELAY); int r = ss_hashes(st, key, hh, nblk); xSemaphoreGive(lk);
+    return r;
+}
+bool vstore_block(uint64_t h, uint8_t *out) {
+    xSemaphoreTake(lk, portMAX_DELAY); bool ok = ss_block(st, h, out); xSemaphoreGive(lk);
+    return ok;
+}
+
 /* ---------- the task ---------- */
 static void cs_task(void *arg) {
     (void)arg;
@@ -689,6 +741,9 @@ static void cs_task(void *arg) {
             if (!ok) { vTaskDelay(pdMS_TO_TICKS(10000)); continue; }
         }
         if (svc == SVC_GOOGLE && g_signing && wifi_sta_up()) g_signin_poll();
+        if (!fbuf) fbuf = ext_alloc(FILE_MAX);           /* only for the sync: the virtual SD card needs the store without them */
+        if (!fbuf2) fbuf2 = ext_alloc(FILE_MAX);
+        if (!fbuf || !fbuf2) { snprintf(last_err, sizeof last_err, "out of memory"); continue; }
         int64_t now = esp_timer_get_time();
         if (!svc || !wifi_sta_up() || busy() || g_signing) continue;
         if (sync_now || !last_full_us || now - last_full_us >= FULL_EVERY_US) { sync_now = false; sync_all(); }
@@ -742,11 +797,12 @@ static esp_err_t get_saves(httpd_req_t *r) {
         bool first = true;
         for (uint32_t i = 0; i < st->ns && k + 400 < cap; i++) {
             uint32_t ni = i;
+            if (st->sv[i].key[0] == '@') continue;                                  /* the virtual SD card's: listed there */
             if (ss_newest(st, st->sv[i].key, &ni) != st->sv[i].ver) continue;      /* one row per key: its newest */
             int nv = 0; for (uint32_t j = 0; j < st->ns; j++) if (!strncmp(st->sv[j].key, st->sv[i].key, SS_KEY)) nv++;
             const uint8_t *m; uint16_t ml; char desc[40] = "";
             ss_save_t v = st->sv[i];
-            if (ss__save_hashes(st, &v, &m, &ml) && ml >= VF_DIRENT) {
+            if (!vcard_in_use() && ss__save_hashes(st, &v, &m, &ml) && ml >= VF_DIRENT) {
                 vf_dirent_t e;
                 if (vf_dirent_parse(m, &e) && ss_get(st, v.key, v.ver, pb, FILE_MAX, NULL, NULL, NULL, NULL, NULL) == SS_OK) vf_desc(pb, v.size, &e, desc, sizeof desc);
             }
