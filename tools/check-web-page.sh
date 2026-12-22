@@ -9,7 +9,7 @@ out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
 command -v node >/dev/null || { echo "SKIP web page script check: node not installed"; exit 0; }
 s=$(grep -n 'PAGE\[\] *=' $f | head -1 | cut -d: -f1)
 e=$(awk -v s="$s" 'NR>s && /";$/ {print NR; exit}' $f)
-{ echo '#include <stdio.h>'; sed -n "${s},${e}p" $f | sed 's/^static const char PAGE/const char PAGE/'; echo 'int main(void){fputs(PAGE,stdout);return 0;}'; } > "$out/p.c"
+{ echo '#include <stdio.h>'; grep '^#define N_' $f; sed -n "${s},${e}p" $f | sed 's/^static const char PAGE/const char PAGE/'; echo 'int main(void){fputs(PAGE,stdout);return 0;}'; } > "$out/p.c"
 gcc -w "$out/p.c" -o "$out/p" && "$out/p" > "$out/page.html"
 python3 -I -c "
 import re,sys
