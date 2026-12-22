@@ -823,7 +823,7 @@ Also seen, not changed:
 From sessions 5-7: the box dropped none in the line test. At 520833 and 781250 now and then exactly one
 datagram is missing, the last (47); at 115200 and 230400 never. At 1562500 the last one and 9-12 more.
 - The last one: scif.c's rb_cnt-- in the reader is not protected from the rb_cnt++ in the interrupt
-  (dccheck.elf: load at 8c0435f4, store at 8c04360c). Bytes counted away stay in the ring until later
+  (dccheck.elf of 0.5.0.21: load at 8c0435f4, store at 8c04360c). Bytes counted away stay in the ring until later
   ones come: the end of the last frame never does. A model of that ring with the instruction count of
   the binary gives the pattern (115200 none; from 520833 on 47 of 48, the last missing, depending on the
   reader's pauses); with a safe count 48 of 48 at every rate. It hits every KallistiOS program that
