@@ -1,0 +1,243 @@
+/* The virtual SD card: with no card in the cable's slot, openMenu's Serial VMU finds one all the same. Its folder
+ * (/sd/OPENMENU: settings, SAVES/<game>/SLOTn.VMU, LASTDISC.TXT) lives in this box's flash, in the save store of
+ * cloudsave.c, with the last versions of every file; the cable asks for blocks (vcardlink_model.h) and
+ * vcard_model.h makes a FAT16 card up around the files.
+ *
+ * What the Dreamcast writes stays in PSRAM until it left the card alone for COMMIT_IDLE_US; then the changed files
+ * go to flash, never while the Dreamcast is online (dc_session_busy: the store refuses). Off until switched on on
+ * the page; the memory (about 450 KB of PSRAM) and the task are only there while it is on. The task's stack is
+ * internal: it reads and writes flash.
+ */
+#include <string.h>
+#include <strings.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "freertos/message_buffer.h"
+#include "esp_heap_caps.h"
+#include "esp_http_server.h"
+#include "esp_timer.h"
+#include "nvs.h"
+#include "app.h"
+#include "link_model.h"
+#define VC_ALLOC(n)  ext_alloc(n)
+#define VC_FREE(p)   heap_caps_free(p)
+#define VC_FILEMAX   (128u * 1024u)
+#include "vcard_model.h"
+static bool reply(const void *p, size_t n) {
+    for (int i = 0; i < 5; i++) { if (link_send(LINK_CH_SD, p, n)) return true; link_wait_room(5); }
+    return false;
+}
+#define VCL_REPLY(p, n) reply((p), (n))
+#include "vcardlink_model.h"
+
+#define OVERLAY         384u                 /* blocks the Dreamcast wrote, held until they are in flash */
+#define COMMIT_IDLE_US  3000000LL
+#define ROOT            "OPENMENU"
+
+static vc_t *v;                              /* PSRAM; under vlk */
+static SemaphoreHandle_t vlk;
+static MessageBufferHandle_t mb;
+static TaskHandle_t task;
+static volatile bool on, up;
+static volatile int64_t last_use_us, last_write_us;
+static char err[130];
+static uint32_t n_read, n_written, n_full;
+/* the files, by the model's id */
+#define FILES 400
+static char (*fpath)[VC_PATH];
+static int nfile;
+static int hash_of = -1; static uint64_t *hh; static uint32_t nhh;   /* the block list of the file read last */
+
+bool vcard_in_use(void) { return up && last_use_us && esp_timer_get_time() - last_use_us < 5000000; }
+
+static int file_id(const char *path) {
+    for (int i = 0; i < nfile; i++) if (!strcasecmp(fpath[i], path)) return i;
+    if (nfile == FILES) return -1;
+    snprintf(fpath[nfile], VC_PATH, "%s", path);
+    return nfile++;
+}
+static bool p_list(void *c, int i, char *path, size_t cap, uint32_t *size, uint32_t *id) {
+    (void)c;
+    if (!vstore_list(i, path, cap, size)) return false;
+    int f = file_id(path);
+    if (f < 0) return false;
+    *id = (uint32_t)f;
+    return true;
+}
+static bool p_read(void *c, uint32_t id, uint32_t off, uint8_t *b, uint32_t n) {
+    (void)c;
+    if (id >= (uint32_t)nfile) return false;
+    if (hash_of != (int)id) { hash_of = -1; if (vstore_hashes(fpath[id], hh, &nhh)) return false; hash_of = (int)id; }
+    uint8_t blk[512];                                     /* the model asks block by block, on block borders */
+    if (off / 512 >= nhh || !vstore_block(hh[off / 512], blk)) return false;
+    memcpy(b, blk, n < 512 ? n : 512);
+    return true;
+}
+static bool p_store(void *c, const char *path, const uint8_t *d, uint32_t n, uint32_t *id, uint32_t *size) {
+    (void)c;
+    int f = file_id(path);
+    if (f < 0) return false;
+    int r = vstore_put(path, d, n);
+    hash_of = -1;
+    if (r) { if (n) snprintf(err, sizeof err, "%.60s not kept (%s)", path, r == -2 ? "the flash is full" : r == -1 ? "the Dreamcast is online, or a flash error" : "the name is too long"); return false; }
+    *id = (uint32_t)f; *size = n; err[0] = 0;
+    return true;
+}
+static bool p_remove(void *c, const char *path) { (void)c; hash_of = -1; return vstore_del(path) == 0; }
+/* openMenu's folder: SAVES, settings, LASTDISC */
+static bool p_accept(void *c, const char *path) { (void)c; return !strncasecmp(path, ROOT "/", sizeof ROOT); }
+
+static void commit(void) {
+    uint32_t s0 = v->stored, r0 = v->removed;
+    int64_t t0 = esp_timer_get_time();
+    int k = vc_commit(v);
+    if (k > 0) say_line("Virtual SD card: %lu files kept, %lu deleted (%d ms)", (unsigned long)(v->stored - s0), (unsigned long)(v->removed - r0), (int)((esp_timer_get_time() - t0) / 1000));
+    else if (k < 0) snprintf(err, sizeof err, "no memory to keep what the Dreamcast wrote; trying again");
+    if (k < 0) v->writes_since_commit = 1;
+}
+static void offer(bool yes) {
+    uint8_t m[6] = { 'V', yes };
+    vcl__p32(m + 2, VC_BLOCKS);
+    link_send(LINK_CH_SD, m, sizeof m);
+}
+static bool open_card(void) {
+    if (!vstore_open(err, sizeof err)) return false;
+    if (!v) v = ext_alloc(sizeof *v);
+    if (!fpath) fpath = ext_alloc(FILES * VC_PATH);
+    if (!hh) hh = ext_alloc(256 * sizeof *hh);
+    if (!mb) mb = xMessageBufferCreateWithCaps(4096, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!v || !fpath || !hh || !mb) { snprintf(err, sizeof err, "out of memory"); return false; }
+    nfile = 0; hash_of = -1;
+    vc_prov_t p = { NULL, p_list, p_read, p_store, p_remove, p_accept };
+    if (!vc_init(v, &p, OVERLAY)) { vc_free(v); snprintf(err, sizeof err, "out of memory"); return false; }
+    err[0] = 0;
+    return true;
+}
+static void vcard_task(void *arg) {
+    (void)arg;
+    static uint8_t *b;
+    if (!b) b = ext_alloc(600);
+    int64_t t_offer = 0;
+again:
+    while (on && b) {
+        if (!up) {
+            xSemaphoreTake(vlk, portMAX_DELAY);
+            up = !dc_session_busy() && open_card();
+            int files = nfile;
+            xSemaphoreGive(vlk);
+            if (!up) { vTaskDelay(pdMS_TO_TICKS(5000)); continue; }
+            say_line("Virtual SD card: on, %d files; the Dreamcast sees it when no card is in the slot", files);
+        }
+        int64_t now = esp_timer_get_time();
+        if (now - t_offer > 1000000) { t_offer = now; offer(true); }
+        size_t n = xMessageBufferReceive(mb, b, 600, pdMS_TO_TICKS(250));
+        xSemaphoreTake(vlk, portMAX_DELAY);
+        if (n) {
+            int r = vcl_box_rx(v, b, n);
+            last_use_us = esp_timer_get_time();
+            if (r == -2) { n_full++; commit(); r = vcl_box_rx(v, b, n); }   /* no room: what is whole goes to flash first */
+            if (r == 'w') { n_written++; last_write_us = last_use_us; }
+            else if (r == 'r') n_read++;
+        } else if (v->writes_since_commit && !dc_session_busy() && esp_timer_get_time() - last_use_us > COMMIT_IDLE_US) commit();
+        xSemaphoreGive(vlk);
+    }
+    offer(false);
+    xSemaphoreTake(vlk, portMAX_DELAY);
+    if (up) {
+        if (v->writes_since_commit) commit();
+        up = false; vc_free(v);
+        say_line("Virtual SD card: off");
+    }
+    bool more = on && b;                                  /* switched on again meanwhile */
+    if (!more) task = NULL;
+    xSemaphoreGive(vlk);
+    if (more) goto again;
+    vTaskDelete(NULL);
+}
+/* from the link's receive task: never waits; a lost request is repeated by the cable */
+bool vcard_from_cable(const uint8_t *p, size_t n) {
+    if (!n || (p[0] != 'r' && p[0] != 'w')) return false;
+    if (up && mb && n <= 600) xMessageBufferSend(mb, p, n, 0);
+    return true;
+}
+static const char *start(void) {
+    xSemaphoreTake(vlk, portMAX_DELAY);
+    bool there = task != NULL;
+    if (!there && xTaskCreate(vcard_task, "vcard", 10240, NULL, 5, &task) != pdPASS) task = NULL;
+    bool ok = task != NULL;
+    xSemaphoreGive(vlk);
+    return ok ? NULL : "no memory for the task";
+}
+
+/* ---- the page: GET /api/vcard (state and files), GET ?get=<path> (one file), POST ?on=0|1 ---- */
+static esp_err_t get_vcard(httpd_req_t *r) {
+    char q[200], path[VC_PATH];
+    if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK && httpd_query_key_value(q, "get", path, sizeof path) == ESP_OK) {
+        uint8_t *d = NULL; uint32_t size = 0; bool ok = false;
+        xSemaphoreTake(vlk, portMAX_DELAY);
+        int i = up ? vc__node_by_path(v, path) : -1;
+        if (i > 0 && !v->node[i].dir && v->node[i].kept && v->node[i].size <= VC_FILEMAX && (d = ext_alloc(VC_FILEMAX + 512))) {
+            size = v->node[i].size; ok = true;
+            for (uint32_t o = 0; o < size && ok; o += 512) ok = p_read(NULL, v->node[i].id, o, d + o, 512);
+        }
+        xSemaphoreGive(vlk);
+        if (!ok) { free(d); httpd_resp_send_err(r, HTTPD_404_NOT_FOUND, "no such file on the virtual card"); return ESP_FAIL; }
+        char cd[120]; const char *nm = strrchr(path, '/');
+        snprintf(cd, sizeof cd, "attachment; filename=\"%.60s\"", nm ? nm + 1 : path);
+        httpd_resp_set_type(r, "application/octet-stream");
+        httpd_resp_set_hdr(r, "Content-Disposition", cd);
+        httpd_resp_send(r, (const char *)d, (ssize_t)size);
+        free(d);
+        return ESP_OK;
+    }
+    char t[VC_PATH + 160];
+    httpd_resp_set_type(r, "application/json");
+    snprintf(t, sizeof t, "{\"on\":%s,\"up\":%s,\"err\":\"%s\",\"unsaved\":%lu,\"read\":%lu,\"written\":%lu,\"files\":[", on ? "true" : "false", up ? "true" : "false", err,
+             (unsigned long)(up ? v->writes_since_commit : 0), (unsigned long)n_read, (unsigned long)n_written);
+    httpd_resp_sendstr_chunk(r, t);
+    bool first = true;
+    for (int i = 1; ; i++) {
+        t[0] = 0;
+        xSemaphoreTake(vlk, portMAX_DELAY);
+        bool more = up && i < v->nnode;
+        if (more && !v->node[i].dir && v->node[i].kept) {
+            char p[VC_PATH]; vc__path(v, i, p, sizeof p);
+            for (char *c = p; *c; c++) if (*c == '"' || *c == '\\' || (unsigned char)*c < 32) *c = '_';
+            snprintf(t, sizeof t, "%s{\"p\":\"%s\",\"n\":%lu}", first ? "" : ",", p, (unsigned long)v->node[i].size);
+            first = false;
+        }
+        xSemaphoreGive(vlk);
+        if (!more) break;
+        if (t[0]) httpd_resp_sendstr_chunk(r, t);
+    }
+    httpd_resp_sendstr_chunk(r, "]}");
+    return httpd_resp_sendstr_chunk(r, NULL);
+}
+static esp_err_t post_vcard(httpd_req_t *r) {
+    char q[32], a[4]; const char *msg = "ok";
+    if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK && httpd_query_key_value(q, "on", a, sizeof a) == ESP_OK) {
+        on = a[0] == '1';
+        nvs_handle_t h;
+        if (nvs_open("vcard", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "on", on); nvs_commit(h); nvs_close(h); }
+        if (on) { const char *e = start(); if (e) msg = e; }
+    }
+    httpd_resp_sendstr(r, msg);
+    return ESP_OK;
+}
+void vcard_register(void *h) {
+    static const httpd_uri_t u[] = {
+        { .uri = "/api/vcard", .method = HTTP_GET, .handler = get_vcard },
+        { .uri = "/api/vcard", .method = HTTP_POST, .handler = post_vcard },
+    };
+    for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) web_reg((httpd_handle_t)h, &u[i]);
+}
+void vcard_start(void) {
+    vlk = xSemaphoreCreateMutex();
+    nvs_handle_t h; uint8_t x = 0;
+    if (nvs_open("vcard", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "on", &x); nvs_close(h); }
+    on = x;
+    if (on) start();
+}

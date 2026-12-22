@@ -665,6 +665,7 @@ static void register_all(httpd_handle_t h) {
     for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) web_reg(h, &u[i]);
     tracelog_register(h);
     cloudsave_register(h);
+    vcard_register(h);
     dcprog_register(h);
     session_register(h);
     speedtest_register(h);

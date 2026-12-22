@@ -17,7 +17,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${VPN_CONFS} ${VP
 list(LENGTH VPN_CONFS _n)
 message(STATUS "VPN profiles built in: ${_n}")
 
-idf_component_register(SRCS "main.c" "link.c" "wifi.c" "web.c" "sdfs.c" "ppp_srv.c" "dnsd.c" "dcnow.c" "dc_eth.c" "vpn.c" "ovpn.c" "pubip.c" "wired.c" "usbmodem.c" "usbport.c" "cableflash.c" "dcnet.c" "netlink.c" "portfwd.c" "dclan.c" "dnat.c" "dclog.c" "dpbba.c" "dcfix.c" "leds.c" "tracelog.c" "cablefw.c" "update.c" "https.c" "cloudsave.c" "dcprog.c" "session.c" "burst.c" "usbeth.c" "speedtest.c"
+idf_component_register(SRCS "main.c" "link.c" "wifi.c" "web.c" "sdfs.c" "ppp_srv.c" "dnsd.c" "dcnow.c" "dc_eth.c" "vpn.c" "ovpn.c" "pubip.c" "wired.c" "usbmodem.c" "usbport.c" "cableflash.c" "dcnet.c" "netlink.c" "portfwd.c" "dclan.c" "dnat.c" "dclog.c" "dpbba.c" "dcfix.c" "leds.c" "tracelog.c" "cablefw.c" "update.c" "https.c" "cloudsave.c" "vcard.c" "dcprog.c" "session.c" "burst.c" "usbeth.c" "speedtest.c"
                        INCLUDE_DIRS "." "../../firmware"
                        EMBED_TXTFILES "${VPN_OUT}"
                        LDFRAGMENTS "linker.lf"

@@ -210,6 +210,11 @@ int main(void) {
             uint32_t wn = make_save(want, blocks_of[g], seed_of[g][v], 25);
             int r = ss_get(&st, st.sv[i].key, v, out, sizeof out, &sz, NULL, NULL, NULL, NULL);
             CHECK(r == SS_OK && sz == wn && !memcmp(out, want, wn));
+            if (v == ss_newest(&st, st.sv[i].key, NULL)) {      /* the same, block by block (the virtual SD card reads so) */
+                static uint64_t hh[SS_MAX_BLOCKS]; uint32_t nb = 0; uint8_t b[SS_BLK];
+                CHECK(ss_hashes(&st, st.sv[i].key, hh, &nb) == SS_OK && nb == (wn + SS_BLK - 1) / SS_BLK);
+                for (uint32_t k = 0; k < nb; k++) { uint32_t n = wn - k * SS_BLK; if (n > SS_BLK) n = SS_BLK; CHECK(ss_block(&st, hh[k], b) && !memcmp(b, want + k * SS_BLK, n)); }
+            }
         }
     }
     printf("power cuts: %d cuts, the store read back right after each (%u records cut short)\n", cuts, st.bad_records);

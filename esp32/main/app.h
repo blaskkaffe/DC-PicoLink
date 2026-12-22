@@ -54,6 +54,18 @@ void tracelog_register(void *httpd_handle);
 void dcprog_register(void *httpd_handle);              /* dcprog.c: newer dccheck programs for the Dreamcast, over the W5500 */
 void cloudsave_register(void *httpd_handle);           /* cloudsave.c: save backups (in testing) */
 void cloudsave_start(void);
+/* cloudsave.c: files of the virtual SD card in the same flash store, by path (vcard.c); 0 = done */
+bool vstore_open(char *why, size_t cap);
+bool vstore_list(int i, char *path, size_t cap, uint32_t *size);
+int vstore_put(const char *path, const uint8_t *d, uint32_t n);
+int vstore_del(const char *path);
+int vstore_hashes(const char *path, uint64_t *hh, uint32_t *nblk);
+bool vstore_block(uint64_t h, uint8_t *out512);
+/* vcard.c: the virtual SD card for openMenu's Serial VMU */
+void vcard_start(void);
+void vcard_register(void *httpd_handle);
+bool vcard_from_cable(const uint8_t *p, size_t n);      /* false: not for it */
+bool vcard_in_use(void);                                /* the Dreamcast used it in the last seconds */
 void cablefw_size_hint(size_t uf2_bytes);             /* cablefw.c: the .uf2's size, before its first piece */
 void dial_note(const char *number);                  /* ppp_srv.c: a word about a number some games refuse */
 /* cablefw.c: the cable's firmware over the link (any link, no USB or BOOTSEL); the cable must say fwup */

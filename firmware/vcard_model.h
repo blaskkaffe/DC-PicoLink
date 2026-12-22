@@ -62,7 +62,9 @@
 #define VC_NODES     700                              /* files and folders: 300 games with an image each */
 #define VC_POOL      8192u                            /* cluster numbers of all chains (32 MB of files) */
 #define VC_DIRMAX    (16u * 1024u)                    /* a directory's entries, made up whole */
+#ifndef VC_FILEMAX
 #define VC_FILEMAX   (256u * 1024u)                   /* the biggest file a commit hands over */
+#endif
 
 /* where the files are: the box's save store (or a test's) */
 typedef struct {
@@ -539,11 +541,15 @@ static inline int vc_commit(vc_t *v) {
     return changes;
 }
 
-/* ovblocks: how many written blocks to hold (a power of two; 512 = 256 KB, two VMU images) */
+static inline void vc_free(vc_t *v) {
+    VC_FREE(v->ov); VC_FREE(v->ov2); VC_FREE(v->cl); VC_FREE(v->pn); VC_FREE(v->ovd); VC_FREE(v->ovfree); VC_FREE(v->dirbuf); VC_FREE(v->filebuf);
+    memset(v, 0, sizeof *v);
+}
+/* ovblocks: how many written blocks to hold (384 = 192 KB: a VMU image, the FAT and the folders) */
 static inline bool vc_init(vc_t *v, const vc_prov_t *p, uint32_t ovblocks) {
     memset(v, 0, sizeof *v);
     v->p = *p;
-    v->ovcap = ovblocks * 2;                            /* the table at most half full */
+    for (v->ovcap = 64; v->ovcap < ovblocks * 2; v->ovcap *= 2) { }   /* the table at most half full */
     v->ovslots = ovblocks;
     v->ov = VC_ALLOC(sizeof(vc_ov_t) * v->ovcap);
     v->ov2 = VC_ALLOC(sizeof(vc_ov_t) * v->ovcap);
