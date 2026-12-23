@@ -150,13 +150,20 @@ bool vcard_put(const char *path, const uint8_t *d, uint32_t n) {
 /* the Dreamcast wrote something that is not in the store yet */
 bool vcard_unsaved(void) { return up && v->writes_since_commit; }
 
+static int64_t again_us;                                  /* after a failed commit: not before this */
 static void commit(void) {
-    uint32_t s0 = v->stored, r0 = v->removed;
+    uint32_t s0 = v->stored, r0 = v->removed, f0 = v->refused;
     int64_t t0 = esp_timer_get_time();
     int k = vc_commit(v);
     if (k > 0) say_line("Virtual SD card: %lu files kept, %lu deleted (%d ms)", (unsigned long)(v->stored - s0), (unsigned long)(v->removed - r0), (int)((esp_timer_get_time() - t0) / 1000));
     else if (k < 0) snprintf(err, sizeof err, "no memory to keep what the Dreamcast wrote; trying again");
-    if (k < 0) v->writes_since_commit = 1;
+    /* not kept (no memory, the flash full or not writable now): still unsaved, again in a while, said once */
+    static bool said;
+    bool bad = k < 0 || v->refused != f0;
+    if (bad) { v->writes_since_commit = 1; again_us = esp_timer_get_time() + 15000000; }
+    if (bad && !said) say_line("Virtual SD card: a save is NOT kept yet: %s (PSRAM %u KB free, largest block %u KB); trying again every 15 s", err,
+                               (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    said = bad;
 }
 static void offer(bool yes) {
     uint8_t m[6] = { 'V', yes };
@@ -202,7 +209,7 @@ again:
             if (r == -2) { n_full++; commit(); r = vcl_box_rx(v, b, n); }   /* no room: what is whole goes to flash first */
             if (r == 'w') { n_written++; last_write_us = last_use_us; }
             else if (r == 'r') n_read++;
-        } else if (v->writes_since_commit && !dc_session_busy() && esp_timer_get_time() - last_use_us > COMMIT_IDLE_US) commit();
+        } else if (v->writes_since_commit && !dc_session_busy() && now - last_use_us > COMMIT_IDLE_US && now > again_us) commit();
         else if (now - t_look > 5000000 && now - last_use_us > 1000000) { t_look = now; look(); }   /* never while the Dreamcast reads */
         xSemaphoreGive(vlk);
     }

@@ -32,6 +32,10 @@ int main(void){
  CHECK(vc_init(&v,&p,352)); fs_fat_init(); CHECK(fs_fat_mount("/sd",&dev,FS_FAT_MOUNT_READWRITE)==0); if(!H)return 1;
  CHECK(same("/OPENMENU/OPENMENU.CFG","settings",8));
  struct stat s; CHECK(H->stat(H,"/OPENMENU",&s,0)==0);
+ /* dccheck's SD step, twice: a 128 KB file in openMenu's folder, kept, read after a new mount, removed */
+ for(int k=0;k<2;k++){for(size_t i=0;i<sizeof img;i++)img[i]=(uint8_t)(i*7+(i>>8)+k);CHECK(put("/OPENMENU/DCCHECK.BIN",img,sizeof img));CHECK(same("/OPENMENU/DCCHECK.BIN",img,sizeof img));
+  fs_fat_unmount("/sd");CHECK(vc_commit(&v)>0);CHECK(fnd("OPENMENU/DCCHECK.BIN")>=0);CHECK(fs_fat_mount("/sd",&dev,FS_FAT_MOUNT_READWRITE)==0);CHECK(same("/OPENMENU/DCCHECK.BIN",img,sizeof img));
+  CHECK(H->unlink(H,"/OPENMENU/DCCHECK.BIN")==0);fs_fat_sync("/sd");vc_commit(&v);CHECK(fnd("OPENMENU/DCCHECK.BIN")<0);CHECK(v.ovn<64);}
  CHECK(H->stat(H,"/OPENMENU/SAVES",&s,0)!=0);
  CHECK(H->mkdir(H,"/OPENMENU/SAVES")==0);
  for(int r=0;r<12;r++){for(int g=0;g<60;g++){char q[100];snprintf(q,100,"/OPENMENU/SAVES/HDR-%04d",g);
