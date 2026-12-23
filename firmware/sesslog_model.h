@@ -27,7 +27,7 @@ typedef struct {
     bool have;            /* a sector is being written */
     uint32_t cur, off;    /* that sector, and where its text ends */
     uint32_t seq;         /* its seq */
-    bool next_erased;     /* the sector after cur is erased (with no header yet) */
+    uint32_t ahead;       /* how many sectors after cur are erased (with no header yet) */
 } sl_t;
 
 static inline bool sl__hdr(sl_t *s, uint32_t sec, uint32_t *seq) {
@@ -52,7 +52,7 @@ static inline uint32_t sl__end(sl_t *s, uint32_t sec) {
 
 /* finds the newest sector; false if the flash cannot be read */
 static inline bool sl_open(sl_t *s) {
-    s->have = false; s->next_erased = false;
+    s->have = false; s->ahead = 0;
     uint32_t best = 0, bseq = 0;
     for (uint32_t i = 0; i < s->nsect; i++) {
         uint32_t q;
@@ -88,14 +88,26 @@ static inline bool sl__start(sl_t *s, uint32_t sec, uint32_t seq, bool erased) {
     if (!erased && s->er(s->ctx, sec * SL_SECT)) return false;
     uint32_t h[4] = { SL_MAGIC, seq, ~seq, 0 };
     if (s->wr(s->ctx, sec * SL_SECT, h, sizeof h)) return false;
-    s->cur = sec; s->seq = seq; s->off = SL_HDR; s->have = true; s->next_erased = false;
+    s->cur = sec; s->seq = seq; s->off = SL_HDR; s->have = true; if (s->ahead) s->ahead--;
     return true;
 }
 
-/* erases the sector after the current one ahead of time (when erasing is cheap: no Dreamcast session) */
-static inline void sl_prepare(sl_t *s) {
-    if (!s->have || s->next_erased) return;
-    if (!s->er(s->ctx, ((s->cur + 1) % s->nsect) * SL_SECT)) s->next_erased = true;
+/* erases one sector ahead of time (when erasing is cheap: no Dreamcast session) until `want` after the
+   current one are ready: during a session the log then has room without erasing. It costs the oldest text.
+   True if it erased one. */
+static inline bool sl_prepare(sl_t *s, uint32_t want) {
+    if (want > s->nsect - 1) want = s->nsect - 1;
+    if (!s->have || s->ahead >= want) return false;
+    if (s->er(s->ctx, ((s->cur + 1 + s->ahead) % s->nsect) * SL_SECT)) return false;
+    s->ahead++;
+    return true;
+}
+
+/* forgets everything kept without erasing (a session is going on): the next text starts a sector whose
+   seq is so far on that no older one counts any more. Until that text is written the old one still does. */
+static inline void sl_forget(sl_t *s) {
+    if (!s->have) return;
+    s->seq += s->nsect; s->off = SL_SECT;
 }
 
 /* appends text; may_erase false: only into erased space. Returns the bytes taken (the rest waits). */
@@ -105,7 +117,7 @@ static inline uint32_t sl_append(sl_t *s, const char *p, uint32_t n, bool may_er
     while (done < n) {
         if (!s->have || s->off >= SL_SECT) {
             uint32_t sec = s->have ? (s->cur + 1) % s->nsect : 0;
-            bool erased = s->next_erased;                   /* the next one, or sector 0 after a clear */
+            bool erased = s->ahead > 0;                     /* the next one, or sector 0 after a clear */
             if (!erased && !may_erase) break;
             if (!sl__start(s, sec, s->have ? s->seq + 1 : 1, erased)) break;
         }
@@ -123,6 +135,6 @@ static inline uint32_t sl_append(sl_t *s, const char *p, uint32_t n, bool may_er
 static inline bool sl_clear(sl_t *s) {
     bool ok = true;
     for (uint32_t i = 0; i < s->nsect; i++) if (s->er(s->ctx, i * SL_SECT)) ok = false;
-    s->have = false; s->next_erased = ok;                 /* sector 0 is ready to start */
+    s->have = false; s->ahead = ok ? s->nsect : 0;        /* sector 0 and the rest are ready */
     return ok;
 }

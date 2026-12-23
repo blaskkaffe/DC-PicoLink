@@ -903,3 +903,20 @@ what to look at.
   when it comes from flash. Its report is not saved on the virtual card.
 * Not changed: KallistiOS repeats a failed SD read once without a word ("0 failed reads" is not "clean"), and a read
   that meets a commit waits longer than KallistiOS does; the log says how long each commit took.
+
+### 2026-12-24: the session log, read through before the hardware run
+
+Sessions 1-7 (0.5.0.9-0.5.0.19) against the code. In session 7 (144 KB in 8 min): dccheck's reports
+22 %, a line per packet 20 % (half of them dccheck's own HTTP), W5500 frame traces 18 %, counters 12 %,
+15 % of everything exact repeats. Changed (ESP32 only):
+* Cloud faults were only on the page: cloudsave.c says them now (say_state), and what was copied; the
+  virtual card says why it does not start.
+* The session file starts with a summary and has the storage's state (flash, cloud, virtual card, saves).
+* An automatic test cleared the start's lines, the reason of the last restart with them: they are kept
+  (the first 30 s, 6 KB) and put at the top of the new session.
+* The copy in flash: a clear asked for during a session waited until the session was over, so nothing of
+  an automatic test was in flash until then; and with one erase per 30 s it took ~140 B/s where session 7
+  wrote ~300 B/s. Now sectors are erased ahead between sessions, and such a clear needs no erase. Found by
+  reading and in the host test, not seen on the hardware.
+Later: fewer frame traces and packet lines, "frames to Pi" when they go to the ESP32 (Trident's code), the
+time of day, the cut "PPP is up" line.

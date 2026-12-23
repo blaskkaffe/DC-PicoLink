@@ -80,6 +80,11 @@ void vcard_info(int *k, char *title, size_t cap, int *slot) {
     *k = up ? slots : 0; *slot = play.slot;
     strlcpy(title, up ? play_t1 : "", cap);
 }
+size_t vcard_info_json(char *out, size_t cap) {
+    return (size_t)snprintf(out, cap, "{\"on\":%s,\"up\":%s,\"images\":%d,\"reads\":%lu,\"writes\":%lu,\"unsaved\":%s,\"kept\":%lu,\"refused\":%lu,\"err\":\"%s\"}",
+                            on ? "true" : "false", up ? "true" : "false", up ? slots : 0, (unsigned long)n_read, (unsigned long)n_written,
+                            vcard_unsaved() ? "true" : "false", up ? (unsigned long)v->stored : 0ul, up ? (unsigned long)v->refused : 0ul, err);
+}
 bool vcard_in_use(void) { return up && last_use_us && esp_timer_get_time() - last_use_us < 5000000; }
 
 /* files from the cloud the card does not show yet: a mounted card must not change, so they are put in when
@@ -196,7 +201,10 @@ again:
             up = !dc_session_busy() && open_card();
             int files = nfile;
             xSemaphoreGive(vlk);
+            static char said_e[sizeof err];                    /* once for each reason */
+            if (!up && !dc_session_busy() && err[0] && strcmp(err, said_e)) { say_line("Virtual SD card: FAULT: it did not start: %s", err); strlcpy(said_e, err, sizeof said_e); }
             if (!up) { vTaskDelay(pdMS_TO_TICKS(5000)); continue; }
+            said_e[0] = 0;
             say_line("Virtual SD card: on, %d files; the Dreamcast sees it when no card is in the slot", files);
         }
         int64_t now = esp_timer_get_time();
