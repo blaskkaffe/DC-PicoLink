@@ -446,9 +446,19 @@ static int be_get(const char *key, const char *name, uint8_t *out, size_t cap, s
     go_way(key, name, 2);
     return svc == SVC_DAV ? dav_get(key, name, out, cap, got) : svc == SVC_GOOGLE ? g_get(key, name, out, cap, got) : -1;
 }
+/* the saves in the cloud, for the page: its list as it was read last, and what went up since; -1 before the first list */
+static char (*ckeys)[SS_KEY]; static volatile int n_cloud = -1;
+static void cloud_has(const char *key) {
+    int n = n_cloud;
+    if (!ckeys || n < 0 || n >= NKEYS || !key) return;
+    for (int i = 0; i < n; i++) if (!strncmp(ckeys[i], key, SS_KEY)) return;
+    cs_cpy(ckeys[n], SS_KEY, key); n_cloud = n + 1;
+}
 static int be_put(const char *key, const char *name, const void *d, size_t n, const char *mime) {
     go_way(key, name, 1);
-    return svc == SVC_DAV ? dav_put(key, name, d, n, mime) : svc == SVC_GOOGLE ? g_put(key, name, d, n, mime) : -1;
+    int r = svc == SVC_DAV ? dav_put(key, name, d, n, mime) : svc == SVC_GOOGLE ? g_put(key, name, d, n, mime) : -1;
+    if (r >= 200 && r < 300 && !strcmp(name, "state.txt")) cloud_has(key);   /* written last: the save is whole */
+    return r;
 }
 static int be_list(char (*names)[SS_KEY], int max) {
     return svc == SVC_DAV ? dav_list(names, NULL, max) : svc == SVC_GOOGLE ? g_list(names, max) : -1;
@@ -668,6 +678,10 @@ static void sync_all(void) {
     }
     xSemaphoreGive(lk);
     int nc = be_list(cl, NKEYS);
+    if (nc >= 0) {
+        if (!ckeys) ckeys = ext_alloc(NKEYS * SS_KEY);
+        if (ckeys) { memcpy(ckeys, cl, (size_t)nc * SS_KEY); n_cloud = nc; }
+    }
     if (nc >= 0 && err_net) { err_net = false; last_err[0] = 0; }
     if (nc < 0) { err_net = true; snprintf(last_err, sizeof last_err, "the cloud did not answer the list (%d)", -nc); last_sync_us = esp_timer_get_time(); free(keys); free(cl); return; }
     for (int i = 0; i < nc && nk < NKEYS; i++) {
@@ -878,9 +892,9 @@ bool vstore_usage(int *vmu, unsigned long *free_kb) {
 size_t store_info_json(char *out, size_t cap) {
     bool ready = on && (svc == SVC_DAV ? d_url[0] != 0 : svc == SVC_GOOGLE && g_ref[0]), fail = on && task && !mounted && last_err[0];
     bool moved = way && esp_timer_get_time() - way_us < 3000000;
-    size_t k = (size_t)snprintf(out, cap, "{\"use\":%s,\"vcard\":%s,\"flash\":%d,\"cloud\":%d,\"way\":%d,\"svc\":%d,\"err\":", sdfs_using() ? "true" : "false",
+    size_t k = (size_t)snprintf(out, cap, "{\"use\":%s,\"vcard\":%s,\"flash\":%d,\"cloud\":%d,\"way\":%d,\"svc\":%d,\"cn\":%d,\"err\":", sdfs_using() ? "true" : "false",
                                 vcard_up() ? "true" : "false", fail ? 3 : vcard_up() || on, fail ? 0 : ready && (fbuf || moved) ? 2 : on && svc && last_err[0] ? 3 : ready,
-                                moved ? way : 0, svc);
+                                moved ? way : 0, svc, n_cloud);
     k += jstr(out + k, cap - k, on ? last_err : "");
     return k + (size_t)snprintf(out + k, cap - k, "}");
 }
@@ -1050,7 +1064,7 @@ static esp_err_t post_saves(httpd_req_t *r) {
         int n = httpd_req_recv(r, b, sizeof b - 1);
         if (n > 0) b[n] = 0;
         if (httpd_query_key_value(b, "on", v, sizeof v) == ESP_OK) { on = v[0] == '1'; save_u8("on", on); if (on) start_task(); }
-        if (httpd_query_key_value(b, "svc", v, sizeof v) == ESP_OK) { int s = atoi(v); if (s != svc) { svc = s; save_u8("svc", (uint8_t)s); last_err[0] = 0; sync_now = true; snap_have = false; nsnap = 0; g_ptok[0] = 0; } }
+        if (httpd_query_key_value(b, "svc", v, sizeof v) == ESP_OK) { int s = atoi(v); if (s != svc) { svc = s; n_cloud = -1; save_u8("svc", (uint8_t)s); last_err[0] = 0; sync_now = true; snap_have = false; nsnap = 0; g_ptok[0] = 0; } }
         if (httpd_query_key_value(b, "url", v, sizeof v) == ESP_OK) { char d[160]; cs_urldec(v, strlen(v), d, sizeof d); cs_cpy(d_url, sizeof d_url, d); save_str("dav_url", d_url); }
         if (httpd_query_key_value(b, "user", v, sizeof v) == ESP_OK) { char d[64]; cs_urldec(v, strlen(v), d, sizeof d); cs_cpy(d_user, sizeof d_user, d); save_str("dav_user", d_user); }
         if (httpd_query_key_value(b, "pass", v, sizeof v) == ESP_OK && v[0]) { char d[64]; cs_urldec(v, strlen(v), d, sizeof d); cs_cpy(d_pass, sizeof d_pass, d); save_str("dav_pass", d_pass); }
