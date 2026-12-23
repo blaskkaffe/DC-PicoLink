@@ -831,10 +831,26 @@ bool vstore_block(uint64_t h, uint8_t *out) {
 }
 
 /* ---------- the task ---------- */
+/* what the page shows as the state goes into the log too: an error when it comes or changes (at most one line in
+   30 s), when it is over, and what was copied (2026-12-24: a failed copy left no trace in the session log) */
+static void say_state(void) {
+    static char said[sizeof last_err]; static int64_t t; static uint32_t up0, down0;
+    if (n_up != up0 || n_down != down0) {
+        say_line("Save backups: copied %lu to the cloud, %lu from it", (unsigned long)(n_up - up0), (unsigned long)(n_down - down0));
+        up0 = n_up; down0 = n_down;
+    }
+    int64_t now = esp_timer_get_time();
+    if (!strcmp(said, last_err) || (t && now - t < 30000000)) return;
+    t = now;
+    if (last_err[0]) say_line("Save backups: FAULT: %s", last_err);
+    else say_line("Save backups: works again");
+    strlcpy(said, last_err, sizeof said);
+}
 static void cs_task(void *arg) {
     (void)arg;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+        say_state();
         if (!on) continue;
         if (!mounted) {
             xSemaphoreTake(lk, portMAX_DELAY);

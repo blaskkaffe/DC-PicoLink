@@ -15,6 +15,19 @@
 #include <stdbool.h>
 #include "ff.h"
 #include "diskio.h"
+#include <malloc.h>
+/* what the card takes of the box's PSRAM, and what happens when there is none */
+static size_t mem_now, mem_peak, mem_limit = (size_t)-1;
+static void *cnt_alloc(size_t n) {
+    if (mem_now + n > mem_limit) return NULL;
+    void *p = calloc(1, n);
+    mem_now += malloc_usable_size(p); if (mem_now > mem_peak) mem_peak = mem_now;
+    return p;
+}
+static void cnt_free(void *p) { if (p) { mem_now -= malloc_usable_size(p); free(p); } }
+#define VC_ALLOC(n) cnt_alloc(n)
+#define VC_FREE(p) cnt_free(p)
+#define VC_FILEMAX (128u * 1024u)                        /* as vcard.c */
 #include "../vcard_model.h"
 
 static int fails;
@@ -194,6 +207,25 @@ int main(void) {
     CHECK(remount());
     { int i = pf_find("OPENMENU/SAVES/Game number 005/SLOT2.VMU"); long n = get_file("OPENMENU/SAVES/Game number 005/SLOT2.VMU", rb, sizeof rb);
       CHECK(i >= 0 && n == 131072 && !memcmp(rb, pf[i].d, 131072)); }
+
+    /* memory: with an image written and being kept, at most 480 KB (vcard.c's own tables come on top: 90 KB; the box has
+       about 780 KB with the 512 KB traffic log). Without memory for the image a commit fails, forgets nothing, and
+       the next one keeps it (2026-12-23: 256 KB was taken for every commit, more than the box had) */
+    pattern(big, sizeof big, 777);
+    vc_commit(&v); mem_peak = mem_now;
+    CHECK(mem_now < 200 * 1024);
+    CHECK(put_file("OPENMENU/SAVES/Game number 001/SLOT3.VMU", big, sizeof big));
+    uint32_t s1 = stores;
+    mem_limit = mem_now + 150 * 1024;
+    CHECK(vc_commit(&v) == -1 && v.filebuf == NULL);
+    { long n = get_file("OPENMENU/SAVES/Game number 001/SLOT3.VMU", rb, sizeof rb); CHECK(n == 131072 && !memcmp(rb, big, 131072)); }
+    mem_limit = (size_t)-1;
+    CHECK(vc_commit(&v) > 0 && stores > s1);
+    CHECK(mem_peak < 480 * 1024);
+    { int i = pf_find("OPENMENU/SAVES/Game number 001/SLOT3.VMU"); CHECK(i >= 0 && pf[i].n == 131072 && !memcmp(pf[i].d, big, 200 * 512)); }
+    size_t pk = mem_peak;
+    vc_free(&v); CHECK(mem_now == 0);                     /* nothing left behind */
+    printf("  most memory while keeping an image: %zu KB\n", pk / 1024);
 
     printf(fails ? "vcard: %d failures\n" : "vcard: all ok (FatFs mounts the made-up card; openMenu's writes, deletes and long names reach the provider; other folders stay out; rebuilt and read back; 150 games; more than the overlay holds)\n", fails);
     return fails != 0;

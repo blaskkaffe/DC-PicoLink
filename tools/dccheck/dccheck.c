@@ -32,6 +32,7 @@
 #include <ppp/ppp.h>
 #include <fat/fs_fat.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -203,7 +204,7 @@ static void vm_scroll_poll(void) {
 
 static void progress(const char *fmt, ...);          /* rewrites the last screen line (below) */
 /* ---------- SD card on the serial port (the cable's slot) ---------- */
-static bool sd_there, sd_saved;
+static bool sd_there, sd_saved, sd_virt;
 /* a marker before each SD step, with the time since this program started: two freezes stopped
    ~30 s after start inside the SD test (2026-12-11/12), one between the write and the delete */
 static uint64_t t_start;
@@ -219,6 +220,7 @@ static void sd_checks(unsigned what) {
     if (sd_init() != 0) { sd_there = false; result("sd.init", 'S', "no SD card answered (none in the slot, or the cable serves none)"); return; }
     sd_there = true;
     uint64_t size = sd_get_size();
+    sd_virt = size == 133120ull * 512;            /* the box's virtual card (VC_BLOCKS) */
     result("sd.init", 'P', "%lu MB", (unsigned long)(size / (1024 * 1024)));
     static uint8_t blk[64 * 512] __attribute__((aligned(32)));
     if (what & SDT_READ) {
@@ -233,10 +235,10 @@ static void sd_checks(unsigned what) {
     if (!(what & (SDT_FILE | SDT_SHARED))) { mk("closing the card"); sd_shutdown(); return; }
 
     kos_blockdev_t dev; uint8_t pt = 0;
-    if (sd_blockdev_for_partition(0, &dev, &pt) != 0) { result("sd.fat", 'F', "no first partition"); return; }
+    if (sd_blockdev_for_partition(0, &dev, &pt) != 0) { result("sd.fat", 'F', "no first partition"); sd_shutdown(); return; }
     mk("mounting FAT");
     fs_fat_init();
-    if (fs_fat_mount("/sd", &dev, FS_FAT_MOUNT_READWRITE) != 0) { result("sd.fat", 'F', "partition type %02X: not FAT", pt); return; }
+    if (fs_fat_mount("/sd", &dev, FS_FAT_MOUNT_READWRITE) != 0) { result("sd.fat", 'F', "partition type %02X: not FAT", pt); sd_shutdown(); return; }
     int files = 0; file_t d = fs_open("/sd", O_RDONLY | O_DIR);
     if (d >= 0) { while (fs_readdir(d)) files++; fs_close(d); }
     result("sd.fat", 'P', "partition type %02X, %d entries in the root", pt, files);
@@ -244,17 +246,23 @@ static void sd_checks(unsigned what) {
     /* write, read back, delete: 256 KB with a pattern */
     if (what & SDT_FILE) {
     static uint8_t wb[16384], rb[16384];
+    /* the box's virtual card (65 MB, no real card has that size) keeps openMenu's folder only, files up to a VMU image;
+       there the file is read a second time after a pause, when it comes from the box's flash */
+    bool virt = sd_virt;
+    const char *sdf = virt ? "/sd/OPENMENU/DCCHECK.BIN" : "/sd/DCCHECK.BIN";
+    int nk = virt ? 8 : 16;                       /* 16 KB each */
+    if (virt) { mkdir("/sd/OPENMENU", 0755); result("sd.kind", 'I', "the box's virtual card: a 128 KB file in openMenu's folder"); }
     mk("writing DCCHECK.BIN");
     uint64_t tw = ms(); bool ok = true;
-    FILE *f = fopen("/sd/DCCHECK.BIN", "wb");
+    FILE *f = fopen(sdf, "wb");
     if (!f) ok = false;
-    for (int k = 0; ok && k < 16; k++) {
+    for (int k = 0; ok && k < nk; k++) {
         for (int i = 0; i < (int)sizeof wb; i++) wb[i] = (uint8_t)(i * 7 + k * 13 + (i >> 8));
         if (fwrite(wb, 1, sizeof wb, f) != sizeof wb) ok = false;
     }
     if (f && fclose(f) != 0) ok = false;
     uint64_t dtw = ms() - tw;
-    result("sd.write", ok ? 'P' : 'F', "256 KB in %lu ms = %lu KB/s", (unsigned long)dtw, (unsigned long)(dtw ? 262144 / dtw : 0));
+    result("sd.write", ok ? 'P' : 'F', "%d KB in %lu ms = %lu KB/s", nk * 16, (unsigned long)dtw, (unsigned long)(dtw ? (uint32_t)nk * 16384u / dtw : 0));
     if (ok) {
         /* twice: a block wrong both times was written wrong; wrong only the first time was read stale.
            Each pass says at once what it found (a freeze after it then shows where), a read error with
@@ -265,17 +273,17 @@ static void sd_checks(unsigned what) {
                 /* the box may have saved its traffic log meanwhile: read the file system again first */
                 mk("mounting FAT again");
                 fs_fat_unmount("/sd");
-                thd_sleep(1000);
+                thd_sleep(virt ? 8000 : 1000);
                 if (fs_fat_mount("/sd", &dev, FS_FAT_MOUNT_READWRITE) != 0) { result("sd.readback2", 'F', "the card's file system could not be read again"); break; }
             }
             mk(pass ? "reading it back again" : "reading it back");
             uint64_t tr = ms(); int bad = 0, err = 0; long first = -1; int got = -1, want = -1; uint64_t tfail = 0;
-            f = fopen("/sd/DCCHECK.BIN", "rb");
+            f = fopen(sdf, "rb");
             if (!f) err = errno;
-            for (int k = 0; f && k < 16; k++) {
+            for (int k = 0; f && k < nk; k++) {
                 uint64_t t1 = ms();
                 errno = 0;
-                if (fread(rb, 1, sizeof rb, f) != sizeof rb) { err = errno ? errno : -1; tfail = ms() - t1; bad += 32 * (16 - k); first = (long)k * 16384; got = -2; break; }
+                if (fread(rb, 1, sizeof rb, f) != sizeof rb) { err = errno ? errno : -1; tfail = ms() - t1; bad += 32 * (nk - k); first = (long)k * 16384; got = -2; break; }
                 for (int i = 0; i < (int)sizeof wb; i++) wb[i] = (uint8_t)(i * 7 + k * 13 + (i >> 8));
                 for (int s = 0; s < 32; s++) {               /* 512-byte sectors */
                     if (!memcmp(rb + s * 512, wb + s * 512, 512)) continue;
@@ -283,15 +291,15 @@ static void sd_checks(unsigned what) {
                     if (first < 0) for (int i = s * 512; i < s * 512 + 512; i++) if (rb[i] != wb[i]) { first = (long)k * 16384 + i; got = rb[i]; want = wb[i]; break; }
                 }
             }
-            if (f) fclose(f); else bad = 512;
+            if (f) fclose(f); else bad = nk * 32;
             uint64_t dtr = ms() - tr;
             const char *nm = pass ? "sd.readback2" : "sd.readback";
             if (!f) result(nm, 'F', "the file could not be opened (errno %d)", err);
-            else if (got == -2) result(nm, 'F', "read error at byte %ld (errno %d, that read took %lu ms), %d of 512 sectors not read",
-                                       first, err, (unsigned long)tfail, bad);
-            else if (bad) result(nm, 'F', "%d of 512 sectors differ, first at byte %ld (%02X, wanted %02X)", bad, first, got & 255, want & 255);
-            else result(nm, pass ? 'I' : 'P', pass ? "same data now: the first read failed or was stale" : "same data, %lu ms = %lu KB/s",
-                        (unsigned long)dtr, (unsigned long)(dtr ? 262144 / dtr : 0));
+            else if (got == -2) result(nm, 'F', "read error at byte %ld (errno %d, that read took %lu ms), %d of %d sectors not read",
+                                       first, err, (unsigned long)tfail, bad, nk * 32);
+            else if (bad) result(nm, 'F', "%d of %d sectors differ, first at byte %ld (%02X, wanted %02X)", bad, nk * 32, first, got & 255, want & 255);
+            else result(nm, pass && bad1 ? 'I' : 'P', pass && bad1 ? "same data now: the first read failed or was stale" : "same data, %lu ms = %lu KB/s",
+                        (unsigned long)dtr, (unsigned long)(dtr ? (uint32_t)nk * 16384u / dtr : 0));
             if (bad && got == -2) {                          /* does the card still read at all? */
                 uint64_t t1 = ms(); errno = 0;
                 int r = sd_read_blocks(0, 1, blk);
@@ -302,11 +310,11 @@ static void sd_checks(unsigned what) {
                        r ? "fail" : "ok", e0, d1, r8 ? "fail" : "ok", errno, (unsigned long)(ms() - t1));
             }
             if (!pass) bad1 = bad;
-            if (!bad1) break;
+            if (!bad1 && !virt) break;
         }
     }
     mk("deleting it");
-    result("sd.delete", unlink("/sd/DCCHECK.BIN") == 0 ? 'P' : 'F', "test file removed");
+    result("sd.delete", unlink(sdf) == 0 ? 'P' : 'F', "test file removed");
     }
     if (!(what & SDT_SHARED)) { mk("closing the card"); fs_fat_unmount("/sd"); sd_shutdown(); return; }
 
@@ -407,7 +415,7 @@ static void isp_checks(void) {
 }
 
 static void sd_save_report(const char *text, size_t n) {
-    if (!sd_there) return;
+    if (!sd_there || sd_virt) return;             /* the virtual card keeps only openMenu's folder; the box has the report anyway */
     /* each step on the screen: the "all" SD test stopped somewhere here after sd.after_isp (2026-12-13) */
     kos_blockdev_t dev; uint8_t pt;
     progress("saving the report on the card: starting the card...");

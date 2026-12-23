@@ -200,11 +200,21 @@ static bool sess_clear_flash;                     /* "New session": erase the fl
 static int sl_rd(void *c, uint32_t a, void *p, uint32_t n) { (void)c; return esp_partition_read(sl_part, a, p, n) != ESP_OK; }
 static int sl_wr(void *c, uint32_t a, const void *p, uint32_t n) { (void)c; return esp_partition_write(sl_part, a, p, n) != ESP_OK; }
 static int sl_er(void *c, uint32_t a) { (void)c; return esp_partition_erase_range(sl_part, a, SL_SECT) != ESP_OK; }
+/* the status lines of this start's first 30 s: a new session (an automatic test makes one) begins with them */
+#define BOOT_CAP 6144u
+#define BOOT_HEAD "---- from this start of the box ----\n"
+static char *boot_txt;
+static volatile size_t boot_n;
 static void sl_back(void *c, const char *p, uint32_t n) { (void)c; session_put(p, n); }
 
 void session_clear(void) {
     if (!sess) return;
     xSemaphoreTake(sess_lock, portMAX_DELAY); sess_wr = 0; sess_flushed = 0; sess_clear_flash = sl_part != NULL; xSemaphoreGive(sess_lock);
+    if (boot_n) {                                        /* why the box started (a crash report too) stays */
+        session_put(BOOT_HEAD, sizeof BOOT_HEAD - 1);
+        session_put(boot_txt, boot_n);
+        session_put("---- the new session ----\n", 26);
+    }
 }
 
 static void sesslog_task(void *a) {
@@ -218,8 +228,8 @@ static void sesslog_task(void *a) {
         bool clr = sess_clear_flash;
         xSemaphoreGive(sess_lock);
         if (clr) {
-            if (busy) continue;                          /* erasing 128 KB stops the caches ~1 s: not during a call */
-            sl_clear(&sl);
+            if (busy) sl_forget(&sl);                    /* erasing 128 KB stops the caches ~1 s: not during a call */
+            else sl_clear(&sl);
             xSemaphoreTake(sess_lock, portMAX_DELAY); sess_clear_flash = false; xSemaphoreGive(sess_lock);
         }
         for (int pass = 0; pass < (busy ? 1 : 64); pass++) {
@@ -233,7 +243,7 @@ static void sesslog_task(void *a) {
             if (!n) break;
             int64_t now = esp_timer_get_time();
             bool may_erase = !busy || now - last_busy_erase > 30LL * 1000000;
-            bool pre = sl.next_erased, had = sl.have; uint32_t seq0 = sl.seq;
+            bool pre = sl.ahead > 0, had = sl.have; uint32_t seq0 = sl.seq;
             uint32_t k = sl_append(&sl, b, n, may_erase);
             if (busy && (sl.seq != seq0 || sl.have != had) && !pre) last_busy_erase = now;   /* it erased a sector */
             xSemaphoreTake(sess_lock, portMAX_DELAY);
@@ -241,7 +251,9 @@ static void sesslog_task(void *a) {
             xSemaphoreGive(sess_lock);
             if (k < n) break;
         }
-        if (!busy) sl_prepare(&sl);
+        /* room for the next session: 48 KB erased ahead (96 KB when an automatic test is armed: it clears the log
+           anyway), one sector a second, not while the Dreamcast reads the virtual SD card */
+        if (!busy && !vcard_in_use()) sl_prepare(&sl, testplan_armed() ? 24 : 12);
     }
 }
 
@@ -265,6 +277,14 @@ static void session_line(const char *src, const char *text, size_t n) {
     char h[40];
     uint64_t ms = (uint64_t)(esp_timer_get_time() / 1000);
     int k = snprintf(h, sizeof h, "%7lu.%01lu [%s] ", (unsigned long)(ms / 1000), (unsigned long)(ms % 1000 / 100), src);
+    if (boot_txt && ms < 30000 && k > 0 && src[0] != 's') {      /* not the serial bytes ("ser...") */
+        xSemaphoreTake(sess_lock, portMAX_DELAY);
+        if (boot_n + (size_t)k + n + 1 <= BOOT_CAP) {
+            memcpy(boot_txt + boot_n, h, (size_t)k); memcpy(boot_txt + boot_n + k, text, n);
+            boot_txt[boot_n + (size_t)k + n] = '\n'; boot_n += (size_t)k + n + 1;
+        }
+        xSemaphoreGive(sess_lock);
+    }
     if (k > 0) session_put(h, (size_t)k);
     session_put(text, n);
     session_put("\n", 1);
@@ -466,6 +486,7 @@ void app_main(void) {
     log_lock = xSemaphoreCreateMutex();
     sess_lock = xSemaphoreCreateMutex();
     sess = heap_caps_calloc(1, SESS_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);   /* PSRAM only: no session file without it */
+    boot_txt = ext_alloc(BOOT_CAP);
     sesslog_init();                                  /* the session from before the restart, back from flash */
     logi = ext_alloc(LOG_N * sizeof *logi);
     logt = ext_alloc(LOG_TXT);

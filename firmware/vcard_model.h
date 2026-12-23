@@ -525,19 +525,17 @@ static bool vc__drop_same(vc_t *v, uint32_t lba) {
 /* hand the Dreamcast's changes to the provider; returns files stored + removed, -1 on no memory */
 static inline int vc_commit(vc_t *v) {
     vc_parse_t ps = { 0 };
-    v->filebuf = VC_ALLOC(VC_FILEMAX);
-    if (!v->filebuf) return -1;
     ps.cap = VC_NODES;
     ps.f = VC_ALLOC(sizeof(vc_pf_t) * (size_t)ps.cap);
     ps.pool = VC_ALLOC(sizeof(uint16_t) * VC_POOL);
-    if (!ps.f || !ps.pool) { VC_FREE(ps.f); VC_FREE(ps.pool); VC_FREE(v->filebuf); v->filebuf = NULL; return -1; }
+    if (!ps.f || !ps.pool) { VC_FREE(ps.f); VC_FREE(ps.pool); return -1; }
     vc__parse_dir(v, &ps, -1, 0, "", 0);
 #ifdef VC_DEBUG
     for (int i = 0; i < ps.n; i++) printf("  parsed %s%s first %u size %u clus %u parent %d\n", ps.f[i].path, ps.f[i].dir ? "/" : "", ps.f[i].first, ps.f[i].size, ps.f[i].nclus, ps.f[i].parent);
 #endif
-    int changes = 0;
+    int changes = 0; uint32_t fcap = 0; bool nomem = false;
     uint8_t *kept = VC_ALLOC((size_t)ps.n + 1); uint32_t *ids = VC_ALLOC(sizeof(uint32_t) * ((size_t)ps.n + 1)), *sizes = VC_ALLOC(sizeof(uint32_t) * ((size_t)ps.n + 1));
-    if (!kept || !ids || !sizes) { VC_FREE(kept); VC_FREE(ids); VC_FREE(sizes); VC_FREE(ps.f); VC_FREE(ps.pool); VC_FREE(v->filebuf); v->filebuf = NULL; return -1; }
+    if (!kept || !ids || !sizes) { VC_FREE(kept); VC_FREE(ids); VC_FREE(sizes); VC_FREE(ps.f); VC_FREE(ps.pool); return -1; }
     for (int i = 0; i < ps.n; i++) {
         vc_pf_t *f = &ps.f[i];
         if (f->dir || !v->p.accept(v->p.ctx, f->path)) continue;
@@ -547,6 +545,11 @@ static inline int vc_commit(vc_t *v) {
                     !memcmp(v->pool + v->node[o].chain_at, ch, sizeof(uint16_t) * f->nclus) && !vc__ov_in_chain(v, ch, f->nclus);
         if (same) { kept[i] = 1; ids[i] = v->node[o].id; sizes[i] = v->node[o].size; continue; }
         if (f->size > VC_FILEMAX || (uint32_t)f->nclus * VC_CLUS < f->size) { v->too_big++; continue; }
+        if (f->size > fcap) {                          /* only as much as the biggest file that changed */
+            VC_FREE(v->filebuf); fcap = (f->size + 4095u) & ~4095u;
+            v->filebuf = VC_ALLOC(fcap);
+            if (!v->filebuf) { nomem = true; break; }
+        }
         uint8_t b[VC_BS];
         for (uint32_t off = 0; off < f->size; off += VC_BS) {
             vc_read(v, vc_clus_lba(ch[off / VC_CLUS]) + (off % VC_CLUS) / VC_BS, b);
@@ -555,6 +558,10 @@ static inline int vc_commit(vc_t *v) {
         uint32_t id = 0, sz = f->size;
         if (v->p.store(v->p.ctx, f->path, v->filebuf, f->size, &id, &sz)) { kept[i] = 1; ids[i] = id; sizes[i] = sz; v->stored++; changes++; }
         else v->refused++;
+    }
+    if (nomem) {                                       /* nothing is forgotten: the next commit goes over all of it again */
+        VC_FREE(kept); VC_FREE(ids); VC_FREE(sizes); VC_FREE(ps.f); VC_FREE(ps.pool);
+        return -1;
     }
     /* deleted: kept before, not on the card now */
     for (int i = 1; i < v->nnode; i++) {

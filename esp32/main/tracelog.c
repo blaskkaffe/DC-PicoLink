@@ -32,9 +32,10 @@
 
 /* PSRAM budget (2 MB, 2026-12-13): this ring, the session's 384 KB, the save backups' buffers
    (~300 KB when on), TLS (all in PSRAM), task stacks and Wi-Fi/lwIP buffers. 1 MB here left too
-   little at peaks (0.5.0.2: 12 KB free); 768 KB still holds minutes of a game with every serial
+   little at peaks (0.5.0.2: 12 KB free); 512 KB (768 until 0.5.0.25: the virtual SD card needs
+   570 KB while it keeps a save) still holds minutes of a game with every serial
    byte, and the SD card gets it every minute. */
-#define RING_PSRAM   (768u * 1024u)
+#define RING_PSRAM   (512u * 1024u)
 #define RING_SMALL   (256u * 1024u)
 #define SD_EVERY_US  (60LL * 1000000)
 #define SD_QUIET_US  (5LL * 1000000)     /* the Dreamcast left the card alone this long: between its card jobs */

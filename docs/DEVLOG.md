@@ -862,8 +862,8 @@ free their memory) and cppcheck over box, cable and dccheck (nothing real).
 * KallistiOS starts the card over (CMD0) after a failed read, still mounted: the card must stay as it is then. Only
   a CMD0 with nothing before it is a new start.
 * PSRAM: about 300 KB while on, 220 KB more during a commit; 550 KB are free with nothing going on, but a dccheck
-  run went down to 12 KB (0.5.0.19). **To check on hardware:** the memory report with the card on. Leave it off for
-  the automatic test run.
+  run went down to 12 KB (0.5.0.19). **To check on hardware:** the memory report with the card on. (2026-12-23:
+  it did not fit; see there. It may stay on for the automatic run since 0.5.0.26.)
 * The box handles one thing at a time: a read during a commit waits (the first image takes longest: every block is
   packed). openMenu asks again on a failed restore. The status line says how long a commit took.
 
@@ -886,3 +886,37 @@ it is unpacked in PSRAM with the ROM's inflate. ESP-IDF's IPv6, company Wi-Fi, c
 and rare curves are off (about 40 KB). Kept: the TLS error texts (the VPN's log lines use them) and PEM writing (the
 page's own https certificate). Not tried on hardware yet: the page, its https, the VPN, Google Drive and WebDAV are
 what to look at.
+
+### 2026-12-23: smoke test before the hardware run
+
+* **The virtual SD card could not have kept a VMU image on the box.** With an image written it holds about 340 KB of
+  PSRAM (its tables, the blocks, the path table), and a commit took 216 KB more: about 570 KB, with some 520 KB free
+  (550 before the VPN profiles were unpacked into PSRAM the same day). The PC tests never ran out of memory. Now: the
+  traffic log's ring is 512 KB (was 768), a commit takes only as much as the biggest changed file, and
+  tests/test_vcard.c has a ceiling and a commit without memory.
+* A save the store refused (flash full, the Dreamcast online) counted as done and was tried again only after the next
+  write. Now it stays unsaved, is tried again every 15 s, and the log says so.
+* The PSRAM lows in sessions 5-7 (7-12 KB) were there before each test session began: most likely the Trident
+  update, which takes 512 KB for its image (not proven).
+* dccheck's SD step wrote 256 KB to the card's root: the virtual card holds 176 KB and keeps only openMenu's folder,
+  so the step would have failed with nothing wrong. There it writes 128 KB in OPENMENU, and reads it again after 8 s,
+  when it comes from flash. Its report is not saved on the virtual card.
+* Not changed: KallistiOS repeats a failed SD read once without a word ("0 failed reads" is not "clean"), and a read
+  that meets a commit waits longer than KallistiOS does; the log says how long each commit took.
+
+### 2026-12-24: the session log, read through before the hardware run
+
+Sessions 1-7 (0.5.0.9-0.5.0.19) against the code. In session 7 (144 KB in 8 min): dccheck's reports
+22 %, a line per packet 20 % (half of them dccheck's own HTTP), W5500 frame traces 18 %, counters 12 %,
+15 % of everything exact repeats. Changed (ESP32 only):
+* Cloud faults were only on the page: cloudsave.c says them now (say_state), and what was copied; the
+  virtual card says why it does not start.
+* The session file starts with a summary and has the storage's state (flash, cloud, virtual card, saves).
+* An automatic test cleared the start's lines, the reason of the last restart with them: they are kept
+  (the first 30 s, 6 KB) and put at the top of the new session.
+* The copy in flash: a clear asked for during a session waited until the session was over, so nothing of
+  an automatic test was in flash until then; and with one erase per 30 s it took ~140 B/s where session 7
+  wrote ~300 B/s. Now sectors are erased ahead between sessions, and such a clear needs no erase. Found by
+  reading and in the host test, not seen on the hardware.
+Later: fewer frame traces and packet lines, "frames to Pi" when they go to the ESP32 (Trident's code), the
+time of day, the cut "PPP is up" line.

@@ -21,6 +21,8 @@ static esp_err_t chunks(httpd_req_t *r, const char *t) { return chunk(r, t, strl
 /* ---- personal data out of shared logs (redact_model.h): on by default, the page can turn it off ---- */
 #include "nvs.h"
 #include "redact_model.h"
+#include "sesssum_model.h"
+#include "esp_heap_caps.h"
 static int8_t priv = -1;
 bool privacy_on(void) {
     if (priv < 0) {
@@ -106,11 +108,27 @@ static esp_err_t get_session(httpd_req_t *r) {
     int k = snprintf(b, 4096, "DC-PicoLink testing session\nesp32 %s, up %llus\n\n",
                      esp_app_get_description()->version, (unsigned long long)(esp_timer_get_time() / 1000000));
     esp_err_t e = chunk(r, b, (size_t)k);
+    /* the summary: the session's text once through sesssum_model.h */
+    sm_t *sm = e == ESP_OK ? ext_alloc(sizeof *sm) : NULL;
+    if (sm) {
+        uint32_t so = 0, sl = 1;
+        while (sl) { size_t n = session_read(so, b, 4096, &sl); if (!n) break; sm_feed(sm, b, (uint32_t)n); so += (uint32_t)n; }
+        e = chunks(r, "== summary ==\n");
+        if (e == ESP_OK) e = chunk(r, b, sm_text(sm, b, 4096));
+        free(sm);
+    }
+    if (e == ESP_OK) {
+        k = snprintf(b, 4096, "Memory now / lowest since the start: PSRAM %u / %u KB, internal %u / %u KB\n\n",
+                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024));
+        e = chunk(r, b, (size_t)k);
+    }
     /* the box's state now, as the page shows it */
     static const struct { const char *name; size_t (*f)(char *, size_t); } st[] = {
         { "update", update_info_json }, { "net", net_info_json }, { "vpn", vpn_info_json },
         { "cable network", eth_info_json }, { "wifi", wifi_info_json }, { "wired", wired_info_json },
         { "usb modem", usbmodem_info_json }, { "dcnet", dcnet_info_json },
+        { "saves: flash and cloud", store_info_json }, { "virtual SD card", vcard_info_json }, { "game, saves, free space", sdfs_info_json },
     };
     for (size_t i = 0; e == ESP_OK && i < sizeof st / sizeof st[0]; i++) {
         k = snprintf(b, 4096, "== %s ==\n", st[i].name);
