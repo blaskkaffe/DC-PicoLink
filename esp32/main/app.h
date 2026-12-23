@@ -63,8 +63,20 @@ int vstore_hashes(const char *path, uint64_t *hh, uint32_t *nblk);
 bool vstore_block(uint64_t h, uint8_t *out512);
 /* vcard.c: the virtual SD card for openMenu's Serial VMU */
 void vcard_start(void);
+bool vcard_up(void);
+void vcard_info(int *slots, char *title, size_t cap, int *slot);   /* its Serial VMU images; the game that runs ("" none) */
+bool dc_is_off(void);                                   /* link.c: the cable says the Dreamcast is off */
+void sdfs_start(void);                                  /* sdfs.c: looks at the card in the slot now and then */
+size_t sdfs_info_json(char *out, size_t cap);           /* its saves, its free space; the game that runs */
+bool testplan_running(void);                            /* dcprog.c */
+bool vstore_usage(int *vmu, unsigned long *free_kb);    /* cloudsave.c: VMU saves backed up, room in the flash store */
+bool sdfs_using(void);                                  /* sdfs.c: this board reads or holds the card in the slot now */
+size_t store_info_json(char *out, size_t cap);          /* cloudsave.c: for the home card: flash, cloud, who uses the card */
 void vcard_register(void *httpd_handle);
 bool vcard_from_cable(const uint8_t *p, size_t n);      /* false: not for it */
+bool vcard_put(const char *path, const uint8_t *d, uint32_t n);   /* a file from the cloud; false = not now */
+bool vcard_unsaved(void);
+int vstore_cloud(const char *path);                     /* -1 not a file for the cloud, 0 not there yet, 1 it is */
 bool vcard_in_use(void);                                /* the Dreamcast used it in the last seconds */
 void cablefw_size_hint(size_t uf2_bytes);             /* cablefw.c: the .uf2's size, before its first piece */
 void dial_note(const char *number);                  /* ppp_srv.c: a word about a number some games refuse */
@@ -102,8 +114,10 @@ size_t link_last_answer(char *out, size_t cap, uint32_t *seq);
 
 /* ---- logs kept for the web page (main.c) ---- */
 /* status lines from the cable and the ESP32's own notes; each has a running number */
+char *gz_open(const uint8_t *gz, size_t n, size_t *len);   /* gz.c: a built-in gzip file, unpacked in PSRAM (free it); NULL: no room */
 void *ext_alloc(size_t n);                                /* main.c: zeroed memory in PSRAM (buffers that need no speed); NULL when it has no room */
 bool task_ext(TaskFunction_t fn, const char *name, uint32_t stack, void *arg, UBaseType_t prio, TaskHandle_t *h);   /* main.c: stack in PSRAM: never for a task that touches the flash */
+const char *uplink_kind(void);                          /* speedtest.c: this board's way out: "wifi", "eth" or "" */
 void speedtest_register(void *h);                         /* speedtest.c: the box's own Internet speed (/api/speedtest) */
 bool tcp_ok_here(const char *who);                       /* main.c: false (and a status line) in a PSRAM-stack task: no TCP connect there */
 void task_ext_end(void);                                  /* main.c: a task_ext task ends itself */

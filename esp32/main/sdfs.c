@@ -24,6 +24,7 @@
 #include "diskio_impl.h"
 #include "link_model.h"
 #include "sdlink_model.h"
+#include "playing_model.h"
 #include "app.h"
 
 #define ANSWER_MS     1500                /* per block, or per state question */
@@ -48,6 +49,11 @@ static bool owning;                       /* we hold the card for writing (SDLK_
 static uint16_t mount_dcw;                /* the Dreamcast's write count when the FAT was read */
 static int64_t last_write_us;
 static bool shared(void) { return (e.state & SDLK_SHARE) != 0; }
+/* reading or writing in the last 3 s, or holding it so that the Dreamcast waits */
+bool sdfs_using(void) {
+    int64_t t = esp_timer_get_time();
+    return owning || (fs && !lost && !shared()) || (last_op_us && t - last_op_us < 3000000) || (last_write_us && t - last_write_us < 3000000);
+}
 
 /* link task: one packet from the cable */
 void sdfs_from_cable(const uint8_t *p, size_t n) {
@@ -487,4 +493,82 @@ const char *sdfs_save(const char *folder, const char *name, bool append,
     else wrote();
     xSemaphoreGive(op_lk);
     return why;
+}
+
+/* ---- what is on the card in the slot, for the page: Serial VMU images, free space, the game that runs. Read
+   between the Dreamcast's requests (shared cables only), when it left the card alone; counted again only after a
+   write, and not while it is online. No flash here: the stack is in PSRAM. */
+static struct { bool ok, counted; int saves; int32_t free_mb; } si = { .free_mb = -1 };
+static play_t play; static char play_name[48];
+static size_t small_file(FIL *f, const char *path, char *b, size_t cap) {
+    char p[80]; UINT n = 0;
+    snprintf(p, sizeof p, "%s/%s", drv, path);
+    if (f_open(f, p, FA_READ) != FR_OK) return 0;
+    if (f_read(f, b, (UINT)cap, &n) != FR_OK) n = 0;
+    f_close(f);
+    return n;
+}
+static void count_saves(FF_DIR *d, FF_DIR *d2, FILINFO *fi) {
+    char p[80]; int k = 0;
+    snprintf(p, sizeof p, "%s/OPENMENU/SAVES", drv);
+    if (f_opendir(d, p) == FR_OK) {
+        while (f_readdir(d, fi) == FR_OK && fi->fname[0]) {
+            if (!(fi->fattrib & AM_DIR) || strlen(fi->fname) > 24) continue;
+            snprintf(p, sizeof p, "%s/OPENMENU/SAVES/%.24s", drv, fi->fname);
+            if (f_opendir(d2, p) != FR_OK) continue;
+            while (f_readdir(d2, fi) == FR_OK && fi->fname[0]) if (!(fi->fattrib & AM_DIR) && play_is_slot(fi->fname)) k++;
+            f_closedir(d2);
+        }
+        f_closedir(d);
+    }
+    si.saves = k;
+    /* the free count the card itself keeps (FAT32's FSINFO); without one no search: it would read the whole FAT */
+    si.free_mb = fs->free_clst <= fs->n_fatent - 2 ? (int32_t)((uint64_t)fs->free_clst * fs->csize / 2048u) : -1;
+    si.counted = true;
+}
+static void look_task(void *arg) {
+    (void)arg;
+    FIL *f = ext_alloc(sizeof *f); FF_DIR *d = ext_alloc(sizeof *d), *d2 = ext_alloc(sizeof *d2); FILINFO *fi = ext_alloc(sizeof *fi);
+    uint16_t dcw = 0; bool seen = false; int64_t own_w = 0;
+    while (f && d && d2 && fi) {
+        vTaskDelay(pdMS_TO_TICKS(5000));
+        if (!link_is_up()) { si.ok = false; seen = false; continue; }
+        op_lock();
+        if (!wake) wake = xSemaphoreCreateBinary();
+        bool here = ask_state('?', 0) && shared() && (e.state & SDLK_CARD) && !(e.state & SDLK_PI) && !owning;
+        bool off = dc_is_off();
+        if (!here) { if (!owning) { si.ok = si.counted = false; seen = false; } }
+        else if (!(e.state & SDLK_DC_BUSY) && !testplan_running()) {
+            if (off) { play_off(&play, e.dcw); play_name[0] = 0; }
+            if (!seen || e.dcw != dcw || own_w != last_write_us || (!si.counted && !dc_session_busy())) {
+                if (!refresh()) {
+                    uint16_t w = e.dcw; char b[64];
+                    if (!off) {
+                        size_t n = small_file(f, "OPENMENU/LASTDISC.TXT", b, 32);
+                        if (play_file(&play, b, n, w)) {
+                            char p[48], t[48] = ""; snprintf(p, sizeof p, "OPENMENU/SAVES/%s/TITLE.TXT", play.serial);
+                            play_title(t, sizeof t, b, small_file(f, p, b, sizeof b));
+                            strlcpy(play_name, t[0] ? t : play.serial, sizeof play_name);
+                        } else play_name[0] = 0;
+                    }
+                    if (!seen || e.dcw != dcw || own_w != last_write_us) si.counted = false;
+                    if (!si.counted && !dc_session_busy()) count_saves(d, d2, fi);
+                    si.ok = true; seen = true; dcw = w; own_w = last_write_us;
+                } else si.ok = false;
+            }
+        }
+        xSemaphoreGive(op_lk);
+    }
+    task_ext_end();
+}
+void sdfs_start(void) { task_ext(look_task, "sdlook", 5120, NULL, 2, NULL); }
+
+size_t sdfs_info_json(char *out, size_t cap) {
+    int vs = 0, slot = 0, vmu = 0; unsigned long kb = 0; char t[48];
+    vcard_info(&vs, t, sizeof t, &slot);
+    if (si.ok) { strlcpy(t, play_name, sizeof t); slot = play.slot; }
+    if (testplan_running()) { strlcpy(t, "dccheck (automatic test)", sizeof t); slot = 0; }
+    bool st = vstore_usage(&vmu, &kb);
+    return (size_t)snprintf(out, cap, "{\"run\":\"%s\",\"slot\":%d,\"sd\":%d,\"sdmb\":%ld,\"fl\":%d,\"flkb\":%ld}", t, slot, si.ok && si.counted ? si.saves : -1,
+                            si.ok ? (long)si.free_mb : -1L, vs + vmu, st ? (long)kb : -1L);
 }

@@ -1178,6 +1178,24 @@ static void autobaud_task(void) {
 static sdl_card_t sdcard;
 static sdl_src_t sdsrc;
 static bool sdc_attached;
+static bool sdc_bad;                                 /* something answers in the slot, but it cannot be used */
+static dl_t sdc_err;                                 /* read or write errors in the last 10 s */
+static bool sdc_reader;                              /* a card reader is wired: it answered, or its pull-ups are there */
+/* A reader has no wire that says it is there, but nearly all have pull-ups (10-50 kohm) on MISO and CS: stronger than
+   the RP2040's pull-down, so a pin that stays high against it has a reader. Called with no card answering only. */
+static __attribute__((noinline, optimize("Os"))) void sdc_look_reader(void) {
+    gpio_pull_down(PIN_SDC_MISO);
+    gpio_pull_down(PIN_SDC_CS);
+    gpio_set_dir(PIN_SDC_CS, GPIO_IN);
+    sleep_us(30);
+    bool h = gpio_get(PIN_SDC_MISO) || gpio_get(PIN_SDC_CS);
+    gpio_put(PIN_SDC_CS, 1);
+    gpio_set_dir(PIN_SDC_CS, GPIO_OUT);
+    gpio_disable_pulls(PIN_SDC_CS);
+    gpio_pull_up(PIN_SDC_MISO);
+    static uint8_t n;                                /* twice the same: a pin with nothing on it may read anything once */
+    if (h == sdc_reader) n = 0; else if (++n >= 2) { sdc_reader = h; n = 0; }
+}
 static void sdcard_init(void) {
     spi_init(SDC_SPI, 400000);
     spi_set_format(SDC_SPI, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
@@ -1282,6 +1300,8 @@ static void sdcard_task(void) {
         tried = true;
         dl_set(&wait, now, 2000000u);
         if (!sdl_init(&sdcard)) {
+            sdc_bad = strncmp(sdcard.why, "no card", 7) != 0;
+            if (!sdc_bad) sdc_look_reader();
             if (said_why != sdcard.why && log_up()) {
                 said_why = sdcard.why;
                 status("SD card slot: %s", sdcard.why);
@@ -1291,11 +1311,12 @@ static void sdcard_task(void) {
         said_why = NULL;
         vcl_detach(&vcl);                            /* a real card comes first */
         sdl_src_attach(&sdsrc, &sdcard);
-        sdc_attached = true;
+        sdc_attached = true; sdc_reader = true; sdc_bad = false;
         status("SD card: %lu MB %s in the slot; the Dreamcast sees it as its SD card",
                (unsigned long)(sdcard.blocks / 2048u), sdcard.sdhc ? "SDHC/SDXC" : "SD (byte addressed)");
         return;
     }
+    { static uint32_t e0; if (sdcard.errors != e0) { e0 = sdcard.errors; dl_set(&sdc_err, now, 10000000u); } }
     if (!src_poll(false)) {
         sdl_src_detach(&sdsrc, &sdcard);
         sdc_attached = false;
@@ -1498,7 +1519,7 @@ static bool link_deliver(void) {
     case LINK_CH_API: {
         static char out[600];
         if (LINK_TX_SIZE - (link_tx_wr - link_tx_rd) < LINK_MAX_WIRE) return false;
-        cable_api_t s = { .version = DC_VERSION, .mode = dc_mode, .baud = cur_baud, .wire = (uint32_t)(wire_baud + 0.5f),
+        cable_api_t s = { .version = DC_VERSION, .mode = dc_mode, .sd = !sd.present ? 0 : dl_ahead(&dc_sd_busy, time_us_32()) ? 2 : 1, .slot = sdc_bad || (sdc_attached && dl_ahead(&sdc_err, time_us_32())) ? 3 : sdc_attached ? 2 : sdc_reader, .sd_src = vcl.on ? "esp32" : sdc_attached ? "card" : "pi", .baud = cur_baud, .wire = (uint32_t)(wire_baud + 0.5f),
                           .force = dc_force, .route_ser = ser_to_link() ? "esp32" : ser_bridge() ? "usb<->esp32 (no Dreamcast)" : "usb",
                           .route_eth = eth_bridge() ? "usb<->esp32 (no Dreamcast)" : eth_to_link() ? "esp32" : "usb" };
         w5_get_miso(&s.miso_delay, &s.miso_sync, &s.miso_fall);

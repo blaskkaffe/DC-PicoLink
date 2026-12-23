@@ -142,4 +142,13 @@ static inline void usbm_first_line(const char *txt, char *out, size_t cap) {
         p = *e ? e + 1 : e;
     }
 }
+
+/* the line's speed in the modem's CONNECT answer ("CONNECT 33600/ARQ/V34"), 0 when it says none */
+static inline uint32_t usbm_rate(const char *l) {
+    uint32_t v = 0;
+    if (strncmp(l, "CONNECT", 7)) return 0;
+    for (l += 7; *l && (*l < '0' || *l > '9'); l++) { }
+    for (; *l >= '0' && *l <= '9' && v < 1000000u; l++) v = v * 10 + (uint32_t)(*l - '0');
+    return v;
+}
 #endif

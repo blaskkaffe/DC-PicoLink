@@ -49,6 +49,12 @@ static const char *uplink_name(void) {
     return k;
 }
 
+const char *uplink_kind(void) {
+    esp_netif_t *n = esp_netif_get_default_netif();
+    const char *k = n ? esp_netif_get_ifkey(n) : NULL;
+    return !k ? "" : !strncmp(k, "WIFI_STA", 8) ? "wifi" : !strcmp(k, "WIRED_UP") || !strcmp(k, "USB_UP") ? "eth" : "";
+}
+
 /* upload: one POST of ST_UP_BYTES, written in pieces (no buffer that big) */
 static int up_test(uint32_t *ms) {
     esp_http_client_config_t c = { .url = ST_HOST "/__up", .method = HTTP_METHOD_POST, .timeout_ms = 20000,

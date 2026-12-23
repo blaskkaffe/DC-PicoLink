@@ -19,6 +19,7 @@ int main(void) {
     usbm_init(&r);
     CHECK(lines(&r, "\r\nOK\r\n", ev, 8) == 1 && ev[0] == USBM_OK);
     CHECK(lines(&r, "ATZ0\r\r\nOK\r\n", ev, 8) == 1 && ev[0] == USBM_OK);          /* echo still on */
+    CHECK(usbm_rate("CONNECT 33600/ARQ/V34") == 33600 && usbm_rate("CONNECT") == 0 && usbm_rate("CONNECT:14400") == 14400 && usbm_rate("OK 5") == 0);
     CHECK(lines(&r, "\r\nCONNECT 33600/ARQ/V34\r\n", ev, 8) == 1 && ev[0] == USBM_CONNECT);
     CHECK(!strcmp(r.line, "CONNECT 33600/ARQ/V34"));
     CHECK(lines(&r, "\r\nERROR\r\n\r\nNO CARRIER\r\n\r\nBUSY\r\nRING\r\n", ev, 8) == 4 &&

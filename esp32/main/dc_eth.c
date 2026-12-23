@@ -46,7 +46,7 @@ static ipf_t ipf_in;                  /* packets to the Dreamcast (lwIP's task):
 static volatile int64_t last_dc_us = -QUIET_US * 2;
 static volatile bool active;
 static uint32_t lease_ip;              /* the Dreamcast's address: DHCP lease, or learnt from its frames (network order) */
-static struct { uint32_t rx, tx, tx_drop, rx_drop, leases; char last_ip[16]; } cnt;
+static struct { uint32_t rx, tx, tx_drop, rx_drop, leases, bytes; char last_ip[16]; } cnt;   /* bytes: both ways, for the page's speed */
 
 /* the first frames of each Dreamcast session, both ways, one line each in the log: shows where a
    game stops (no DNS question, an ARP without answer, a SYN without SYN-ACK) */
@@ -72,7 +72,7 @@ static esp_err_t tx_cb(void *h, void *buf, size_t len) {
        link full the frame is dropped, as a real W5500 drops what does not fit its receive buffer
        and a network card with a full ring does; TCP sends it again, a game's next UDP packet is
        newer anyway. The link ring (8 KiB) and the cable's W5500 buffer still absorb bursts. */
-    if (link_send(LINK_CH_ETH, buf, len)) { cnt.tx++; leds_dc_data++; return ESP_OK; }
+    if (link_send(LINK_CH_ETH, buf, len)) { cnt.tx++; cnt.bytes += len; leds_dc_data++; return ESP_OK; }
     cnt.tx_drop++;
     return ESP_OK;
 }
@@ -201,7 +201,7 @@ void eth_from_dc(const uint8_t *p, size_t n) {
             else say_line("Ethernet: the Dreamcast uses its fixed address " IPSTR " from another network: this box answers as its gateway and DNS (as DreamPi BBA Link)", IP2STR(&ip));
         }
     }
-    cnt.rx++; leds_dc_data++;
+    cnt.rx++; cnt.bytes += (uint32_t)n; leds_dc_data++;
     esp_netif_receive(eth_if, c, n, c);       /* lwIP frees it through free_cb */
 }
 
@@ -240,10 +240,10 @@ uint32_t dc_eth_tx_drops(void) { return cnt.tx_drop; }
 size_t eth_info_json(char *out, size_t cap) {
     return (size_t)snprintf(out, cap,
         "{\"up\":%s,\"active\":%s,\"frames_in\":%lu,\"frames_out\":%lu,\"out_dropped\":%lu,\"in_dropped\":%lu,"
-        "\"leases\":%lu,\"dc_ip\":\"%s\",\"ttl_fixed\":%lu,\"syn_dropped\":%lu}",
+        "\"leases\":%lu,\"dc_ip\":\"%s\",\"ttl_fixed\":%lu,\"syn_dropped\":%lu,\"bytes\":%lu}",
         eth_if ? "true" : "false", active ? "true" : "false",
         (unsigned long)cnt.rx, (unsigned long)cnt.tx, (unsigned long)cnt.tx_drop, (unsigned long)cnt.rx_drop,
-        (unsigned long)cnt.leases, cnt.last_ip, (unsigned long)ipf.ttl_fixed, (unsigned long)ipf.syn_dropped);
+        (unsigned long)cnt.leases, cnt.last_ip, (unsigned long)ipf.ttl_fixed, (unsigned long)ipf.syn_dropped, (unsigned long)cnt.bytes);
 }
 
 void dc_eth_start(void) {

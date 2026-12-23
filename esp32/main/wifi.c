@@ -93,14 +93,15 @@ void wifi_set_sta(const char *ssid, const char *pass) {
 
 bool wifi_sta_up(void) { return sta_up; }
 
+static int way_out(void);
 size_t wifi_info_json(char *out, size_t cap) {
     char s[80], a[80];
     json_escape(s, sizeof s, sta_ssid, strlen(sta_ssid));
     json_escape(a, sizeof a, ap_name, strlen(ap_name));
     wifi_ap_record_t ap; int rssi = 0;
     if (sta_up && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) rssi = ap.rssi;
-    return (size_t)snprintf(out, cap, "{\"ap\":\"%s\",\"ssid\":\"%s\",\"up\":%s,\"ip\":\"%s\",\"state\":\"%s\",\"err\":\"%s\",\"rssi\":%d}",
-                            a, s, sta_up ? "true" : "false", sta_up ? sta_ip : "", wifi_state_text(), wifi_error_text(), rssi);
+    return (size_t)snprintf(out, cap, "{\"ap\":\"%s\",\"ssid\":\"%s\",\"up\":%s,\"ip\":\"%s\",\"state\":\"%s\",\"err\":\"%s\",\"rssi\":%d,\"out\":%d}",
+                            a, s, sta_up ? "true" : "false", sta_up ? sta_ip : "", wifi_state_text(), wifi_error_text(), rssi, way_out());
 }
 
 /* ---- the search for networks (the page's list and the DC API's wifi.scan) ---- */
@@ -150,6 +151,8 @@ const char *wifi_ip_text(void) { return sta_up ? sta_ip : ""; }
 /* ---- the way out, watched (wifiq_model.h): the router and 1.1.1.1 pinged every 2 s, one at a time,
    while Wi-Fi is the way out (owner, 2026-12-12: a game's network message with nothing in the log) */
 static wq_t wq_router, wq_inet;
+/* for the page, while Wi-Fi is the way out: 1 the router does not answer, 2 the router does, the Internet does not */
+static int way_out(void) { return !sta_up || wired_uplink_up() ? 0 : wq_inet.out ? (wq_router.out ? 1 : 2) : 0; }
 static int ping_once(int s, uint32_t to, uint16_t seq, uint32_t *rtt_ms) {
     struct { struct icmp_echo_hdr h; uint8_t pad[24]; } req = { 0 };
     ICMPH_TYPE_SET(&req.h, ICMP_ECHO); ICMPH_CODE_SET(&req.h, 0);

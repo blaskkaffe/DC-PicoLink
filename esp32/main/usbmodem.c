@@ -546,9 +546,9 @@ static void modem_task(void *arg) {
 size_t usbmodem_info_json(char *out, size_t cap) {
     return (size_t)snprintf(out, cap,
         "{\"built\":true,\"present\":%s,\"id\":\"%s\",\"state\":\"%s\",\"calls\":%lu,\"answered\":%lu,\"failed\":%lu,"
-        "\"bytes_in\":%lu,\"bytes_out\":%lu,\"dialled\":\"%s\",\"dcnet\":%s}",
+        "\"bytes_in\":%lu,\"bytes_out\":%lu,\"dialled\":\"%s\",\"dcnet\":%s,\"rate\":%lu}",
         present ? "true" : "false", present ? usb_id : "", state, (unsigned long)cnt.calls, (unsigned long)cnt.answered,
-        (unsigned long)cnt.failed, (unsigned long)cnt.bytes_in, (unsigned long)cnt.bytes_out, cnt.dial, via_dcnet ? "true" : "false");
+        (unsigned long)cnt.failed, (unsigned long)cnt.bytes_in, (unsigned long)cnt.bytes_out, cnt.dial, via_dcnet ? "true" : "false", (unsigned long)(carrier ? usbm_rate(connect_line) : 0));
 }
 
 void usbmodem_start(void) {

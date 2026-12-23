@@ -193,6 +193,12 @@ bool link_eth_is_computer(void) {
     return c;
 }
 
+bool dc_is_off(void) {
+    xSemaphoreTake(info_lock, portMAX_DELAY);
+    bool off = strstr(cable_info, "link.mode offline") != NULL;
+    xSemaphoreGive(info_lock);
+    return off;
+}
 size_t link_cable_info(char *out, size_t cap) {
     xSemaphoreTake(info_lock, portMAX_DELAY);
     size_t n = strlen(cable_info);

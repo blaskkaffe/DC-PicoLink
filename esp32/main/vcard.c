@@ -20,6 +20,7 @@
 #include "esp_http_server.h"
 #include "esp_timer.h"
 #include "nvs.h"
+#include "playing_model.h"
 #include "app.h"
 #include "link_model.h"
 #define VC_ALLOC(n)  ext_alloc(n)
@@ -31,6 +32,8 @@ static bool reply(const void *p, size_t n) {
     return false;
 }
 #define VCL_REPLY(p, n) reply((p), (n))
+static bool put_waiting(vc_t *c);
+#define VCL_ON_START(c) put_waiting(c)
 #include "vcardlink_model.h"
 
 #define OVERLAY         352u                 /* blocks the Dreamcast wrote, held until they are in flash */
@@ -51,7 +54,39 @@ static char (*fpath)[VC_PATH];
 static int nfile;
 static int hash_of = -1; static uint64_t *hh; static uint32_t nhh;   /* the block list of the file read last */
 
+static bool p_read(void *c, uint32_t id, uint32_t off, uint8_t *b, uint32_t n);
+bool vcard_up(void) { return up; }
+
+/* what is on it, for the page: looked at every 5 s by the card's own task (its files are in flash) */
+static play_t play; static char play_t1[48]; static int slots;
+static void look(void) {                                  /* under vlk */
+    int k = 0;
+    for (int i = 1; i < v->nnode; i++) if (!v->node[i].dir && v->node[i].kept) {
+        char p[VC_PATH]; vc__path(v, i, p, sizeof p);
+        char *s = strrchr(p, '/');
+        if (s && play_is_slot(s + 1)) k++;
+    }
+    slots = k;
+    if (dc_is_off()) { play_off(&play, n_written); play_t1[0] = 0; return; }
+    uint8_t b[512]; int l = vc__node_by_path(v, "OPENMENU/LASTDISC.TXT");
+    size_t n = l > 0 && v->node[l].kept && v->node[l].size <= 32 && p_read(NULL, v->node[l].id, 0, b, 512) ? v->node[l].size : 0;
+    if (!play_file(&play, (const char *)b, n, n_written)) { play_t1[0] = 0; return; }
+    char tp[VC_PATH], t[48] = ""; snprintf(tp, sizeof tp, "OPENMENU/SAVES/%s/TITLE.TXT", play.serial);
+    l = vc__node_by_path(v, tp);
+    if (l > 0 && v->node[l].kept && p_read(NULL, v->node[l].id, 0, b, 512)) play_title(t, sizeof t, (const char *)b, v->node[l].size < 512 ? v->node[l].size : 512);
+    strlcpy(play_t1, t[0] ? t : play.serial, sizeof play_t1);
+}
+void vcard_info(int *k, char *title, size_t cap, int *slot) {
+    *k = up ? slots : 0; *slot = play.slot;
+    strlcpy(title, up ? play_t1 : "", cap);
+}
 bool vcard_in_use(void) { return up && last_use_us && esp_timer_get_time() - last_use_us < 5000000; }
+
+/* files from the cloud the card does not show yet: a mounted card must not change, so they are put in when
+   the Dreamcast starts it anew. A new image of the same size only changes what the blocks hold. Under vlk. */
+#define WAITING 64
+typedef struct { char path[VC_PATH]; uint32_t size; } wait_t;
+static wait_t *waiting; static int nwaiting;
 
 static int file_id(const char *path) {
     for (int i = 0; i < nfile; i++) if (!strcasecmp(fpath[i], path)) return i;
@@ -90,6 +125,31 @@ static bool p_remove(void *c, const char *path) { (void)c; hash_of = -1; return 
 /* openMenu's folder: SAVES, settings, LASTDISC */
 static bool p_accept(void *c, const char *path) { (void)c; return !strncasecmp(path, ROOT "/", sizeof ROOT); }
 
+static bool put_waiting(vc_t *c) {
+    int n = nwaiting; nwaiting = 0;
+    for (int i = 0; i < n; i++) { int f = file_id(waiting[i].path); if (f >= 0) vc_add(c, waiting[i].path, waiting[i].size, (uint32_t)f); }
+    return n > 0;
+}
+/* a file from the cloud: into the store, and on the card. False = not now: the Dreamcast uses the card, or wrote
+   something that is not kept yet */
+bool vcard_put(const char *path, const uint8_t *d, uint32_t n) {
+    xSemaphoreTake(vlk, portMAX_DELAY);
+    bool ok = !(up && (vcard_in_use() || v->writes_since_commit || nwaiting == WAITING)) && vstore_put(path, d, n) == 0;
+    if (ok && up) {
+        hash_of = -1;
+        int i = vc__node_by_path(v, path);
+        if (i <= 0 || v->node[i].size != n) {
+            int k = 0; while (k < nwaiting && strcasecmp(waiting[k].path, path)) k++;
+            snprintf(waiting[k].path, VC_PATH, "%s", path); waiting[k].size = n;
+            if (k == nwaiting) nwaiting++;
+        }
+    }
+    xSemaphoreGive(vlk);
+    return ok;
+}
+/* the Dreamcast wrote something that is not in the store yet */
+bool vcard_unsaved(void) { return up && v->writes_since_commit; }
+
 static void commit(void) {
     uint32_t s0 = v->stored, r0 = v->removed;
     int64_t t0 = esp_timer_get_time();
@@ -109,8 +169,9 @@ static bool open_card(void) {
     if (!fpath) fpath = ext_alloc(FILES * VC_PATH);
     if (!hh) hh = ext_alloc(256 * sizeof *hh);
     if (!mb) mb = xMessageBufferCreateWithCaps(4096, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!v || !fpath || !hh || !mb) { snprintf(err, sizeof err, "out of memory"); return false; }
-    nfile = 0; hash_of = -1;
+    if (!waiting) waiting = ext_alloc(WAITING * sizeof *waiting);
+    if (!v || !fpath || !hh || !mb || !waiting) { snprintf(err, sizeof err, "out of memory"); return false; }
+    nfile = 0; hash_of = -1; nwaiting = 0;
     vc_prov_t p = { NULL, p_list, p_read, p_store, p_remove, p_accept };
     if (!vc_init(v, &p, OVERLAY)) { vc_free(v); snprintf(err, sizeof err, "out of memory"); return false; }
     err[0] = 0;
@@ -120,7 +181,7 @@ static void vcard_task(void *arg) {
     (void)arg;
     static uint8_t *b;
     if (!b) b = ext_alloc(600);
-    int64_t t_offer = 0;
+    int64_t t_offer = 0, t_look = 0;
 again:
     while (on && b) {
         if (!up) {
@@ -142,6 +203,7 @@ again:
             if (r == 'w') { n_written++; last_write_us = last_use_us; }
             else if (r == 'r') n_read++;
         } else if (v->writes_since_commit && !dc_session_busy() && esp_timer_get_time() - last_use_us > COMMIT_IDLE_US) commit();
+        else if (now - t_look > 5000000 && now - last_use_us > 1000000) { t_look = now; look(); }   /* never while the Dreamcast reads */
         xSemaphoreGive(vlk);
     }
     offer(false);
@@ -172,6 +234,14 @@ static const char *start(void) {
     return ok ? NULL : "no memory for the task";
 }
 
+static void title_of(uint32_t id, uint32_t size, char *o, size_t cap) {
+    uint8_t b[512]; size_t n = size < cap - 1 ? size : cap - 1;
+    o[0] = 0;
+    if (!n || !p_read(NULL, id, 0, b, 512)) return;
+    for (size_t i = 0; i < n; i++) o[i] = b[i] < 32 || b[i] == '"' || b[i] == '\\' || b[i] > 126 ? ' ' : (char)b[i];
+    o[n] = 0;
+}
+
 /* ---- the page: GET /api/vcard (state and files), GET ?get=<path> (one file), POST ?on=0|1 ---- */
 static esp_err_t get_vcard(httpd_req_t *r) {
     char q[200], path[VC_PATH];
@@ -194,7 +264,7 @@ static esp_err_t get_vcard(httpd_req_t *r) {
         free(d);
         return ESP_OK;
     }
-    char t[VC_PATH + 160];
+    char t[VC_PATH + 260];
     httpd_resp_set_type(r, "application/json");
     snprintf(t, sizeof t, "{\"on\":%s,\"up\":%s,\"err\":\"%s\",\"unsaved\":%lu,\"read\":%lu,\"written\":%lu,\"files\":[", on ? "true" : "false", up ? "true" : "false", err,
              (unsigned long)(up ? v->writes_since_commit : 0), (unsigned long)n_read, (unsigned long)n_written);
@@ -207,7 +277,14 @@ static esp_err_t get_vcard(httpd_req_t *r) {
         if (more && !v->node[i].dir && v->node[i].kept) {
             char p[VC_PATH]; vc__path(v, i, p, sizeof p);
             for (char *c = p; *c; c++) if (*c == '"' || *c == '\\' || (unsigned char)*c < 32) *c = '_';
-            snprintf(t, sizeof t, "%s{\"p\":\"%s\",\"n\":%lu}", first ? "" : ",", p, (unsigned long)v->node[i].size);
+            /* a Serial VMU image: the game's title from the file next to it, and whether the cloud has it */
+            char ti[64] = ""; int c = vstore_cloud(p);
+            if (c >= 0) {
+                char *s = strrchr(p, '/'); char tp[VC_PATH]; snprintf(tp, sizeof tp, "%.*s/TITLE.TXT", (int)(s - p), p);
+                int k = vc__node_by_path(v, tp);
+                if (k > 0 && v->node[k].kept) title_of(v->node[k].id, v->node[k].size, ti, sizeof ti);
+            }
+            snprintf(t, sizeof t, "%s{\"p\":\"%s\",\"n\":%lu,\"c\":%d,\"t\":\"%s\"}", first ? "" : ",", p, (unsigned long)v->node[i].size, c, ti);
             first = false;
         }
         xSemaphoreGive(vlk);

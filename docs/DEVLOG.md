@@ -866,3 +866,23 @@ free their memory) and cppcheck over box, cable and dccheck (nothing real).
   the automatic test run.
 * The box handles one thing at a time: a read during a commit waits (the first image takes longest: every block is
   packed). openMenu asks again on a failed restore. The status line says how long a commit took.
+
+### 2026-12-22: the Serial VMU images in the cloud
+
+* One slot is one folder, `@<serial>.SLOT<n>.VMU`: the newest image under its own name (ready for a real SD card), the
+  last five as `old<k>.VMU`, state.txt last. An upload that breaks off leaves what state.txt speaks of whole.
+* The trap was openMenu's own way of working: it writes the VMU back over the slot at the next start. An image from
+  the cloud put into that slot while the game runs would be lost without a word. So the slot LASTDISC.TXT names takes
+  nothing; after the backup it is a conflict, and the other image goes into a free slot of the game.
+* Memory: the sync's buffers are only there during a sync, and a block the Dreamcast wrote only while it is held.
+* Known limit: a WebDAV folder list is read up to 32 KB (roughly 60 folders); images beyond it are still sent and
+  compared, but new ones from another box are not seen.
+
+### 2026-12-23: the program made smaller
+
+The ESP32's program had 47 KB (3 %) left of its 1472 KB slot; now 137 KB (9 %). The web page (65 KB, now 23) and the
+VPN profiles (33 KB, now 18) go in gzipped; a browser takes the page as it is, for the Dreamcast's programs and curl
+it is unpacked in PSRAM with the ROM's inflate. ESP-IDF's IPv6, company Wi-Fi, certificate requests, revocation lists
+and rare curves are off (about 40 KB). Kept: the TLS error texts (the VPN's log lines use them) and PEM writing (the
+page's own https certificate). Not tried on hardware yet: the page, its https, the VPN, Google Drive and WebDAV are
+what to look at.

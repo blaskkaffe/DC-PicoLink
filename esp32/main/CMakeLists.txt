@@ -17,9 +17,23 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${VPN_CONFS} ${VP
 list(LENGTH VPN_CONFS _n)
 message(STATUS "VPN profiles built in: ${_n}")
 
-idf_component_register(SRCS "main.c" "link.c" "wifi.c" "web.c" "sdfs.c" "ppp_srv.c" "dnsd.c" "dcnow.c" "dc_eth.c" "vpn.c" "ovpn.c" "pubip.c" "wired.c" "usbmodem.c" "usbport.c" "cableflash.c" "dcnet.c" "netlink.c" "portfwd.c" "dclan.c" "dnat.c" "dclog.c" "dpbba.c" "dcfix.c" "leds.c" "tracelog.c" "cablefw.c" "update.c" "https.c" "cloudsave.c" "vcard.c" "dcprog.c" "session.c" "burst.c" "usbeth.c" "speedtest.c"
+# the page (the string PAGE in web.c) and the VPN profiles go in gzipped: about 57 KB less (tools/page_gz.py, gz.c)
+set(GZ_TOOL "${CMAKE_CURRENT_LIST_DIR}/../../tools/page_gz.py")
+set(PAGE_GZ "${CMAKE_CURRENT_BINARY_DIR}/page.gz")
+set(VPN_GZ "${CMAKE_CURRENT_BINARY_DIR}/vpn.gz")
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    idf_build_get_property(_py PYTHON)
+    execute_process(COMMAND ${_py} "${GZ_TOOL}" page "${CMAKE_CURRENT_LIST_DIR}/web.c" "${PAGE_GZ}" RESULT_VARIABLE _r1)
+    execute_process(COMMAND ${_py} "${GZ_TOOL}" file "${VPN_OUT}" "${VPN_GZ}" RESULT_VARIABLE _r2)
+    if(_r1 OR _r2)
+        message(FATAL_ERROR "tools/page_gz.py failed")
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/web.c" "${GZ_TOOL}")
+endif()
+
+idf_component_register(SRCS "main.c" "link.c" "wifi.c" "web.c" "sdfs.c" "ppp_srv.c" "dnsd.c" "dcnow.c" "dc_eth.c" "vpn.c" "ovpn.c" "pubip.c" "wired.c" "usbmodem.c" "usbport.c" "cableflash.c" "dcnet.c" "netlink.c" "portfwd.c" "dclan.c" "dnat.c" "dclog.c" "dpbba.c" "dcfix.c" "leds.c" "tracelog.c" "cablefw.c" "update.c" "https.c" "cloudsave.c" "vcard.c" "dcprog.c" "session.c" "burst.c" "usbeth.c" "speedtest.c" "gz.c"
                        INCLUDE_DIRS "." "../../firmware"
-                       EMBED_TXTFILES "${VPN_OUT}"
+                       EMBED_FILES "${PAGE_GZ}" "${VPN_GZ}"
                        LDFRAGMENTS "linker.lf"
                        REQUIRES esp_driver_rmt mdns usb usb_host_cdc_acm esp_eth esp_driver_uart esp_driver_spi esp_driver_gpio esp_timer esp_wifi esp_netif esp_event nvs_flash esp_http_server esp_https_server esp_http_client esp-tls mbedtls lwip app_update fatfs esp_partition spi_flash)
 

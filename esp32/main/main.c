@@ -534,6 +534,7 @@ void app_main(void) {
     portfwd_start();
     cloudsave_start();              /* before the page: its handlers use the store's lock */
     vcard_start();
+    sdfs_start();
     web_start();
     tracelog_start();
     update_init();
