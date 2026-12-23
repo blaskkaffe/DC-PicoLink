@@ -35,6 +35,8 @@
 #define N_PICO "Trident"                     /* the RP2040 in the Dreamcast's serial port: cable, W5500 and SD card in one */
 #define N_ESP  "Poseidon"                    /* the ESP32: Wi-Fi, modem, servers, saves, this page */
 #define N_NAME "Project Atlantis"                       /* the page's title; files, logs and the network name keep dc-picolink */
+/* the page. Not compiled: the build reads this string, gzips it and puts it in (tools/page_gz.py) */
+#if 0
 static const char PAGE[] =
 "<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
 "<title>" N_NAME "</title><meta name=theme-color content=#0c0e11>"
@@ -291,6 +293,8 @@ static const char PAGE[] =
 "$('vco').onchange=e=>fetch('/api/vcard?on='+(e.target.checked?1:0),{method:'POST'}).then(()=>setTimeout(vcF,1500));vcF();setInterval(()=>{if(location.hash=='#saves')vcF()},5000);"
 "let svT=0;svF();setInterval(()=>{svT++;if(svS&&svS.on&&(svS.gcode||svT%3==0))svF()},2000);"
 "tick();sdst();dcrl();</script></body></html>";
+#endif
+extern const uint8_t page_gz[] asm("_binary_page_gz_start"), page_gz_end[] asm("_binary_page_gz_end");
 
 /* ---- the Dreamcast's requests off the server's one task (owner, 2026-12-13: "the page lost the
    ESP32" every time dccheck fetched a new version or the page itself over the serial line: the web
@@ -365,12 +369,11 @@ esp_err_t web_async(httpd_req_t *r, esp_err_t (*fn)(httpd_req_t *)) {
 }
 /* a request from the Dreamcast: its addresses, or anything on the Dreamcast network (192.168.98.0/24) */
 bool web_from_dc(httpd_req_t *r) {
-    struct sockaddr_in6 a; socklen_t l = sizeof a;
+    struct sockaddr_in a; socklen_t l = sizeof a;
     int fd = httpd_req_to_sockfd(r);
     if (fd < 0 || getpeername(fd, (struct sockaddr *)&a, &l) != 0) return false;
     uint32_t ip = 0;
-    if (a.sin6_family == AF_INET) ip = ((struct sockaddr_in *)&a)->sin_addr.s_addr;
-    else if (a.sin6_family == AF_INET6 && IN6_IS_ADDR_V4MAPPED(&a.sin6_addr)) ip = a.sin6_addr.un.u32_addr[3];
+    if (a.sin_family == AF_INET) ip = a.sin_addr.s_addr;
     if (!ip) return false;
     if ((lwip_ntohl(ip) & 0xFFFFFF00u) == 0xC0A86200u) return true;            /* 192.168.98.x */
     return ip == ppp_dc_ip() || ip == dc_eth_dc_ip() || ip == wired_dc_ip();
@@ -378,7 +381,17 @@ bool web_from_dc(httpd_req_t *r) {
 
 static esp_err_t page_send(httpd_req_t *r) {
     httpd_resp_set_type(r, "text/html");
-    return httpd_resp_send(r, PAGE, sizeof PAGE - 1);
+    char ae[64] = ""; size_t n = (size_t)(page_gz_end - page_gz);
+    esp_err_t h = httpd_req_get_hdr_value_str(r, "Accept-Encoding", ae, sizeof ae);
+    if ((h == ESP_OK || h == ESP_ERR_HTTPD_RESULT_TRUNC) && strstr(ae, "gzip")) {
+        httpd_resp_set_hdr(r, "Content-Encoding", "gzip");
+        return httpd_resp_send(r, (const char *)page_gz, (ssize_t)n);
+    }
+    size_t len; char *p = gz_open(page_gz, n, &len);         /* the Dreamcast's programs and curl ask without */
+    if (!p) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory for the page");
+    h = httpd_resp_send(r, p, (ssize_t)len);
+    free(p);
+    return h;
 }
 static esp_err_t page(httpd_req_t *r) {
     return web_from_dc(r) ? web_async(r, page_send) : page_send(r);
@@ -653,11 +666,10 @@ esp_err_t dclog_get(httpd_req_t *r);
    least recently used for a new one, and the Dreamcast's many short requests (KallistiOS's TCP lingers)
    can push the phone's out. Said when all are in use, with whose they are, at most once a minute. */
 static bool fd_is_dc(int fd) {
-    struct sockaddr_in6 a; socklen_t l = sizeof a;
+    struct sockaddr_in a; socklen_t l = sizeof a;
     if (fd < 0 || getpeername(fd, (struct sockaddr *)&a, &l) != 0) return false;
     uint32_t ip = 0;
-    if (a.sin6_family == AF_INET) ip = ((struct sockaddr_in *)&a)->sin_addr.s_addr;
-    else if (a.sin6_family == AF_INET6 && IN6_IS_ADDR_V4MAPPED(&a.sin6_addr)) ip = a.sin6_addr.un.u32_addr[3];
+    if (a.sin_family == AF_INET) ip = a.sin_addr.s_addr;
     if (!ip) return false;
     return (lwip_ntohl(ip) & 0xFFFFFF00u) == 0xC0A86200u || ip == ppp_dc_ip() || ip == dc_eth_dc_ip() || ip == wired_dc_ip();
 }

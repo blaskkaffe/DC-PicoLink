@@ -11,6 +11,8 @@ s=$(grep -n 'PAGE\[\] *=' $f | head -1 | cut -d: -f1)
 e=$(awk -v s="$s" 'NR>s && /";$/ {print NR; exit}' $f)
 { echo '#include <stdio.h>'; grep '^#define N_' $f; sed -n "${s},${e}p" $f | sed 's/^static const char PAGE/const char PAGE/'; echo 'int main(void){fputs(PAGE,stdout);return 0;}'; } > "$out/p.c"
 gcc -w "$out/p.c" -o "$out/p" && "$out/p" > "$out/page.html"
+python3 -I tools/page_gz.py html $f "$out/page2.html"
+cmp "$out/page.html" "$out/page2.html" || { echo "FAIL tools/page_gz.py reads the page differently from a C compiler"; exit 1; }
 python3 -I -c "
 import re,sys
 h=open(sys.argv[1]).read()

@@ -114,6 +114,7 @@ size_t link_last_answer(char *out, size_t cap, uint32_t *seq);
 
 /* ---- logs kept for the web page (main.c) ---- */
 /* status lines from the cable and the ESP32's own notes; each has a running number */
+char *gz_open(const uint8_t *gz, size_t n, size_t *len);   /* gz.c: a built-in gzip file, unpacked in PSRAM (free it); NULL: no room */
 void *ext_alloc(size_t n);                                /* main.c: zeroed memory in PSRAM (buffers that need no speed); NULL when it has no room */
 bool task_ext(TaskFunction_t fn, const char *name, uint32_t stack, void *arg, UBaseType_t prio, TaskHandle_t *h);   /* main.c: stack in PSRAM: never for a task that touches the flash */
 const char *uplink_kind(void);                          /* speedtest.c: this board's way out: "wifi", "eth" or "" */

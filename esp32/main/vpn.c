@@ -40,8 +40,8 @@
 
 static const char *TAG = "vpn";
 
-extern const char vpn_profiles_start[] asm("_binary_vpn_profiles_txt_start");
-extern const char vpn_profiles_end[]   asm("_binary_vpn_profiles_txt_end");
+extern const uint8_t vpn_gz[] asm("_binary_vpn_gz_start"), vpn_gz_end[] asm("_binary_vpn_gz_end");
+static char *vpn_txt;                          /* the built-in profiles, unpacked into PSRAM at start */
 
 #define MAX_PROF 6
 /* only the server and where the profile's text is: the full profile (certificates, key) is parsed
@@ -347,8 +347,10 @@ static void parse_profiles(const char *txt) {
    box works reliably (owner, 2026-12-11). Profiles an older firmware stored in the "vpnprof"
    partition are not read. */
 static void load_profiles(void) {
-    size_t len = (size_t)(vpn_profiles_end - vpn_profiles_start);   /* EMBED_TXTFILES ends it with a NUL */
-    if (len > 1 && vpn_profiles_start[len - 1] == 0) { parse_profiles((const char *)vpn_profiles_start); if (nprof) src_name = "built in"; }
+    size_t len = 0;
+    vpn_txt = gz_open(vpn_gz, (size_t)(vpn_gz_end - vpn_gz), &len);
+    if (!vpn_txt) say_line("VPN: the built-in profiles could not be unpacked (memory?)");
+    if (vpn_txt) { parse_profiles(vpn_txt); if (nprof) src_name = "built in"; }
 }
 
 /* ---------- connect ---------- */
@@ -394,7 +396,7 @@ static bool load_conf(int i, ovpn_conf_t *cf) {
     char *txt = malloc(pr->len + 1);
     if (!txt) return false;
     bool ok = true;
-    memcpy(txt, (const char *)vpn_profiles_start + pr->off, pr->len);
+    memcpy(txt, vpn_txt + pr->off, pr->len);
     txt[pr->len] = 0;
     ok = ok && ovpn_conf_parse(txt, cf) == 0;
     free(txt);
