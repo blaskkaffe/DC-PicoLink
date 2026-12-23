@@ -24,6 +24,10 @@ w5500 miso.sweep
 speed serial 1562500
 speed serial 781250
 w5500 udp.burst speed kos.drops
+# 2026-12-23: the SD card: the one in the slot, or without one the ESP32's virtual card (new in 0.5.0.23): read speed,
+# then a 256 KB file written, read back and removed.
+sd read
+sd files
 # 2026-12-22: the modem last (dialling 1234567 by dccheck itself, 10 s quiet, then PPP; if that fails a second call
 # as KallistiOS programs do it). Any path comes after it, so its report reaches the box.
 modem
