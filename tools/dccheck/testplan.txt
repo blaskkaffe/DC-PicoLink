@@ -26,7 +26,7 @@ speed serial 781250
 w5500 udp.burst speed kos.drops
 # 2026-12-23: the SD card: the one in the slot, or without one the ESP32's virtual card (new in 0.5.0.23): read speed,
 # then a file written, read back and removed (256 KB; on the virtual card 128 KB in openMenu's folder, read back a
-# second time after 8 s, when it comes from the box's flash).
+# second time after 15 s, when it comes from the box's flash).
 sd read
 sd files
 # 2026-12-22: the modem last (dialling 1234567 by dccheck itself, 10 s quiet, then PPP; if that fails a second call

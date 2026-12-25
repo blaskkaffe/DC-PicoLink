@@ -20,6 +20,7 @@
 #include "esp_http_server.h"
 #include "esp_timer.h"
 #include "nvs.h"
+#include "esp_random.h"
 #include "playing_model.h"
 #include "app.h"
 #include "link_model.h"
@@ -53,6 +54,7 @@ static uint32_t n_read, n_written, n_full;
 static char (*fpath)[VC_PATH];
 static int nfile;
 static int hash_of = -1; static uint64_t *hh; static uint32_t nhh;   /* the block list of the file read last */
+static volatile bool hh_old;                 /* a newer version of it came from the cloud while the Dreamcast may be reading it */
 
 static bool p_read(void *c, uint32_t id, uint32_t off, uint8_t *b, uint32_t n);
 bool vcard_up(void) { return up; }
@@ -116,17 +118,19 @@ static bool p_read(void *c, uint32_t id, uint32_t off, uint8_t *b, uint32_t n) {
     memcpy(b, blk, n < 512 ? n : 512);
     return true;
 }
+static void serve(void);
+static void p_idle(void *c) { (void)c; serve(); }
 static bool p_store(void *c, const char *path, const uint8_t *d, uint32_t n, uint32_t *id, uint32_t *size) {
     (void)c;
     int f = file_id(path);
     if (f < 0) return false;
-    int r = vstore_put(path, d, n);
+    int r = vstore_put(path, d, n, serve);
     hash_of = -1;
     if (r) { if (n) snprintf(err, sizeof err, "%.60s not kept (%s)", path, r == -2 ? "the flash is full" : r == -1 ? "the Dreamcast is online, or a flash error" : "the name is too long"); return false; }
     *id = (uint32_t)f; *size = n; err[0] = 0;
     return true;
 }
-static bool p_remove(void *c, const char *path) { (void)c; hash_of = -1; return vstore_del(path) == 0; }
+static bool p_remove(void *c, const char *path) { (void)c; hash_of = -1; return vstore_del(path, serve) == 0; }
 /* openMenu's folder: SAVES, settings, LASTDISC */
 static bool p_accept(void *c, const char *path) { (void)c; return !strncasecmp(path, ROOT "/", sizeof ROOT); }
 
@@ -139,14 +143,18 @@ static bool put_waiting(vc_t *c) {
    something that is not kept yet */
 bool vcard_put(const char *path, const uint8_t *d, uint32_t n) {
     xSemaphoreTake(vlk, portMAX_DELAY);
-    bool ok = !(up && (vcard_in_use() || v->writes_since_commit || nwaiting == WAITING)) && vstore_put(path, d, n) == 0;
-    if (ok && up) {
-        hash_of = -1;
+    bool ok = !(up && (vcard_in_use() || v->writes_since_commit || nwaiting == WAITING));
+    xSemaphoreGive(vlk);                                  /* not held over the flash write (up to 2 s): the Dreamcast may start now */
+    if (!ok || vstore_put(path, d, n, NULL)) return false;
+    xSemaphoreTake(vlk, portMAX_DELAY);
+    if (up) {
+        /* a file it reads just now goes on in the version it began with (kept for four more) */
+        if (vcard_in_use()) hh_old = true; else hash_of = -1;
         int i = vc__node_by_path(v, path);
         if (i <= 0 || v->node[i].size != n) {
             int k = 0; while (k < nwaiting && strcasecmp(waiting[k].path, path)) k++;
-            snprintf(waiting[k].path, VC_PATH, "%s", path); waiting[k].size = n;
-            if (k == nwaiting) nwaiting++;
+            if (k < WAITING) { snprintf(waiting[k].path, VC_PATH, "%s", path); waiting[k].size = n; }
+            if (k < WAITING && k == nwaiting) nwaiting++;
         }
     }
     xSemaphoreGive(vlk);
@@ -160,7 +168,9 @@ static void commit(void) {
     uint32_t s0 = v->stored, r0 = v->removed, f0 = v->refused;
     int64_t t0 = esp_timer_get_time();
     int k = vc_commit(v);
+    if (k == VC_AGAIN) return;                            /* the Dreamcast wrote meanwhile: when it is quiet again */
     if (k > 0) say_line("Virtual SD card: %lu files kept, %lu deleted (%d ms)", (unsigned long)(v->stored - s0), (unsigned long)(v->removed - r0), (int)((esp_timer_get_time() - t0) / 1000));
+    else if (k == VC_FULL) snprintf(err, sizeof err, "more than %d files and folders on the card", VC_NODES - 1);
     else if (k < 0) snprintf(err, sizeof err, "no memory to keep what the Dreamcast wrote; trying again");
     /* not kept (no memory, the flash full or not writable now): still unsaved, again in a while, said once */
     static bool said;
@@ -170,10 +180,29 @@ static void commit(void) {
                                (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
     said = bad;
 }
+static uint32_t card_id;                                  /* this layout of the card (vcardlink_model.h) */
 static void offer(bool yes) {
-    uint8_t m[6] = { 'V', yes };
-    vcl__p32(m + 2, VC_BLOCKS);
+    uint8_t m[10] = { 'V', yes };
+    vcl__p32(m + 2, VC_BLOCKS); vcl__p32(m + 6, card_id);
     link_send(LINK_CH_SD, m, sizeof m);
+}
+static int64_t t_offer;
+static void offer_now_and_then(void) { int64_t now = esp_timer_get_time(); if (now - t_offer > 1000000) { t_offer = now; offer(true); } }
+/* one request from the cable; -2: a written block has no room (not answered: the cable sends it again) */
+static int request(const uint8_t *b, size_t n) {
+    int r = vcl_box_rx(v, b, n);
+    last_use_us = esp_timer_get_time();
+    if (r == 'w') { n_written++; last_write_us = last_use_us; }
+    else if (r == 'r') n_read++;
+    return r;
+}
+/* the Dreamcast's requests in the middle of a commit, called after every flash erase (vlk is held, by this task).
+   The card is as the Dreamcast left it until the commit's last step, which is not done if it wrote meanwhile. */
+static uint8_t *nb;
+static void serve(void) {
+    size_t n;
+    if (on) offer_now_and_then();                        /* switched off meanwhile: the cable must not take it again */
+    while (nb && (n = xMessageBufferReceive(mb, nb, 600, 0)) > 0) (void)request(nb, n);
 }
 static bool open_card(void) {
     if (!vstore_open(err, sizeof err)) return false;
@@ -182,9 +211,11 @@ static bool open_card(void) {
     if (!hh) hh = ext_alloc(256 * sizeof *hh);
     if (!mb) mb = xMessageBufferCreateWithCaps(4096, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!waiting) waiting = ext_alloc(WAITING * sizeof *waiting);
-    if (!v || !fpath || !hh || !mb || !waiting) { snprintf(err, sizeof err, "out of memory"); return false; }
-    nfile = 0; hash_of = -1; nwaiting = 0;
-    vc_prov_t p = { NULL, p_list, p_read, p_store, p_remove, p_accept };
+    if (!nb) nb = ext_alloc(600);
+    if (!v || !fpath || !hh || !mb || !waiting || !nb) { snprintf(err, sizeof err, "out of memory"); return false; }
+    nfile = 0; hash_of = -1; hh_old = false; nwaiting = 0;
+    card_id = esp_random() | 1;
+    vc_prov_t p = { NULL, p_list, p_read, p_store, p_remove, p_accept, p_idle };
     if (!vc_init(v, &p, OVERLAY)) { vc_free(v); snprintf(err, sizeof err, "out of memory"); return false; }
     err[0] = 0;
     return true;
@@ -193,7 +224,7 @@ static void vcard_task(void *arg) {
     (void)arg;
     static uint8_t *b;
     if (!b) b = ext_alloc(600);
-    int64_t t_offer = 0, t_look = 0;
+    int64_t t_look = 0;
 again:
     while (on && b) {
         if (!up) {
@@ -208,23 +239,25 @@ again:
             say_line("Virtual SD card: on, %d files; the Dreamcast sees it when no card is in the slot", files);
         }
         int64_t now = esp_timer_get_time();
-        if (now - t_offer > 1000000) { t_offer = now; offer(true); }
+        offer_now_and_then();
         size_t n = xMessageBufferReceive(mb, b, 600, pdMS_TO_TICKS(250));
         xSemaphoreTake(vlk, portMAX_DELAY);
         if (n) {
-            int r = vcl_box_rx(v, b, n);
-            last_use_us = esp_timer_get_time();
-            if (r == -2) { n_full++; commit(); r = vcl_box_rx(v, b, n); }   /* no room: what is whole goes to flash first */
-            if (r == 'w') { n_written++; last_write_us = last_use_us; }
-            else if (r == 'r') n_read++;
-        } else if (v->writes_since_commit && !dc_session_busy() && now - last_use_us > COMMIT_IDLE_US && now > again_us) commit();
-        else if (now - t_look > 5000000 && now - last_use_us > 1000000) { t_look = now; look(); }   /* never while the Dreamcast reads */
+            if (hh_old && now - last_use_us > 5000000) { hh_old = false; hash_of = -1; }
+            if (request(b, n) == -2) { n_full++; if (now > again_us) commit(); (void)request(b, n); }   /* no room: what is whole goes to flash first */
+        } else if (v->writes_since_commit && vstore_may_write() && now - last_use_us > COMMIT_IDLE_US && now > again_us) commit();
+        else if (now - t_look > 5000000 && now - last_use_us > 1000000) {   /* never while the Dreamcast reads */
+            static uint32_t said_bad;
+            if (v->bad_reads != said_bad) { said_bad = v->bad_reads; say_line("Virtual SD card: FAULT: %lu reads of a file failed (its blocks in flash cannot be read); the Dreamcast got an error", (unsigned long)said_bad); }
+            t_look = now; look();
+        }
         xSemaphoreGive(vlk);
     }
     offer(false);
     xSemaphoreTake(vlk, portMAX_DELAY);
     if (up) {
-        if (v->writes_since_commit) commit();
+        for (int i = 0; i < 3 && v->writes_since_commit; i++) { again_us = 0; commit(); }
+        if (v->writes_since_commit) say_line("Virtual SD card: FAULT: switched off with something of the Dreamcast's not kept (%s)", err);
         up = false; vc_free(v);
         say_line("Virtual SD card: off");
     }

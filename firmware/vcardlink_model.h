@@ -5,15 +5,17 @@
  *
  *   box -> cable                                    cable -> box
  *     'V' on:u8 blocks:u32   the box has a card (0:   'r' gen:u16 lba:u32 n:u8   n blocks, please
- *                            no more); every second   'w' seq:u16 lba:u32 data[512]  a written block
+ *         id:u32             no more); every second   'w' seq:u16 lba:u32 data[512]  a written block
+ *                            id: this card; another one after the box started again (its files lie elsewhere then)
  *     'd' gen:u16 lba:u32 data[512] crc:u16 (as on
  *                            the SD bus, high first)
  *     'a' seq:u16            the written block is held    'i'   the Dreamcast starts the card anew
  * Integers little-endian. The link drops a damaged packet, so both requests are repeated: a read after
  * VCL_RD_AGAIN_US without its next block, a write after VCL_WR_AGAIN_US without its 'a' (writing the same block
  * twice changes nothing). KallistiOS gives a block 50-100 ms and a write 500 ms.
- * 'i': CMD0 with no read or write in the seconds before. KallistiOS also starts the card over after a failed read,
- * with the card still mounted (it must stay as it is then), but that follows the read at once.
+ * 'i': a program starts the card (sd_model.h starts: CMD0 with no card traffic in the seconds before). KallistiOS
+ * also starts the card over after a failed read, with the card still mounted (it must stay as it is then), but that
+ * follows the read at once.
  * A card in the slot and the Pi's dcsd come before this one (main.c). The box silent for VCL_GONE_US: the card is
  * taken out, a waiting write is let go.
  * Host-compilable: tests/test_vcardlink.c (FatFs on top, a link that loses packets).
@@ -41,11 +43,11 @@ static inline uint32_t vcl__g32(const uint8_t *p) { return vcl__g16(p) | vcl__g1
 #endif
 typedef struct {
     bool offered, on;                 /* the box has a card; it is the Dreamcast's card now */
-    uint32_t blocks, t_offer;
+    uint32_t blocks, id, t_offer;
     uint32_t gen, start, count, ready, asked, t_ask;
     bool w_out; uint32_t t_w;         /* block wr_ack + 1 is on its way */
     uint32_t reads, writes, again;
-    uint32_t inits; bool say_i;       /* the last sd.reinits seen */
+    uint32_t inits; bool say_i;       /* the last sd.starts seen */
 } vcl_cable_t;
 
 static VCL_ATTR void vcl_detach(vcl_cable_t *z) {
@@ -71,8 +73,10 @@ static VCL_ATTR void vcl_attach(vcl_cable_t *z) {
 static VCL_ATTR bool vcl_cable_rx(vcl_cable_t *z, const uint8_t *p, size_t n, uint32_t now) {
     if (!n) return false;
     if (p[0] == 'V' && n >= 6) {
+        uint32_t id = n >= 10 ? vcl__g32(p + 6) : 0;
         z->blocks = vcl__g32(p + 2); z->offered = p[1] && z->blocks; z->t_offer = now;
-        if (!z->offered) vcl_detach(z);
+        if (!z->offered || id != z->id) vcl_detach(z);   /* another card: whether the Dreamcast gets it is main.c's choice (sdsource_model.h) */
+        z->id = id;
         return true;
     }
     if (p[0] == 'd' && n >= 7 + 514) {
@@ -97,10 +101,10 @@ static VCL_ATTR bool vcl_cable_rx(vcl_cable_t *z, const uint8_t *p, size_t n, ui
     return false;
 }
 /* call often while it is the Dreamcast's card */
-static VCL_ATTR void vcl_cable_poll(vcl_cable_t *z, uint32_t now, bool dc_busy) {
+static VCL_ATTR void vcl_cable_poll(vcl_cable_t *z, uint32_t now) {
     static uint8_t m[7 + 512];
     if (z->offered && (uint32_t)(now - z->t_offer) > VCL_GONE_US) { z->offered = false; vcl_detach(z); }
-    if (sd.reinits != z->inits) { z->inits = sd.reinits; z->say_i = !dc_busy; }
+    if (sd.starts != z->inits) { z->inits = sd.starts; z->say_i = true; }
     if (!z->on) return;
     if (z->say_i) { m[0] = 'i'; if (!VCL_SEND(m, 1)) return; z->say_i = false; }
     if (sd.wr_ack != sd.wr_seq) {                      /* written blocks first, in order */

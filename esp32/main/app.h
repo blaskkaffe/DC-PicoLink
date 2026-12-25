@@ -57,8 +57,9 @@ void cloudsave_start(void);
 /* cloudsave.c: files of the virtual SD card in the same flash store, by path (vcard.c); 0 = done */
 bool vstore_open(char *why, size_t cap);
 bool vstore_list(int i, char *path, size_t cap, uint32_t *size);
-int vstore_put(const char *path, const uint8_t *d, uint32_t n);
-int vstore_del(const char *path);
+bool vstore_may_write(void);                            /* the Dreamcast is not online */
+int vstore_put(const char *path, const uint8_t *d, uint32_t n, void (*idle)(void));   /* idle: called every now and then while it writes flash */
+int vstore_del(const char *path, void (*idle)(void));
 int vstore_hashes(const char *path, uint64_t *hh, uint32_t *nblk);
 bool vstore_block(uint64_t h, uint8_t *out512);
 /* vcard.c: the virtual SD card for openMenu's Serial VMU */
@@ -231,6 +232,7 @@ uint32_t dc_eth_dc_ip(void);
 uint32_t dc_eth_tx_drops(void);
 uint32_t ppp_queue_drops(void);   /* ppp_srv.c: packets to the Dreamcast dropped in the box (serial queue full) */
 void testplan_done(const char *result);               /* dcprog.c: the automatic test run's summary arrived */                     /* frames to the W5500 cable dropped here (the link to it full) */
+bool dc_eth_recent(int64_t us);                         /* a frame from the Dreamcast over the cable in the last us */
 bool dc_eth_is_active(void);                           /* the Dreamcast is using the cable's network right now */
 uint32_t wired_dc_ip(void);
 struct netif;

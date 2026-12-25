@@ -79,10 +79,15 @@ typedef struct {
     volatile uint32_t rd_cut;           /* CS rose inside a read: a CMD18 before its CMD12, a CMD17 before its block (KallistiOS gave up on it) */
     volatile uint32_t rd_cut_wait;      /* of those: while the block it waited for was not fetched yet */
     volatile uint32_t rd_cut_blocks;    /* blocks of the last cut read already sent */
+    volatile uint32_t no_card;          /* ACMD41 refused: the Dreamcast asked for a card and there was none (sdsource_model.h) */
+    volatile uint32_t starts;           /* CMD0 after SD_START_US without any card traffic: a program starts the card (after a failed
+                                           read or write KallistiOS sends CMD0 too, but at once) */
     volatile uint32_t reinit_busy;      /* CMD0 while the card side was busy (after a write) */
 } sd_shared_t;
 #define SD_WAIT_LONG_US 40000u
 #define SD_BUSY_LONG_US 400000u
+#define SD_START_US     2000000u
+#define SD_COMING_US     100000u              /* a program's start: this long "still starting" instead of "no card" */
 
 extern sd_shared_t sd;
 static inline uint8_t *sd_wr_data(uint32_t s) { return sd.wr_ring[(s - 1u) % SD_WR_SLOTS]; }
@@ -121,6 +126,8 @@ typedef struct {
     uint8_t  hold;                  /* busy until every written block is on the card and the card settled (not just room in the ring) */
     uint32_t wait_t;                /* SD_NOW_US()|1 since the Dreamcast waits for the next read block; 0 = not waiting */
     uint32_t busy_t;                /* SD_NOW_US()|1 since the busy phase began; 0 = none measured */
+    uint32_t use_t;                 /* SD_NOW_US() of the last command or block */
+    uint32_t start_t;               /* SD_NOW_US()|1 of a program's start (sd.starts); 0 = the last CMD0 was none */
     uint8_t  cmd[6];
     uint32_t wr_lba, rd_sent, rd_count;
     uint16_t wr_idx;
@@ -214,9 +221,13 @@ static inline void sd_exec(void) {
     sdc.app = 0;
     uint8_t r1 = sdc.idle ? 0x01 : 0x00;
     const uint8_t ILLEGAL = 0x04;
+    uint32_t t = SD_NOW_US(), idle_us = t - sdc.use_t;
+    sdc.use_t = t;
 
     switch (cmd) {
     case 0:                                         /* GO_IDLE_STATE */
+        sdc.start_t = 0;
+        if (idle_us > SD_START_US) { sdc.start_t = t | 1u; sd.starts++; }
         if (!sdc.idle) {
             sd.reinits++;
             if (sdc.busy) sd.reinit_busy++;
@@ -237,7 +248,8 @@ static inline void sd_exec(void) {
     case 55:  sdc.app = 1; SD_PUSH(r1); return;   /* APP_CMD */
     case 41:                                        /* (ACMD41) SD_SEND_OP_COND */
         if (app && sd.present) { sdc.idle = 0; SD_PUSH(0x00); }
-        else SD_PUSH(r1 | ILLEGAL);                 /* no backend: fail fast, "no card" */
+        else if (app && sdc.start_t && t - sdc.start_t < SD_COMING_US) SD_PUSH(0x01);   /* core0 may be about to give it a card (sdsource_model.h) */
+        else { if (app) sd.no_card++; SD_PUSH(r1 | ILLEGAL); }   /* no backend: fail fast, "no card" */
         return;
     case 58: {                                      /* READ_OCR: powered up, SDHC */
         uint8_t b[5] = { r1, 0xC0, 0xFF, 0x80, 0x00 };
@@ -311,6 +323,7 @@ static inline void sd_rx(uint8_t b) {
                 SD_FILL(0xFF);
             }
             sdc.wr_lba++;
+            sdc.use_t = SD_NOW_US();
             sdc.state = sdc.multi ? SDS_WR_TOKEN : SDS_CMD;
         }
         return;
@@ -369,6 +382,7 @@ static inline void sd_poll(void) {
     if (sdc.rd_dma) {                               /* previous block fully queued */
         sdc.rd_dma = 0;
         sd.rd_consumed++;
+        sdc.use_t = SD_NOW_US();
         if (++sdc.rd_sent == sdc.rd_count) { sdc.rd_active = 0; return; }
         sdc.wait_t = SD_NOW_US() | 1u;              /* the next block: is it there yet? */
     }

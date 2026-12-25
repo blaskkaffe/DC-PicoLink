@@ -1239,7 +1239,7 @@ static bool sd_dc_waiting(void) {
 static bool sdlk_did(bool ok) {
     if (ok) { sdlk_bad = 0; return true; }
     if (++sdlk_bad >= 3 && sdc_attached) {           /* the card went away under the web page */
-        sdl_stream_stop(&sdcard);
+        sdl_src_detach(&sdsrc, &sdcard);             /* no card for the Dreamcast either: it stayed "present" with nobody behind it */
         sdc_attached = false;
         status("SD card: removed or not answering (web page; last answer %02x, %lu errors, %lu blocks read, %lu written)",
                sdcard.last_r1, (unsigned long)sdcard.errors, (unsigned long)sdcard.reads, (unsigned long)sdcard.writes);
@@ -1271,11 +1271,17 @@ static sdlk_cable_t sdlk;
 #define VCL_ATTR             __attribute__((noinline, optimize("Os")))
 #include "vcardlink_model.h"
 static vcl_cable_t vcl;
+/* another card only when no program can have the one before mounted (sdsource_model.h) */
+#include "sdsource_model.h"
+static sds_t sds;
+static bool slot_waits;                              /* a card in the slot is set up, and waits for that */
 
 static void sdcard_task(void) {
     static dl_t wait;                                /* the next look for a card (wrap-proof: a stale (int32_t) test stopped the search 36 min in 72) */
     static const char *said_why;
     uint32_t now = time_us_32();
+    sds_look(&sds, sd_link_up ? SDS_PI : sdc_attached ? SDS_ID(SDS_SLOT, sdcard.blocks) : vcl.on ? SDS_ID(SDS_BOX, vcl.id) : 0,
+             sd.rd_gen, sd.wr_seq, sd.no_card, sd.starts, seen_mode == MODE_OFFLINE);
     if (sd_link_up) {                                /* the Pi serves the SD card */
         vcl_detach(&vcl);
         if (sdc_attached) { sdc_attached = false; status("SD card: the Pi's dcsd serves the Dreamcast's SD card now; the slot rests"); }
@@ -1290,10 +1296,14 @@ static void sdcard_task(void) {
         return;
     }
     if (!sdc_attached) {
-        if (vcl.offered && !vcl.on) { vcl_attach(&vcl); status("SD card: the box's virtual card (%lu MB); the Dreamcast sees it as its SD card", (unsigned long)(vcl.blocks / 2048u)); }
+        if (vcl.offered && !vcl.on && sds_may(&sds, SDS_ID(SDS_BOX, vcl.id))) { vcl_attach(&vcl); status("SD card: the box's virtual card (%lu MB); the Dreamcast sees it as its SD card", (unsigned long)(vcl.blocks / 2048u)); }
         bool had = vcl.on;
-        vcl_cable_poll(&vcl, now, dl_ahead(&dc_sd_busy, now));
+        vcl_cable_poll(&vcl, now);
         if (had && !vcl.on) status("SD card: the box's virtual card is gone");
+        if (slot_waits) {
+            if (!sds_may(&sds, SDS_ID(SDS_SLOT, sdcard.blocks))) return;
+            goto have_card;
+        }
         if (vcl.on && dl_ahead(&dc_sd_busy, now)) return;   /* in use: a card put in the slot now is looked for afterwards */
         static bool tried;                           /* always once at start; then not while serial runs (a search costs a few ms) */
         if (tried && (dl_ahead(&wait, now) || seen_mode == MODE_SERIAL)) return;
@@ -1309,9 +1319,17 @@ static void sdcard_task(void) {
             return;
         }
         said_why = NULL;
+        sdc_reader = true; sdc_bad = false;
+        if (!sds_may(&sds, SDS_ID(SDS_SLOT, sdcard.blocks))) {
+            slot_waits = true;
+            status("SD card: a card is in the slot now, but the Dreamcast has another one open: it gets this one when it is reset or starts a program that looks for a card");
+            return;
+        }
+    have_card:
+        slot_waits = false;
         vcl_detach(&vcl);                            /* a real card comes first */
         sdl_src_attach(&sdsrc, &sdcard);
-        sdc_attached = true; sdc_reader = true; sdc_bad = false;
+        sdc_attached = true;
         status("SD card: %lu MB %s in the slot; the Dreamcast sees it as its SD card",
                (unsigned long)(sdcard.blocks / 2048u), sdcard.sdhc ? "SDHC/SDXC" : "SD (byte addressed)");
         return;
@@ -1519,7 +1537,7 @@ static bool link_deliver(void) {
     case LINK_CH_API: {
         static char out[600];
         if (LINK_TX_SIZE - (link_tx_wr - link_tx_rd) < LINK_MAX_WIRE) return false;
-        cable_api_t s = { .version = DC_VERSION, .mode = dc_mode, .sd = !sd.present ? 0 : dl_ahead(&dc_sd_busy, time_us_32()) ? 2 : 1, .slot = sdc_bad || (sdc_attached && dl_ahead(&sdc_err, time_us_32())) ? 3 : sdc_attached ? 2 : sdc_reader, .sd_src = vcl.on ? "esp32" : sdc_attached ? "card" : "pi", .baud = cur_baud, .wire = (uint32_t)(wire_baud + 0.5f),
+        cable_api_t s = { .version = DC_VERSION, .mode = dc_mode, .sd = !sd.present ? 0 : dl_ahead(&dc_sd_busy, time_us_32()) ? 2 : 1, .slot = sdc_bad || (sdc_attached && dl_ahead(&sdc_err, time_us_32())) ? 3 : sdc_attached || slot_waits ? 2 : sdc_reader, .sd_src = vcl.on ? "esp32" : sdc_attached ? "card" : "pi", .baud = cur_baud, .wire = (uint32_t)(wire_baud + 0.5f),
                           .force = dc_force, .route_ser = ser_to_link() ? "esp32" : ser_bridge() ? "usb<->esp32 (no Dreamcast)" : "usb",
                           .route_eth = eth_bridge() ? "usb<->esp32 (no Dreamcast)" : eth_to_link() ? "esp32" : "usb" };
         w5_get_miso(&s.miso_delay, &s.miso_sync, &s.miso_fall);

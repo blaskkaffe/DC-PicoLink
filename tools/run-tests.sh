@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../firmware"
 out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
 fail=0
-for t in test_w5500 test_w5500_recv test_sd test_sd_detect test_sense test_pubip test_baud test_link test_hayes test_pppout test_hdlc test_ipfilter test_dns test_serq test_ethsrc test_ipplan test_serq_sim test_vpnpick test_link_spi test_link_test test_usbmodem test_dcnet test_netlink test_sdcard test_sd_slot test_sesslog test_sesssum test_wifiq test_usbeth test_dclan test_ethtrace test_serial_sim test_uf2 test_wifiscan test_pinmap test_callend test_usbnet test_dnscache test_dpbba test_dnsredir test_dcfix test_leds test_board test_tracelog test_fwup test_update test_savestore test_cloudsave test_svmucloud test_playing test_httpclose test_w5500_defer test_deadline test_redact test_w5_miso; do
+for t in test_w5500 test_w5500_recv test_sd test_sd_detect test_sense test_pubip test_baud test_link test_hayes test_pppout test_hdlc test_ipfilter test_dns test_serq test_ethsrc test_ipplan test_serq_sim test_vpnpick test_link_spi test_link_test test_usbmodem test_dcnet test_netlink test_sdcard test_sd_slot test_sesslog test_sesssum test_sdsource test_wifiq test_usbeth test_dclan test_ethtrace test_serial_sim test_uf2 test_wifiscan test_pinmap test_callend test_usbnet test_dnscache test_dpbba test_dnsredir test_dcfix test_leds test_board test_tracelog test_fwup test_update test_savestore test_cloudsave test_svmucloud test_playing test_httpclose test_w5500_defer test_deadline test_redact test_w5_miso; do
     if gcc -O1 -Wall -Wno-unused-variable -Wno-unused-function -I. "tests/$t.c" -lm -o "$out/$t" && "$out/$t" > "$out/$t.log"; then
         echo "PASS $t: $(tail -1 "$out/$t.log")"
     else
@@ -66,7 +66,7 @@ if [ -n "${IDF_PATH:-}" ] && [ -f "$IDF_PATH/components/fatfs/src/ff.c" ]; then
     sed -e 's|#include "freertos/FreeRTOS.h"||; s|#include "freertos/semphr.h"||; s|#define FF_FS_REENTRANT\t1|#define FF_FS_REENTRANT\t0|' "$fs/ffconf.h" > "$ff/ffconf.h"
     if gcc -O1 -Wall -I. -I"$ff" -Itests/sdlink_stub tests/test_sdlink.c "$ff/ff.c" "$ff/ffunicode.c" -o "$out/test_sdlink" 2> "$out/sdlink.cc" && "$out/test_sdlink" > "$out/sdlink.log"; then
         echo "PASS test_sdlink: $(tail -1 "$out/sdlink.log")"; else echo "FAIL test_sdlink"; cat "$out/sdlink.cc"; tail "$out/sdlink.log"; fail=1; fi
-    for t in vcard vcardlink; do        # the virtual SD card: the made-up FAT, then the whole way over the link
+    for t in vcard vcardlink vcard_live; do        # the virtual SD card: the made-up FAT, the whole way over the link, the card in use while its files go to flash
         if gcc -O1 -Wall -Wno-format-truncation -I. -I"$ff" -Itests/sdlink_stub tests/test_$t.c "$ff/ff.c" "$ff/ffunicode.c" -o "$out/test_$t" 2> "$out/$t.cc" && "$out/test_$t" > "$out/$t.log"; then
             echo "PASS test_$t: $(tail -1 "$out/$t.log")"; else echo "FAIL test_$t"; cat "$out/$t.cc"; tail "$out/$t.log"; fail=1; fi
     done

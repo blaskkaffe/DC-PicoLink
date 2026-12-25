@@ -235,6 +235,7 @@ static void watch_task(void *arg) {
     }
 }
 
+bool dc_eth_recent(int64_t us) { return esp_timer_get_time() - last_dc_us < us; }
 uint32_t dc_eth_tx_drops(void) { return cnt.tx_drop; }
 
 size_t eth_info_json(char *out, size_t cap) {

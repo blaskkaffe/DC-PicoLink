@@ -103,6 +103,26 @@ static bool f_read(void *c, uint32_t off, void *b, size_t n) { (void)c; return e
 static bool f_prog(void *c, uint32_t off, const void *b, size_t n) { (void)c; return esp_partition_write(part, off, b, n) == ESP_OK; }
 static bool f_erase(void *c, uint32_t off) { (void)c; return esp_partition_erase_range(part, off, SS_SECTOR) == ESP_OK; }
 
+/* A put or a delete takes up to 2 s of flash erasing, and the Dreamcast's reads of the virtual SD card need lk: a
+   writer holds wlk (one at a time) and lets lk go after every erase (ss_flash_t.idle), when the store is readable.
+   vcard.c's task answers the Dreamcast itself there (wr_idle: KallistiOS gives a read less than 0.1 s, a write 0.5). */
+static SemaphoreHandle_t wlk;
+static TaskHandle_t wr_task; static void (*wr_idle)(void);
+static void f_idle(void *c) {
+    (void)c;
+    if (wr_task != xTaskGetCurrentTaskHandle()) return;       /* mounting, renaming: lk stays held */
+    xSemaphoreGive(lk);
+    if (wr_idle) wr_idle(); else vTaskDelay(1);
+    xSemaphoreTake(lk, portMAX_DELAY);
+}
+static void wr_begin(void (*idle)(void)) {
+    if (!idle) xSemaphoreTake(wlk, portMAX_DELAY);
+    else while (xSemaphoreTake(wlk, pdMS_TO_TICKS(10)) != pdTRUE) idle();
+    xSemaphoreTake(lk, portMAX_DELAY);
+    wr_idle = idle; wr_task = xTaskGetCurrentTaskHandle();
+}
+static void wr_end(void) { wr_task = NULL; wr_idle = NULL; xSemaphoreGive(lk); xSemaphoreGive(wlk); }
+
 static bool store_open(void) {
     if (mounted) return true;
     part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, STORE_SUB, "vmusave");
@@ -116,7 +136,7 @@ static bool store_open(void) {
     if (!st) st = ext_alloc(sizeof *st);
     if (!gtok) gtok = ext_alloc(sizeof *gtok);
     if (!st || !gtok) { snprintf(last_err, sizeof last_err, "out of memory"); return false; }
-    ss_flash_t f = { NULL, f_read, f_prog, f_erase, (uint32_t)part->size };
+    ss_flash_t f = { NULL, f_read, f_prog, f_erase, (uint32_t)part->size, f_idle };
     st->keep = SS_KEEP;
     int r = ss_mount(st, &f);
     if (r != SS_OK) { snprintf(last_err, sizeof last_err, "the save store did not open (%d)", r); return false; }
@@ -533,9 +553,9 @@ static int download(const char *key, const cs_state_t *cs, uint8_t **data, uint3
 
 static bool local_put(const char *key, const uint8_t *dirent, const uint8_t *data, uint32_t size, uint32_t time) {
     if (busy()) return false;
-    xSemaphoreTake(lk, portMAX_DELAY);
+    wr_begin(NULL);
     uint32_t v; int r = ss_put(st, key, dirent, VF_DIRENT, data, size, time, &v);
-    xSemaphoreGive(lk);
+    wr_end();
     return r == SS_OK;
 }
 
@@ -783,26 +803,36 @@ bool vstore_open(char *why, size_t cap) {
     return ok;
 }
 bool vstore_list(int want, char *path, size_t cap, uint32_t *size) {
-    bool ok = false; int seen = 0;
+    /* asked for 0, 1, 2, ... in a row by one task: it goes on where it stood (from the start each time took seconds
+       with a hundred games) */
+    static uint32_t at;
+    bool ok = false;
     xSemaphoreTake(lk, portMAX_DELAY);
-    for (uint32_t i = 0; i < st->ns && !ok; i++) {
-        if (st->sv[i].key[0] != '@' || ss_newest(st, st->sv[i].key, NULL) != st->sv[i].ver || seen++ != want) continue;
+    if (!want) at = 0;
+    for (; at < st->ns && !ok; at++) {
+        uint32_t i = at;
+        if (st->sv[i].key[0] != '@' || ss_newest(st, st->sv[i].key, NULL) != st->sv[i].ver) continue;
         const uint8_t *m; uint16_t ml; ss_save_t v = st->sv[i];
-        if (!ss__save_hashes(st, &v, &m, &ml) || !ml || ml >= cap) { want++; continue; }   /* damaged: the next one takes its place */
+        if (!ss__save_hashes(st, &v, &m, &ml) || !ml || ml >= cap) continue;   /* damaged: the next one takes its place */
         memcpy(path, m, ml); path[ml] = 0; *size = v.size; ok = true;
     }
     xSemaphoreGive(lk);
     return ok;
 }
-int vstore_put(const char *path, const uint8_t *d, uint32_t n) {
+/* May the card's files go to flash now? Not while the Dreamcast is online (a flash write stops the caches for a
+   moment). The W5500 counts as in use for 30 s after its last frame, too long here: openMenu's backup right after an
+   online game, or a console switched off then, would have to wait. 5 quiet seconds are enough: a game does not write
+   the card. */
+bool vstore_may_write(void) { return !dcnet_active() && !ppp_srv_up() && !dc_eth_recent(5000000); }
+int vstore_put(const char *path, const uint8_t *d, uint32_t n, void (*idle)(void)) {
     char key[SS_KEY]; size_t l = strlen(path);
     if (!l || l > SS_META_MAX || !n) return SS_ERR_ARG;
-    if (busy()) return SS_ERR_IO;                       /* no flash writes while the Dreamcast is online */
+    if (!vstore_may_write()) return SS_ERR_IO;
     vkey(path, key);
-    xSemaphoreTake(lk, portMAX_DELAY);
+    wr_begin(idle);
     uint32_t v; int r = ss_put(st, key, path, (uint16_t)l, d, n, now_unix(), &v);
     char cp[SC_PATH]; if (r == SS_OK && sc_path(key, cp)) mark_dirty(key);
-    xSemaphoreGive(lk);
+    wr_end();
     return r;
 }
 int vstore_cloud(const char *path) {
@@ -814,10 +844,10 @@ int vstore_cloud(const char *path) {
     xSemaphoreGive(lk);
     return there;
 }
-int vstore_del(const char *path) {
+int vstore_del(const char *path, void (*idle)(void)) {
     char key[SS_KEY]; vkey(path, key);
-    if (busy()) return SS_ERR_IO;
-    xSemaphoreTake(lk, portMAX_DELAY); int r = ss_delete(st, key); xSemaphoreGive(lk);
+    if (!vstore_may_write()) return SS_ERR_IO;
+    wr_begin(idle); int r = ss_delete(st, key); wr_end();
     return r;
 }
 int vstore_hashes(const char *path, uint64_t *hh, uint32_t *nblk) {
@@ -1059,10 +1089,10 @@ static esp_err_t post_saves(httpd_req_t *r) {
                 else {
                     char key[SS_KEY]; vf_key(&e, key, sizeof key);
                     uint32_t ver = 0;
-                    xSemaphoreTake(lk, portMAX_DELAY);
+                    wr_begin(NULL);
                     int rr = ss_put(st, key, de, VF_DIRENT, data, (uint32_t)n, now_unix(), &ver);
                     if (rr == SS_OK) mark_dirty(key);
-                    xSemaphoreGive(lk);
+                    wr_end();
                     if (rr == SS_OK) { snprintf(mb, sizeof mb, "kept as %s, version %lu", key, (unsigned long)ver); msg = mb; start_task(); }
                     else { snprintf(mb, sizeof mb, "not kept (store error %d)", rr); msg = mb; }
                 }
@@ -1074,7 +1104,7 @@ static esp_err_t post_saves(httpd_req_t *r) {
         httpd_query_key_value(q, "key", key, sizeof key);
         if (!mounted) msg = "save backups are off";
         else if (busy()) msg = "not while the Dreamcast is online";
-        else { xSemaphoreTake(lk, portMAX_DELAY); int rr = ss_delete(st, key); xSemaphoreGive(lk); msg = rr == SS_OK ? "deleted here (the cloud keeps its copy)" : "no such save"; }
+        else { wr_begin(NULL); int rr = ss_delete(st, key); wr_end(); msg = rr == SS_OK ? "deleted here (the cloud keeps its copy)" : "no such save"; }
     } else if (!strcmp(op, "cfg")) {
         char b[700] = "", v[300];
         int n = httpd_req_recv(r, b, sizeof b - 1);
@@ -1105,7 +1135,7 @@ void cloudsave_register(void *h) {
 }
 
 void cloudsave_start(void) {
-    lk = xSemaphoreCreateMutex();
+    lk = xSemaphoreCreateMutex(); wlk = xSemaphoreCreateMutex();
     bases = ext_alloc(NBASE * sizeof(base_t));
     lbuf = ext_alloc(LBUF);
     bearer = ext_alloc(2100);
