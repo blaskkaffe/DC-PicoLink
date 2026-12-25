@@ -55,6 +55,10 @@ typedef struct {
     bool (*prog)(void *ctx, uint32_t off, const void *buf, size_t n);   /* only into erased bytes */
     bool (*erase)(void *ctx, uint32_t off);                             /* one SS_SECTOR */
     uint32_t size;                                                      /* bytes, a multiple of SS_SECTOR */
+    /* called in the middle of a put or delete, after each erase and between long scans (NULL: not). Everything
+       stored is readable at that moment (ss_newest, ss_hashes, ss_block, ss_get); nothing may be changed. A save
+       takes up to 2 s of erasing, and the Dreamcast's reads of the virtual SD card must not wait for it. */
+    void (*idle)(void *ctx);
 } ss_flash_t;
 
 typedef struct { uint64_t h; uint32_t off; uint16_t clen; uint16_t refs; } ss_blk_t;
@@ -75,7 +79,7 @@ typedef struct {
     ss_drop_t *dr; uint32_t nd, cd;
     int keep;
     uint32_t erases, compactions, evicted, bad_records;
-    uint8_t compacting;
+    uint8_t compacting, noidle;
     uint8_t buf[SS_SECTOR];              /* scratch: one sector */
     uint8_t sb[SS_SECTOR];               /* the sector being compacted */
     uint8_t blkbuf[SS_BLK];
@@ -164,6 +168,7 @@ static inline bool ss_lz_unpack(const uint8_t *in, size_t n, uint8_t *out, size_
 /* ---------- records ----------
    sector: [magic 4][seq 4][crc of the 8 bytes 4][pad 4] then records, each 4-byte aligned:
    [type 1][0 1][len 2][crc 4][payload len]. Erased: type 0xFF. */
+static inline void ss__idle(ss_t *s) { if (s->f.idle && !s->noidle) s->f.idle(s->f.ctx); }
 static inline uint32_t ss__align(uint32_t v) { return (v + 3u) & ~3u; }
 static inline uint32_t ss__sec_off(const ss_t *s, uint32_t sec) { (void)s; return sec * SS_SECTOR; }
 
@@ -253,6 +258,7 @@ static inline bool ss__new_sector(ss_t *s) {
     s->erases++;
     if (!ss__write_sec_hdr(s, n, s->seq + 1)) return false;
     s->seq++; s->head = n; s->wofs = SS_SHDR;
+    ss__idle(s);
     return true;
 }
 
@@ -301,6 +307,7 @@ static inline void ss__refs(ss_t *s) {
             for (uint32_t k = 0; ok && k < v->nblk; k++) if (!ss__find_blk(s, ss__r64(hs + 8 * k))) ok = false;
             if (!ok) { v->live = 2; broken = true; continue; }
             for (uint32_t k = 0; k < v->nblk; k++) ss__find_blk(s, ss__r64(hs + 8 * k))->refs++;
+            if (i % 8 == 7) ss__idle(s);         /* hs (s->buf) is done with: a reader may use it */
         }
         if (!broken) return;
     }
@@ -433,15 +440,16 @@ static inline int ss__compact(ss_t *s) {
     uint8_t *sb = s->sb;                          /* the tail sector (s->buf is used by appends) */
     if (!s->f.read(s->f.ctx, base, sb, SS_SECTOR)) return SS_ERR_IO;
     bool inplace = ss__free_sectors(s) == 0;
-    if (inplace) {
-        if (!s->f.erase(s->f.ctx, base)) return SS_ERR_IO;
+    if (inplace) {                                /* what it held is only in RAM until it is written back: no reads meanwhile */
+        s->noidle = 1;
+        if (!s->f.erase(s->f.ctx, base)) { s->noidle = 0; return SS_ERR_IO; }
         s->erases++;
-        if (!ss__write_sec_hdr(s, sec, s->seq + 1)) return SS_ERR_IO;
+        if (!ss__write_sec_hdr(s, sec, s->seq + 1)) { s->noidle = 0; return SS_ERR_IO; }
         s->seq++; s->head = sec; s->wofs = SS_SHDR;
         s->tail = (s->tail + 1) % s->nsec;
     }
     s->compacting = 1;
-    uint32_t o = SS_SHDR;
+    uint32_t o = SS_SHDR, moved = 0;
     while (ss__r32(sb) == SS_MAGIC && o + SS_RHDR <= SS_SECTOR) {
         uint8_t type = sb[o];
         if (type == 0xFF) break;
@@ -454,19 +462,21 @@ static inline int ss__compact(ss_t *s) {
         else if (type == SS_REC_DROP) { for (uint32_t i = 0; i < s->nd; i++) if (s->dr[i].off == at) need = true; }
         if (need) {
             uint32_t nat = ss__append(s, type, sb + o + SS_RHDR, len);
-            if (!nat) { s->compacting = 0; return SS_ERR_FULL; }
+            if (!nat) { s->compacting = 0; s->noidle = 0; return SS_ERR_FULL; }
             if (type == SS_REC_BLOCK) ss__find_blk_at(s, at)->off = nat;
             else if (type == SS_REC_SAVE) { for (uint32_t i = 0; i < s->ns; i++) if (s->sv[i].off == at) s->sv[i].off = nat; }
             else { for (uint32_t i = 0; i < s->nd; i++) if (s->dr[i].off == at) s->dr[i].off = nat; }
+            if (++moved % 8 == 0) ss__idle(s);
         }
         o += ss__align(SS_RHDR + len);
     }
-    s->compacting = 0;
+    s->compacting = 0; s->noidle = 0;
     s->compactions++;
     if (inplace) return SS_OK;
     if (!s->f.erase(s->f.ctx, base)) return SS_ERR_IO;
     s->erases++;
     s->tail = (s->tail + 1) % s->nsec;
+    ss__idle(s);
     return SS_OK;
 }
 
@@ -561,6 +571,15 @@ static inline int ss_put(ss_t *s, const char *key, const void *meta, uint16_t ml
             if (!ss__add_blk(s, h, at, (uint16_t)c, 1)) return SS_ERR_MEM;    /* refs 1: compaction keeps it until the save record is written */
         }
         ss__w64(hs + 8 * k, h);
+        if (k % 8 == 7) ss__idle(s);
+    }
+    /* the same as the newest version (openMenu backs the VMU up after every game, saved in it or not): that one
+       stands, or five games without a save would push every older version out */
+    uint32_t ni;
+    if (newest && ss_newest(s, key, &ni) == newest && s->sv[ni].live == 1 && s->sv[ni].size == size && s->sv[ni].nblk == nblk) {
+        ss_save_t nv = s->sv[ni]; const uint8_t *m; uint16_t ml;
+        const uint8_t *oh = ss__save_hashes(s, &nv, &m, &ml);
+        if (oh && ml == mlen && (!ml || !memcmp(m, meta, ml)) && !memcmp(oh, hs, 8u * nblk)) { if (ver_out) *ver_out = newest; return SS_OK; }
     }
     uint8_t *p = rec;
     memset(p, 0, SS_KEY); memcpy(p, key, strlen(key));

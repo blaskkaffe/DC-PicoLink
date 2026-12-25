@@ -62,6 +62,7 @@
 #define VC_NODES     400                              /* files and folders: 130 games with an image and a title each */
 #define VC_POOL      8192u                            /* cluster numbers of all chains (32 MB of files) */
 #define VC_DIRMAX    (16u * 1024u)                    /* a directory's entries, made up whole */
+#define VC_PEND      64
 #ifndef VC_FILEMAX
 #define VC_FILEMAX   (256u * 1024u)                   /* the biggest file a commit hands over */
 #endif
@@ -76,6 +77,9 @@ typedef struct {
     bool (*store)(void *ctx, const char *path, const uint8_t *data, uint32_t size, uint32_t *id, uint32_t *size_out);
     bool (*remove)(void *ctx, const char *path);
     bool (*accept)(void *ctx, const char *path);       /* kept by the provider (openMenu's folder now) */
+    /* called between the files of a commit (and by the provider inside a long store or remove, when it likes): the
+       Dreamcast's reads (vc_read) and writes (vc_write) may be answered there. NULL: not */
+    void (*idle)(void *ctx);
 } vc_prov_t;
 
 typedef struct {
@@ -98,8 +102,12 @@ typedef struct {
     vc_ov_t *ov, *ov2; uint8_t **ovd; uint32_t ovcap, ovn, ovslots; uint32_t *ovfree; uint32_t nfree;
     uint8_t *dirbuf;                                   /* VC_DIRMAX: a directory made up */
     uint8_t *filebuf;                                  /* VC_FILEMAX: a file read for a commit (only there during one) */
+    /* files stored by a commit that was then broken off: the layout does not know them, so if the Dreamcast deletes one
+       before the next commit this is how it is found (VC_PEND paths; only there while there are any) */
+    char (*pend)[VC_PATH]; int npend;
     uint32_t writes_since_commit;
-    uint32_t stored, removed, refused, too_big;        /* counts for the status line */
+    uint32_t nwrites;                                  /* blocks written in all: a commit sees by it that the card changed under it */
+    uint32_t stored, removed, refused, too_big, bad_reads;   /* counts for the status line; bad_reads: the provider could not read */
 } vc_t;
 
 /* ---- the overlay ---- */
@@ -275,7 +283,8 @@ static inline uint16_t vc__fat_gen(vc_t *v, uint32_t c) {
     const vc_node_t *n = &v->node[o];
     return k + 1 < n->nclus ? v->pool[n->chain_at + k + 1] : VC_EOC;
 }
-static inline void vc__gen(vc_t *v, uint32_t lba, uint8_t *b) {
+/* false: the provider could not read a file's bytes (never zeros in their place: openMenu would restore them) */
+static inline bool vc__gen(vc_t *v, uint32_t lba, uint8_t *b) {
     memset(b, 0, VC_BS);
     if (lba == 0) {                                    /* MBR: one FAT16 (LBA) partition */
         uint8_t *p = b + 0x1BE;
@@ -283,9 +292,9 @@ static inline void vc__gen(vc_t *v, uint32_t lba, uint8_t *b) {
         p[8] = (uint8_t)VC_PART; p[9] = (uint8_t)(VC_PART >> 8); p[10] = (uint8_t)(VC_PART >> 16); p[11] = (uint8_t)(VC_PART >> 24);
         p[12] = (uint8_t)VC_PSECT; p[13] = (uint8_t)(VC_PSECT >> 8); p[14] = (uint8_t)(VC_PSECT >> 16); p[15] = (uint8_t)(VC_PSECT >> 24);
         b[510] = 0x55; b[511] = 0xAA;
-        return;
+        return true;
     }
-    if (lba < VC_PART) return;
+    if (lba < VC_PART) return true;
     if (lba == VC_PART) {                              /* the FAT16 boot sector */
         static const uint8_t j[3] = { 0xEB, 0x3C, 0x90 };
         memcpy(b, j, 3); memcpy(b + 3, "DCPLINK ", 8);
@@ -297,22 +306,22 @@ static inline void vc__gen(vc_t *v, uint32_t lba, uint8_t *b) {
         b[36] = 0x80; b[38] = 0x29; b[39] = 0x31; b[40] = 0x0C; b[41] = 0xDC; b[42] = 0x26;
         memcpy(b + 43, "DCPICOLINK ", 11); memcpy(b + 54, "FAT16   ", 8);
         b[510] = 0x55; b[511] = 0xAA;
-        return;
+        return true;
     }
-    if (lba < VC_FAT1) return;
+    if (lba < VC_FAT1) return true;
     if (lba < VC_ROOT) {                               /* a FAT block (the second FAT is the first) */
         uint32_t s = (lba - VC_FAT1) % VC_FATSZ;
         for (uint32_t i = 0; i < 256; i++) { uint16_t e = vc__fat_gen(v, s * 256 + i); b[2 * i] = (uint8_t)e; b[2 * i + 1] = (uint8_t)(e >> 8); }
-        return;
+        return true;
     }
     if (lba < VC_DATA) {                               /* the root directory */
         uint32_t n = vc__dir_make(v, 0), off = (lba - VC_ROOT) * VC_BS;
         if (off < n) memcpy(b, v->dirbuf + off, n - off < VC_BS ? n - off : VC_BS);
-        return;
+        return true;
     }
     uint32_t c = 2 + (lba - VC_DATA) / VC_SPC, in = (lba - VC_DATA) % VC_SPC, k;
     int o = vc__owner(v, c, &k);
-    if (o < 0) return;
+    if (o < 0) return true;
     const vc_node_t *n = &v->node[o];
     uint32_t off = k * VC_CLUS + in * VC_BS;
     if (n->dir) {
@@ -320,16 +329,17 @@ static inline void vc__gen(vc_t *v, uint32_t lba, uint8_t *b) {
         if (off < len) memcpy(b, v->dirbuf + off, len - off < VC_BS ? len - off : VC_BS);
     } else if (off < n->size && n->kept) {
         uint32_t len = n->size - off < VC_BS ? n->size - off : VC_BS;
-        if (!v->p.read(v->p.ctx, n->id, off, b, len)) memset(b, 0, VC_BS);
+        if (!v->p.read(v->p.ctx, n->id, off, b, len)) { v->bad_reads++; return false; }
     }
+    return true;
 }
 /* a block as the Dreamcast sees it */
 static inline bool vc_read(vc_t *v, uint32_t lba, uint8_t *b) {
     if (lba >= VC_BLOCKS) return false;
     if (lba >= VC_FAT2 && lba < VC_ROOT) lba -= VC_FATSZ;   /* the second FAT reads as the first */
     const uint8_t *o = vc__ov_get(v, lba);
-    if (o) memcpy(b, o, VC_BS); else vc__gen(v, lba, b);
-    return true;
+    if (o) { memcpy(b, o, VC_BS); return true; }
+    return vc__gen(v, lba, b);
 }
 /* false: no room left (the caller commits, then tries again) */
 static inline bool vc_write(vc_t *v, uint32_t lba, const uint8_t *b) {
@@ -338,7 +348,7 @@ static inline bool vc_write(vc_t *v, uint32_t lba, const uint8_t *b) {
     uint8_t *o = vc__ov_put(v, lba);
     if (!o) return false;
     memcpy(o, b, VC_BS);
-    v->writes_since_commit++;
+    v->writes_since_commit++; v->nwrites++;
     return true;
 }
 static inline uint32_t vc_room(const vc_t *v) { return v->nfree; }
@@ -423,16 +433,15 @@ static inline void vc__place(vc_t *v) {
 
 /* ---- reading the card as the Dreamcast left it ---- */
 static inline uint16_t vc__fat_view(vc_t *v, uint16_t c) {
-    uint8_t b[VC_BS];
-    vc_read(v, VC_FAT1 + c / 256u, b);
-    return (uint16_t)(b[(c % 256u) * 2] | b[(c % 256u) * 2 + 1] << 8);
+    const uint8_t *o = vc__ov_get(v, VC_FAT1 + c / 256u);     /* one entry, not a whole made-up block for each */
+    return o ? (uint16_t)(o[(c % 256u) * 2] | o[(c % 256u) * 2 + 1] << 8) : vc__fat_gen(v, c);
 }
 typedef struct { char path[VC_PATH]; uint16_t first; uint32_t size; uint8_t dir; int16_t parent; uint32_t chain_at; uint16_t nclus; } vc_pf_t;
-typedef struct { vc_pf_t *f; int n, cap; uint16_t *pool; uint32_t npool; } vc_parse_t;
+typedef struct { vc_pf_t *f; int n, cap; uint16_t *pool; uint32_t npool; bool full; } vc_parse_t;   /* full: more on the card than fits here */
 static inline uint32_t vc__chain(vc_t *v, vc_parse_t *ps, uint16_t first) {
     uint32_t n = 0;
     for (uint16_t c = first; c >= 2 && c < VC_NCLUS + 2 && n < 4096; c = vc__fat_view(v, c)) {
-        if (ps->npool >= VC_POOL) break;
+        if (ps->npool >= VC_POOL) { ps->full = true; break; }
         ps->pool[ps->npool++] = c; n++;
     }
     return n;
@@ -476,7 +485,7 @@ static inline void vc__parse_dir(vc_t *v, vc_parse_t *ps, int pidx, uint16_t d_f
             }
             have_lfn = false;
             if (!strcmp(nm, ".") || !strcmp(nm, "..")) continue;
-            if (ps->n >= ps->cap) return;
+            if (ps->n >= ps->cap) { ps->full = true; return; }
             vc_pf_t *f = &ps->f[ps->n];
             memset(f, 0, sizeof *f);
             snprintf(f->path, sizeof f->path, "%s%s%.*s", dpath, dpath[0] ? "/" : "", (int)(VC_NAME - 1), nm);
@@ -518,17 +527,28 @@ static bool vc__drop_kept(vc_t *v, uint32_t lba) {
 static bool vc__drop_same(vc_t *v, uint32_t lba) {
     uint8_t b[VC_BS]; const uint8_t *o = vc__ov_get(v, lba);
     if (!o) return false;
-    vc__gen(v, lba, b);
-    return !memcmp(o, b, VC_BS);
+    return vc__gen(v, lba, b) && !memcmp(o, b, VC_BS);
 }
 
-/* hand the Dreamcast's changes to the provider; returns files stored + removed, -1 on no memory */
+/* hand the Dreamcast's changes to the provider; returns files stored + removed, -1 on no memory, VC_AGAIN when the
+   Dreamcast wrote meanwhile (p.idle): what is stored by then is stored, the card stays as it is and the next commit
+   goes over all of it again; VC_FULL: more files and folders than the box can keep track of (nothing is removed then) */
+#define VC_AGAIN (-3)
+#define VC_FULL  (-4)
+static inline bool vc__pend(vc_t *v, const char *path) {
+    if (!v->pend && !(v->pend = VC_ALLOC(VC_PEND * sizeof *v->pend))) return false;
+    for (int i = 0; i < v->npend; i++) if (!strcasecmp(v->pend[i], path)) return true;
+    if (v->npend == VC_PEND) return false;
+    snprintf(v->pend[v->npend++], VC_PATH, "%s", path);
+    return true;
+}
 static inline int vc_commit(vc_t *v) {
     vc_parse_t ps = { 0 };
-    ps.cap = VC_NODES;
+    ps.cap = VC_NODES - 1;                             /* node 0 is the root */
     ps.f = VC_ALLOC(sizeof(vc_pf_t) * (size_t)ps.cap);
     ps.pool = VC_ALLOC(sizeof(uint16_t) * VC_POOL);
     if (!ps.f || !ps.pool) { VC_FREE(ps.f); VC_FREE(ps.pool); return -1; }
+    const uint32_t w0 = v->nwrites;                    /* the card this commit is about */
     vc__parse_dir(v, &ps, -1, 0, "", 0);
 #ifdef VC_DEBUG
     for (int i = 0; i < ps.n; i++) printf("  parsed %s%s first %u size %u clus %u parent %d\n", ps.f[i].path, ps.f[i].dir ? "/" : "", ps.f[i].first, ps.f[i].size, ps.f[i].nclus, ps.f[i].parent);
@@ -538,7 +558,9 @@ static inline int vc_commit(vc_t *v) {
     if (!kept || !ids || !sizes) { VC_FREE(kept); VC_FREE(ids); VC_FREE(sizes); VC_FREE(ps.f); VC_FREE(ps.pool); return -1; }
     for (int i = 0; i < ps.n; i++) {
         vc_pf_t *f = &ps.f[i];
-        if (f->dir || !v->p.accept(v->p.ctx, f->path)) continue;
+        if (f->dir || !f->size || !v->p.accept(v->p.ctx, f->path)) continue;   /* an empty file has nothing to keep (and is no fault) */
+        if (v->p.idle) v->p.idle(v->p.ctx);
+        if (v->nwrites != w0) break;
         int o = vc__node_by_path(v, f->path);
         const uint16_t *ch = ps.pool + f->chain_at;
         bool same = o >= 0 && v->node[o].kept && v->node[o].size == f->size && v->node[o].nclus == f->nclus &&
@@ -550,37 +572,46 @@ static inline int vc_commit(vc_t *v) {
             v->filebuf = VC_ALLOC(fcap);
             if (!v->filebuf) { nomem = true; break; }
         }
-        uint8_t b[VC_BS];
-        for (uint32_t off = 0; off < f->size; off += VC_BS) {
-            vc_read(v, vc_clus_lba(ch[off / VC_CLUS]) + (off % VC_CLUS) / VC_BS, b);
+        uint8_t b[VC_BS]; bool whole = true;
+        for (uint32_t off = 0; off < f->size && whole; off += VC_BS) {
+            whole = vc_read(v, vc_clus_lba(ch[off / VC_CLUS]) + (off % VC_CLUS) / VC_BS, b);
             memcpy(v->filebuf + off, b, f->size - off < VC_BS ? f->size - off : VC_BS);
         }
+        if (o < 0 || !v->node[o].kept) (void)vc__pend(v, f->path);   /* before it is stored. Too many new files at once: only worth something if this commit is broken off */
         uint32_t id = 0, sz = f->size;
-        if (v->p.store(v->p.ctx, f->path, v->filebuf, f->size, &id, &sz)) { kept[i] = 1; ids[i] = id; sizes[i] = sz; v->stored++; changes++; }
+        if (whole && v->p.store(v->p.ctx, f->path, v->filebuf, f->size, &id, &sz)) { kept[i] = 1; ids[i] = id; sizes[i] = sz; v->stored++; changes++; }
         else v->refused++;
     }
-    if (nomem) {                                       /* nothing is forgotten: the next commit goes over all of it again */
-        VC_FREE(kept); VC_FREE(ids); VC_FREE(sizes); VC_FREE(ps.f); VC_FREE(ps.pool);
-        return -1;
+    if (nomem || ps.full || v->nwrites != w0) {        /* nothing is forgotten: the next commit goes over all of it again */
+        VC_FREE(kept); VC_FREE(ids); VC_FREE(sizes); VC_FREE(ps.f); VC_FREE(ps.pool); VC_FREE(v->filebuf); v->filebuf = NULL;
+        return nomem ? -1 : v->nwrites != w0 ? VC_AGAIN : VC_FULL;
     }
     /* deleted: kept before, not on the card now */
-    for (int i = 1; i < v->nnode; i++) {
+    for (int i = 1; i < v->nnode && v->nwrites == w0; i++) {
         if (v->node[i].dir || !v->node[i].kept) continue;
+        if (v->p.idle) v->p.idle(v->p.ctx);
         char p[VC_PATH]; vc__path(v, i, p, sizeof p);
         bool there = false;
         for (int k = 0; k < ps.n && !there; k++) there = !ps.f[k].dir && !strcasecmp(ps.f[k].path, p);
         if (!there && v->p.remove(v->p.ctx, p)) { v->removed++; changes++; }
     }
-    /* the card as the Dreamcast left it is the layout now */
-    v->nnode = 0; v->npool = 0;
+    for (int i = 0; i < v->npend && v->nwrites == w0; i++) {       /* ... or stored by a commit that was broken off */
+        bool there = false;
+        for (int k = 0; k < ps.n && !there; k++) there = !ps.f[k].dir && !strcasecmp(ps.f[k].path, v->pend[i]);
+        int o = there ? -1 : vc__node_by_path(v, v->pend[i]);          /* one the layout has as kept: above */
+        if (!there && !(o >= 0 && v->node[o].kept) && v->p.remove(v->p.ctx, v->pend[i])) { v->removed++; changes++; }
+    }
+    if (v->nwrites != w0) {
+        VC_FREE(kept); VC_FREE(ids); VC_FREE(sizes); VC_FREE(ps.f); VC_FREE(ps.pool); VC_FREE(v->filebuf); v->filebuf = NULL;
+        return VC_AGAIN;
+    }
+    /* the card as the Dreamcast left it is the layout now (no idle from here on) */
+    v->nnode = 0; v->npool = 0; v->npend = 0; VC_FREE(v->pend); v->pend = NULL;
     vc__add_node(v, "", -1, true);
     for (int i = 0; i < ps.n && v->nnode < VC_NODES; i++) {
         vc_pf_t *f = &ps.f[i];
         const char *nm = strrchr(f->path, '/'); nm = nm ? nm + 1 : f->path;
-        int parent = f->parent < 0 ? 0 : -1;
-        if (f->parent >= 0) { char pp[VC_PATH]; snprintf(pp, sizeof pp, "%s", ps.f[f->parent].path); parent = vc__node_by_path(v, pp); }
-        if (parent < 0) continue;
-        int n = vc__add_node(v, nm, parent, f->dir);
+        int n = vc__add_node(v, nm, f->parent < 0 ? 0 : f->parent + 1, f->dir);   /* entry i of the listing is node i + 1 */
         if (n < 0) break;
         vc_node_t *nd = &v->node[n];
         nd->size = f->dir ? 0 : (kept[i] ? sizes[i] : f->size); nd->id = ids[i]; nd->kept = kept[i];
@@ -598,7 +629,7 @@ static inline int vc_commit(vc_t *v) {
 
 static inline void vc_free(vc_t *v) {
     for (uint32_t i = 0; v->ovd && i < v->ovslots; i++) VC_FREE(v->ovd[i]);
-    VC_FREE(v->ov); VC_FREE(v->ov2); VC_FREE(v->cl); VC_FREE(v->pn); VC_FREE(v->ovd); VC_FREE(v->ovfree); VC_FREE(v->dirbuf); VC_FREE(v->filebuf);
+    VC_FREE(v->ov); VC_FREE(v->ov2); VC_FREE(v->cl); VC_FREE(v->pn); VC_FREE(v->ovd); VC_FREE(v->ovfree); VC_FREE(v->dirbuf); VC_FREE(v->filebuf); VC_FREE(v->pend);
     memset(v, 0, sizeof *v);
 }
 /* ovblocks: how many written blocks to hold (384 = 192 KB: a VMU image, the FAT and the folders) */

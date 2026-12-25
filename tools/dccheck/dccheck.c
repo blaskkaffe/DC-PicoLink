@@ -273,7 +273,7 @@ static void sd_checks(unsigned what) {
                 /* the box may have saved its traffic log meanwhile: read the file system again first */
                 mk("mounting FAT again");
                 fs_fat_unmount("/sd");
-                thd_sleep(virt ? 8000 : 1000);
+                thd_sleep(virt ? 15000 : 1000);     /* the box writes its flash 5 s after the W5500's last packet and 3 s after the card's last use */
                 if (fs_fat_mount("/sd", &dev, FS_FAT_MOUNT_READWRITE) != 0) { result("sd.readback2", 'F', "the card's file system could not be read again"); break; }
             }
             mk(pass ? "reading it back again" : "reading it back");

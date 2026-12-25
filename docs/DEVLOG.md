@@ -920,3 +920,27 @@ Sessions 1-7 (0.5.0.9-0.5.0.19) against the code. In session 7 (144 KB in 8 min)
   reading and in the host test, not seen on the hardware.
 Later: fewer frame traces and packet lines, "frames to Pi" when they go to the ESP32 (Trident's code), the
 time of day, the cut "PPP is up" line.
+
+### 2026-12-25: a second look before the hardware run (everything since 0.5.0.19, read line by line)
+
+Found by reading and in host tests; none of it has been seen on the hardware.
+* While Poseidon wrote a save to flash it did not answer the Dreamcast: 0.13-0.3 s for a changed VMU image, 1-2 s
+  for a new one (18-36 sector erases). KallistiOS gives a read less than 0.1 s and a write 0.5 s, tries once more and
+  gives up. openMenu ignores an error of LASTDISC.TXT, which it writes as it starts a game: without that file the game's
+  saves are not backed up afterwards. Now a commit can be interrupted: the store calls back after every erase, the
+  card's task answers there (at most ~60 ms of flash work in between in tests/test_vcard_live.c), and when the
+  Dreamcast wrote meanwhile the commit's last step waits for the next one.
+* The card under a mounted file system could change: slot card <-> virtual card, or the virtual card laid out anew
+  after a restart of Poseidon. KallistiOS restarts the card after an error and goes on with the old FAT: it would have
+  written over the files of a real card put into the slot. sdsource_model.h: another card only after a new start of the
+  card by a program, a refused one, or the Dreamcast off; the virtual card has an id for that ('V').
+* dccheck's `sd files` on the virtual card never got as far as the flash: every step of a run posts over the W5500
+  first, which counted as "online" for 30 s. The card's files are now written 5 s after the last packet, and dccheck
+  waits 15 s.
+* An empty file in openMenu's folder was "a save not kept", tried again every 15 s for ever, and kept the cloud's
+  images off the card.
+* A block that could not be read from flash was given as zeros; it is an error now.
+* The same VMU image again made a new version each time: five games without a save pushed the older versions out.
+* With more than 399 files and folders on the virtual card, those beyond were taken for deleted.
+* Large collections: a commit and the card's start searched the list for every file (quadratic and worse).
+* An automatic test the Dreamcast did not finish stayed "running" until the box restarted.

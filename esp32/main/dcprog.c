@@ -19,6 +19,7 @@
 #include "esp_http_client.h"
 #include "esp_http_server.h"
 #include "esp_heap_caps.h"
+#include "esp_timer.h"
 #include "app.h"
 #include "update_model.h"
 
@@ -186,7 +187,17 @@ static char *tp_cache; static size_t tp_cache_n;   /* GitHub's plan as last fetc
 static bool tp_armed;
 static char tp_state[120] = "no automatic run yet";
 bool testplan_armed(void) { return tp_armed; }
-bool testplan_running(void) { return !strncmp(tp_state, "running", 7); }
+static int64_t tp_t;                          /* the last step's start */
+/* a Dreamcast switched off in the middle, or a dccheck that hangs, ends the run: it stayed "running" until the box
+   restarted, and the page showed the test instead of the game */
+bool testplan_running(void) {
+    if (strncmp(tp_state, "running", 7)) return false;
+    if (!dc_is_off() && esp_timer_get_time() - tp_t < 15LL * 60 * 1000000) return true;
+    char was[60]; snprintf(was, sizeof was, "%.59s", tp_state + 7);
+    snprintf(tp_state, sizeof tp_state, "stopped before its end (last%s)", was);
+    say_line("automatic test run: stopped before its end (last%s)", was);
+    return false;
+}
 void testplan_done(const char *result) {
     snprintf(tp_state, sizeof tp_state, "done: %s. Download the session log (or Copy log) for the results", result);
     say_line("automatic test run: done (%s); the session log has every report", result);
@@ -246,6 +257,7 @@ static esp_err_t tp_post(httpd_req_t *r) {
         tp_armed = false;
         session_clear();
         say_line("automatic test run: started, %s steps; this session has its results", v);
+        tp_t = esp_timer_get_time();
         snprintf(tp_state, sizeof tp_state, "running: %s steps", v);
         return httpd_resp_sendstr(r, "ok\n");
     }
@@ -254,6 +266,7 @@ static esp_err_t tp_post(httpd_req_t *r) {
         httpd_query_key_value(q, "of", of, sizeof of);
         httpd_query_key_value(q, "name", nm, sizeof nm);
         for (char *c = nm; *c; c++) if (*c == '+') *c = ' ';
+        tp_t = esp_timer_get_time();
         snprintf(tp_state, sizeof tp_state, "running: step %s of %s (%s)", v, of, nm);
         say_line("automatic test run: step %s of %s: %s", v, of, nm);
         return httpd_resp_sendstr(r, "ok\n");

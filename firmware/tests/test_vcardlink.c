@@ -59,7 +59,7 @@ static void step(void) {
     }
     while (nb && (int32_t)(now - qb[0].at) >= 0) { pkt_t k = qb[0]; memmove(qb, qb + 1, sizeof(pkt_t) * (size_t)--nb); vcl_cable_rx(&cab, k.d, k.n, now); }
     if (cab.offered && !cab.on) vcl_attach(&cab);
-    vcl_cable_poll(&cab, now, false);
+    vcl_cable_poll(&cab, now);
 }
 static uint32_t rd_max, wr_max;
 /* core1's part: publish a read run, take each slot when it is ready; a block comes over SPI in ~400 us */
@@ -141,10 +141,12 @@ int main(void) {
         }
         printf("loss %d.%d %%: longest wait for a block %u us, for a write %u us; %u requests repeated\n", loss / 10, loss % 10, rd_max, wr_max, cab.again);
         CHECK(rd_max < 50000 && wr_max < 400000);
-        if (round == 0) { uint32_t h = v.ovn; sd.reinits++; for (int i = 0; i < 5000; i++) step(); CHECK(h <= VCL_FRESH_AT || !v.ovn); }   /* the next start of the Dreamcast */
+        if (round == 0) { uint32_t h = v.ovn; sd.starts++; for (int i = 0; i < 5000; i++) step(); CHECK(h <= VCL_FRESH_AT || !v.ovn); }   /* the next start of the Dreamcast */
         if (round == 1) { vc_rebuild(&v); }            /* the box restarted between two starts of the Dreamcast */
     }
     CHECK(lost > 20);
+    /* the box started again: another card (its files lie elsewhere), so this one is taken out; the same id changes nothing */
+    { uint8_t m[10] = { 'V', 1 }; vcl__p32(m + 2, VC_BLOCKS); m[6] = 7; vcl_cable_rx(&cab, m, 10, now); CHECK(!cab.on && !sd.present); vcl_attach(&cab); vcl_cable_rx(&cab, m, 10, now); CHECK(cab.on && sd.present); m[6] = 0; vcl_cable_rx(&cab, m, 10, now); vcl_attach(&cab); }
     /* the box goes silent in the middle of a write: the Dreamcast is let go, the card is out; back: in again */
     loss = 0; box_dead = 1; na = 0;
     uint32_t t0 = now;
