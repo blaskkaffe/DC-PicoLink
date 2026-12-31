@@ -450,12 +450,14 @@ them on every push. `tools/run-tests.sh <firmware build dir>` adds `pio_sim.py` 
 | `test_hayes`, `test_hdlc`, `test_ipfilter`, `test_usbmodem` | Hayes modem answers; the PPP frame filter (TTL 64, PowerSmash double SYN); the same rules on Ethernet frames; the USB voice modem's answers |
 | `test_dns`, `test_dcnow`, `test_pubip`, `test_vpnpick`, `test_dclan` | the ESP32's DNS helper; DCNow! rules and the settings-service answer; the public-address query; VPN auto order (fastest ping first); the Dreamcast's home address (.98/.99 pick, 1:1 rewrite, ARP) |
 | `test_wifiscan` | the Wi-Fi list (one entry per name, strongest first, JSON) |
+| `test_dcneteth` | DCNet for W5500 and Broadband Adapter programs: the stream of frames, which network a program gets, the box in reach |
 | `test_dcnet`, `test_netlink` | which calls go to DCNet; dial strings, Netlink data exchange, STUN, matchmaking JSON |
 | `test_pio_reloc` | `dc_pio_relocate()` on the really assembled PIO programs |
 
 Also run by the script: `esp32/tests/dcspi_bb` (the ESP32-only probe's bit-banged slave logic),
 `tools/dctest/dctest.py selftest` (once per run), and `tools/check-web-page.sh` (the ESP32 page's
-script must parse). Separately: `esp32/tests/run-ppp-test.sh` and `esp32/tests/ovpn/run-ovpn-test.sh`
+script must parse), `esp32/tests/run-dcnet-test.sh` (dcnet.c itself against a made-up DCNet with real sockets) and,
+with IDF_PATH, `esp32/tests/run-dcside-test.sh` (the Dreamcast network on ESP-IDF's lwIP). Separately: `esp32/tests/run-ppp-test.sh` and `esp32/tests/ovpn/run-ovpn-test.sh`
 (CI runs both), and, as root with namespaces, `tools/test-dcusb0-vpn.sh` and
 `tools/test-dcusb0-masterfix.sh` for the DreamPi add-on's routing.
 

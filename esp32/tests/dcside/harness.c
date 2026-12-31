@@ -11,6 +11,8 @@
  * And DreamPi BBA Link's two rules as the box does them: a fixed address of any network (dcfix.c:
  * proxy ARP, learning, the next-hop hook, the route) and every DNS question answered by the box
  * (dnsredir_model.h in the frame filters), with a saved DNS of 8.8.8.8.
+ * And DCNet chosen (dcneteth_model.h): the address, the DNS and the game server are DCNet's (a made-up
+ * access point here), while the box stays in reach at 192.168.98.1 from the address DCNet gave.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +33,7 @@
 #include "ipfilter_model.h"
 #include "ethtrace_model.h"
 #include "dcfix_model.h"
+#include "dcneteth_model.h"
 
 static int fails, verbose;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL %s:%d ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
@@ -80,13 +83,16 @@ static err_t wifi_init(struct netif *n) {
 static struct netif *dc_heard_nif;
 static uint32_t lease_ip;                     /* dc_eth.c: the Dreamcast's address learnt from its frames (network order) */
 static dnr_t redir = { .on = true };          /* dnsd.c's table */
+static dcne_t dcn; static bool dcnet_chosen;  /* dcnet.c */
+static void dcnet_ap(const uint8_t *f, size_t n);
+static uint32_t dc_at(void) { return dcn.route == DCNE_R_DCNET ? lwip_htonl(dcn.lease) : lease_ip; }   /* dc_eth_dc_ip */
 struct netif *sim_route_src(const struct ip4_addr *src, const struct ip4_addr *dest) {
     (void)src;
     if (!dest) return NULL;
     struct netif *n;
     if (!ipp_dc_host(lwip_ntohl(ip4_addr_get_u32(dest)))) {          /* dc_eth.c dcside_route: a fixed address of another network */
         uint32_t d = ip4_addr_get_u32(dest);
-        if (!d || d != lease_ip) return NULL;
+        if (!d || d != dc_at()) return NULL;
         n = &eth;
         struct netif *o;
         NETIF_FOREACH(o) if (ip4_addr_get_u32(netif_ip4_addr(o)) == d || (o != n && ip4_addr_get_u32(netif_ip4_gw(o)) == d)) return NULL;
@@ -130,11 +136,17 @@ static err_t dc_in(struct pbuf *p, struct netif *inp) {
 /* eth_from_dc(): the filter, "heard here", the address learnt, into lwIP */
 static void eth_from_dc(const uint8_t *p, size_t n) {
     uint8_t c[1600]; memcpy(c, p, n);
+    unsigned ev;
+    ipf_pass_from_dc(&ipf, c, n);
+    if (dcne_from_dc(&dcn, 1, c, n, eth.hwaddr, IPP_BOX, IPP_MASK, dcnet_chosen, &ev) == DCNE_TO_DCNET) {
+        if (verbose) { char l[160]; ethtrace_line(c, n, l, sizeof l); printf("   DC> (DCNet) %s\n", l); }
+        dc_heard_nif = &eth; dcnet_ap(c, n); return;
+    }
     if (!ipf_ether(&ipf, c, n, now_ms)) return;
     if (verbose) { char l[160]; ethtrace_line(c, n, l, sizeof l); printf("   DC> %s\n", l); }
     dc_heard_nif = &eth;
     uint32_t h = dcf_src_ip(c, n, IPP_BOX, IPP_MASK);
-    if (h) lease_ip = lwip_htonl(h);
+    if (h && dcn.route != DCNE_R_DCNET) lease_ip = lwip_htonl(h);
     struct pbuf *b = pbuf_alloc(PBUF_RAW, (u16_t)n, PBUF_POOL);
     pbuf_take(b, c, (u16_t)n);
     if (eth.input(b, &eth) != ERR_OK) pbuf_free(b);
@@ -207,6 +219,29 @@ static void home_router(void) {
             if (wifi.input(b, &wifi) != ERR_OK) pbuf_free(b);
         }
     }
+}
+
+/* ---------- DCNet's access point: 172.20.0.1/16, DHCP, DNS, and the master server behind it ---------- */
+static const uint8_t AP_IP[4] = { 172, 20, 0, 1 }, AP_DC[4] = { 172, 20, 4, 5 }, AP_MAC[6] = { 0x02, 0xdc, 0, 0, 0, 1 };
+static int ap_dhcp, ap_dns, ap_master, ap_other;
+static void ap_out(const uint8_t *f, size_t n) { dcne_to_dc(&dcn, f, n); if (ipf_pass_to_dc(&ipf_in, f, n)) q_put(&to_dc, f, n); }
+static void dcnet_ap(const uint8_t *f, size_t n) {
+    static const uint8_t bc[6] = { 255, 255, 255, 255, 255, 255 }, bc4[4] = { 255, 255, 255, 255 };
+    uint8_t o[1600]; dcne_dhcp_t q;
+    if (dcne_dhcp(f, n, &q) && !q.from_server) {
+        uint8_t m[300]; memcpy(m, f + 42, 236); memset(m + 236, 0, 64); m[0] = 2; memcpy(m + 16, AP_DC, 4);
+        static const uint8_t opt[] = { 99, 130, 83, 99, 53, 1, 0, 54, 4, 172, 20, 0, 1, 1, 4, 255, 255, 0, 0, 3, 4, 172, 20, 0, 1, 6, 4, 172, 20, 0, 1, 255 };
+        memcpy(m + 236, opt, sizeof opt); m[242] = q.type == 1 ? 2 : 5; ap_dhcp++;
+        ap_out(o, udp_frame(o, bc, AP_MAC, AP_IP, bc4, 67, 68, m, sizeof m, 64));
+    } else if (get16(f + 12) == 0x0806) {
+        if (get16(f + 20) == 1 && !memcmp(f + 38, AP_IP, 4)) ap_out(o, arp_frame(o, f + 6, AP_MAC, 2, AP_IP, f + 6, f + 28));
+    } else if (get16(f + 12) == 0x0800 && f[23] == 17 && get16(f + 36) == 53 && !memcmp(f + 30, AP_IP, 4)) {
+        uint8_t a[512]; size_t qn = get16(f + 38) - 8; memcpy(a, f + 42, qn); a[2] = 0x81; a[3] = 0x80; ap_dns++;
+        ap_out(o, udp_frame(o, f + 6, AP_MAC, AP_IP, f + 26, 53, get16(f + 34), a, qn, 64));
+    } else if (get16(f + 12) == 0x0800 && !memcmp(f + 30, MASTER, 4)) {
+        static const uint8_t ans[] = "\xff\xff\xff\xffgetserversResponse\\"; ap_master++;
+        ap_out(o, udp_frame(o, f + 6, AP_MAC, MASTER, f + 26, get16(f + 36), get16(f + 34), ans, sizeof ans - 1, 50));
+    } else ap_other++;
 }
 
 /* ---------- the Dreamcast: a KOS-like client on the W5500 ---------- */
@@ -428,6 +463,36 @@ int main(int argc, char **argv) {
         }
     }
     redir.on = true;
+    /* 6. DCNet chosen: openMenu, then Quake III, on DCNet; the box answers at 192.168.98.1 meanwhile (its DNS here,
+          openMenu's page requests on the ESP32); then DCNow! again */
+    for (int i = 0; i < 3; i++) {
+        run_ms(40000);
+        dcnet_chosen = i < 2;
+        int rel = dns_questions, mq = master_queries, o0 = ap_other, d0 = ap_dns, m0 = ap_master;
+        dc_new(&d, i ? (uint8_t[6]){ 0x02, 0x44, 0x43, 0x11, 0x4c, 0x00 } : om_mac, false);
+        bool ok = dc_dhcp(&d), dn = i < 2;
+        if (ok) dc_online(&d, "master.id-q3a.games.sega.net");
+        ok = ok && !memcmp(d.ip, dn ? AP_DC : (const uint8_t[4]){ 192, 168, 98 }, dn ? 4 : 3) && d.dns_answers && d.master_answers && !d.dns_from_elsewhere;
+        bool here = dns_questions != rel || master_queries != mq, there = ap_dns != d0 || ap_master != m0;
+        ok = ok && here == !dn && there == dn && ap_other == o0;
+        int box = 0;
+        if (ok && dn) {                                                  /* the box's own service, asked through DCNet's gateway */
+            static const uint8_t q[] = { 1, 2, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 'x', 0, 0, 1, 0, 1 };
+            uint8_t f[600], keep[4]; memcpy(keep, d.dns, 4); memcpy(d.dns, (uint8_t[4]){ 192, 168, 98, 1 }, 4);
+            for (int k = 0; k < 2; k++) {                                /* also after lwIP forgot the Dreamcast's MAC */
+                int a0 = d.dns_answers;
+                dc_send(f, udp_frame(f, d.gw_mac, d.mac, d.ip, d.dns, 1030, 53, q, sizeof q, 64));
+                run_ms(30); dc_receive(&d);
+                box += d.dns_answers == a0 + 1 && !d.dns_from_elsewhere;
+                run_ms(25 * 60 * 1000);
+            }
+            memcpy(d.dns, keep, 4);
+            ok = box == 2 && ap_other == o0;
+        }
+        printf("%s %s chosen, %s: %u.%u.%u.%u, DNS answers %d, master answers %d%s\n", ok ? "PASS" : "FAIL", dn ? "DCNet" : "DCNow!", i ? "Quake III" : "openMenu",
+               d.ip[0], d.ip[1], d.ip[2], d.ip[3], d.dns_answers, d.master_answers, dn ? box == 2 ? ", the box in reach" : ", THE BOX NOT IN REACH" : "");
+        fails += !ok;
+    }
     printf("dcside: %d leases, %d DNS questions relayed, %d master queries; %s\n", leases, dns_questions, master_queries, fails ? "FAILURES" : "all ok");
     return fails != 0;
 }

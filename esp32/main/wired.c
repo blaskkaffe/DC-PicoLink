@@ -7,6 +7,8 @@
  *   BBA     nobody answers within 10 s (a Dreamcast broadband adapter never does): this box
  *           is 192.168.98.1 (the Dreamcast network, shared with the cable: ipplan_model.h), hands out addresses and DNS, and routes the Dreamcast out through
  *           Wi-Fi with NAT, the same way as the cable's own network (dc_eth.c).
+ *           With DCNet chosen a game that asks for an address gets it from DCNet instead, its
+ *           frames going there and back as they are (dcnet.c, dcneteth_model.h).
  * Safety: a DHCP server on somebody's home network is harmful, so in the BBA role every frame
  * from another DHCP server sends the port straight back to the uplink role for a minute.
  *
@@ -24,6 +26,7 @@
 #include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "driver/spi_master.h"
 #include "driver/gpio.h"
 #include "esp_eth.h"
@@ -77,6 +80,18 @@ static wport_t P[2] = {
 static esp_eth_handle_t eth;                      /* the W5500 module (P[0]) */
 bool usbeth_tx(const uint8_t *f, size_t n);
 
+/* a frame out of the port. lwIP's thread and DCNet's task both send, and ESP-IDF's W5500 driver writes
+   a frame in several steps (free room, write pointer, data, SEND) without a lock of its own */
+static SemaphoreHandle_t txlk;
+static bool port_tx(wport_t *p, const void *f, size_t n) {
+    if (p->usb) return usbeth_tx(f, n);
+    if (!eth || !txlk) return false;
+    xSemaphoreTake(txlk, portMAX_DELAY);
+    bool ok = esp_eth_transmit(eth, (void *)f, (uint32_t)n) == ESP_OK;
+    xSemaphoreGive(txlk);
+    return ok;
+}
+
 static wport_t *bba_port(void) { for (int i = 0; i < 2; i++) if (P[i].role == R_BBA) return &P[i]; return NULL; }
 
 static void note_mac(wport_t *p, const uint8_t *src) {
@@ -106,12 +121,22 @@ static esp_err_t port_in(wport_t *p, uint8_t *buf, uint32_t len) {
         if (is_dhcp_server_frame(buf, len)) { p->foreign_dhcp = true; p->cnt.foreign++; free(buf); return ESP_OK; }
         p->ipf.public_ip = pubip_get(); p->ipf.dnat = dnat_rules();
         tracelog_eth(true, true, buf, len);
-        if (ethtrace_is_discover(buf, len)) dcside_new_session();       /* before the filter notes the frame's port */
+        bool asks = ethtrace_is_discover(buf, len);
+        int64_t t = esp_timer_get_time();
+        if (asks) dcside_new_session();                                 /* before the filter notes the frame's port */
+        if (asks || t - p->last_dc_us >= QUIET_US) dcside_trace_new();
         dcside_heard((struct netif *)esp_netif_get_netif_impl(p->bba_if));
+        dcside_trace(true, buf, len);
+        ipf_pass_from_dc(&p->ipf, buf, len);
+        if (dcnet_eth_frame(2, buf, len, p->own_mac)) {                 /* this game is on DCNet */
+            p->last_dc_us = t; leds_dc_data++; p->cnt.rx++;
+            free(buf);
+            return ESP_OK;
+        }
         if (!ipf_ether(&p->ipf, buf, len, (uint32_t)(esp_timer_get_time() / 1000))) { free(buf); return ESP_OK; }
         p->last_dc_us = esp_timer_get_time(); leds_dc_data++;
         uint32_t h = dcf_src_ip(buf, len, BBA_IP, IPP_MASK), a = lwip_htonl(h);   /* a fixed address never asks DHCP: learn it from its frames */
-        if (h && a != p->lease_ip) {
+        if (h && a != p->lease_ip && !dcnet_eth_on(2)) {
             p->lease_ip = a;
             esp_ip4_addr_t ip = { .addr = a };
             if (ipp_dc_host(h)) say_line("%s: the Dreamcast uses " IPSTR " (a fixed address)", p->name, IP2STR(&ip));
@@ -133,12 +158,23 @@ static esp_err_t tx_cb(void *h, void *buf, size_t len) {
         p->ipf_in.public_ip = pubip_get(); p->ipf_in.dnat = dnat_rules();
         if (!ipf_ether_to_dc(&p->ipf_in, buf, len)) return ESP_OK;      /* an older session's TCP (ipfilter_model.h) */
         tracelog_eth(true, false, buf, len);
+        if (esp_timer_get_time() - p->last_dc_us < QUIET_US) dcside_trace(false, buf, len);
         leds_dc_data++;
     }
-    bool sent = p->usb ? usbeth_tx(buf, len) : (eth && esp_eth_transmit(eth, buf, (uint32_t)len) == ESP_OK);
-    if (!sent) { p->cnt.tx_drop++; return ESP_OK; }
+    if (!port_tx(p, buf, len)) { p->cnt.tx_drop++; return ESP_OK; }
     p->cnt.tx++;
     return ESP_OK;
+}
+/* a frame from DCNet (dcnet.c's task); false = no room now, it comes again */
+static bool dcnet_out(const uint8_t *f, size_t n) {
+    wport_t *p = bba_port();
+    if (!p || !p->link_on) return true;
+    if (!ipf_pass_to_dc(&p->ipf_in, f, n)) return true;                 /* an answer to an older program */
+    if (!port_tx(p, f, n)) return false;
+    dcside_trace(false, f, n);
+    tracelog_eth(true, false, f, n);
+    p->cnt.tx++; leds_dc_data++;
+    return true;
 }
 
 static void free_cb(void *h, void *buf) { (void)h; free(buf); }
@@ -151,7 +187,8 @@ static void on_eth(void *arg, esp_event_base_t base, int32_t id, void *data) {
 }
 
 bool wired_dc_active(void) { wport_t *p = bba_port(); return p && esp_timer_get_time() - p->last_dc_us < QUIET_US; }
-uint32_t wired_dc_ip(void) { wport_t *p = bba_port(); return p ? p->lease_ip : 0; }
+bool wired_dc_recent(int64_t us) { wport_t *p = bba_port(); return p && esp_timer_get_time() - p->last_dc_us < us; }
+uint32_t wired_dc_ip(void) { wport_t *p = bba_port(); return !p ? 0 : dcnet_eth_on(2) ? wired_dc_active() ? dcnet_eth_ip() : 0 : p->lease_ip; }
 struct netif *wired_dc_netif(void) {
     wport_t *p = bba_port();
     esp_netif_t *n = p ? p->bba_if : P[0].bba_if ? P[0].bba_if : P[1].bba_if;
@@ -202,10 +239,17 @@ static void bba_on(wport_t *p) {
     p->cur = p->bba_if;
 }
 
+/* DCNow! hears of the games on this box's network */
+static void dcnow_tell(bool on) {
+    static bool told;
+    if (on != told) { told = on; dcnow_set_online(2, on); }
+}
+
 static void bba_off(wport_t *p) {
     p->cur = NULL;
+    dcnet_eth_gone(2);
     dnsd_set_listen(2, false, BBA_IP);
-    dcnow_set_online(2, false);
+    dcnow_tell(false);
     esp_netif_action_stop(p->bba_if, NULL, 0, NULL);
 }
 
@@ -274,8 +318,9 @@ static void step(wport_t *p, int64_t t, int64_t *t_role, int64_t *hold_until, bo
             if (now != *dc_active) {
                 *dc_active = now;
                 say_p(p, now ? "the Dreamcast's broadband adapter is sending" : "the Dreamcast's broadband adapter has been quiet for 30 s");
-                dcnow_set_online(2, now);
+                if (!now) tracelog_session_end();
             }
+            dcnow_tell(now && !dcnet_eth_on(2));
         }
         break;
     }
@@ -384,6 +429,8 @@ static esp_netif_t *make_netif(wport_t *p, bool server, const uint8_t mac[6]) {
 
 void wired_start(void) {
     char m[200];
+    txlk = xSemaphoreCreateMutex();
+    dcnet_eth_port(2, dcnet_out);
     {   nvs_handle_t h; uint8_t v = 0;
         if (nvs_open("dcl", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "w5_40", &v); nvs_close(h); }
         w5_40 = v; }
@@ -453,6 +500,8 @@ void wired_start(void) {
 #else
 bool wired_uplink_up(void) { return false; }
 uint32_t wired_dc_ip(void) { return 0; }
+bool wired_dc_active(void) { return false; }
+bool wired_dc_recent(int64_t us) { (void)us; return false; }
 struct netif *wired_dc_netif(void) { return NULL; }
 size_t wired_info_json(char *out, size_t cap) { return (size_t)snprintf(out, cap, "{\"present\":false}"); }
 void wired_start(void) { }

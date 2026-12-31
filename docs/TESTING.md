@@ -101,6 +101,7 @@ checks, so what already passed need not run again until a big change. The 2026-1
       session `reporting as ... (the other device's ID)`; power it on: back to the own ID.
 - [ ] Peer-to-peer game (ChuChu Rocket!, Planet Ring): with the VPN on a shared IPv4.
 - [ ] DCNet: select DCNet on the page, ISP password `password`, dial: `DCNet: connected to <AP>`.
+      Then a longer download (a web page with pictures): the Dreamcast's own packets go on meanwhile.
 - [ ] Hang up and dial again (no restart needed).
 - [ ] Fast serial (dcload-serial 1.5 Mbaud from a computer on the Zero's USB).
 - [ ] No Dreamcast, computer on the Zero's USB: `screen` the port, `AT` -> `OK` from the ESP32.
@@ -111,6 +112,12 @@ checks, so what already passed need not run again until a big change. The 2026-1
       DHCP lease (cable network line: `DHCP leases 1 (192.168.98.x)`), pings / page loads.
 - [ ] Long transfer: no `spi: ... short/aborted frames` error line appears.
 - [ ] DCNow! session starts with Ethernet traffic.
+- [ ] DCNet: select DCNet on the page, start openMenu or a W5500 game with DHCP: `DCNet: connected to <AP> port
+      7655 (W5500)`, `DCNet: the Dreamcast got <address>`; the game's lobby shows DCNet's players; openMenu still
+      sees the box (its network switch works). dccheck's plan has this as `dcnet w5500` and `dcnet serial`.
+- [ ] The same with a Broadband Adapter in the wired port (`(Broadband Adapter)` in the lines): Quake III, PSO.
+- [ ] Switch to DCNow! during a DCNet game: the game goes on; the next start of a game is on DCNow!.
+- [ ] A game with a fixed address while DCNet is chosen: it is online through DCNow!, the page says why.
 - [ ] SD card in the slot at power-up: `SD card: N MB SDHC/SDXC in the slot`.
 - [ ] A loader (openMenu, DreamShell) lists the card; a game loads from it.
 - [ ] Page *SD card*: with openMenu running, *Take the card* is refused while it reads the card,

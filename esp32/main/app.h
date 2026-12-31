@@ -157,7 +157,7 @@ typedef void (*dcnet_done_t)(void);
 void dcnet_start(void);
 int dcnet_mode(void);                                   /* DCNET_OFF / _PREFIX (*69) / _ALWAYS */
 void dcnet_set_mode(int m);
-bool dcnet_selected(void);                              /* the network switch: true = DCNet for every call, false = DCNow! (this box) */
+bool dcnet_selected(void);                              /* the network switch: true = DCNet for every call and every program on Ethernet, false = DCNow! (this box) */
 bool dcnet_star69(void);                                /* with DCNow! selected, *69 before the number still goes to DCNet */
 void dcnet_select(bool dcnet, const char *who);         /* who: "page", "DC API", "openMenu" (for the status line) */
 void dcnet_set_star69(bool on);
@@ -166,6 +166,14 @@ bool dcnet_call(const char *number, dcnet_out_t out, dcnet_done_t done);
 void dcnet_from_dc(const uint8_t *p, size_t n);
 void dcnet_hangup(void);
 bool dcnet_active(void);
+/* a Dreamcast on Ethernet: iface 1 = the cable's W5500 (dc_eth.c), 2 = the wired port's Broadband Adapter (wired.c) */
+typedef bool (*dcnet_eth_out_t)(const uint8_t *f, size_t n);   /* a frame from DCNet to the Dreamcast; false = no room now, try again */
+void dcnet_eth_port(int iface, dcnet_eth_out_t out);
+bool dcnet_eth_frame(int iface, const uint8_t *f, size_t n, const uint8_t mac[6]);   /* a frame from it; mac: this box's there. true = DCNet's */
+void dcnet_eth_gone(int iface);                         /* its cable was unplugged */
+bool dcnet_eth_on(int iface);                           /* the program there is on DCNet */
+uint32_t dcnet_eth_ip(void);                            /* its address from DCNet (network order), 0 = none */
+void dcnet_try(unsigned seconds);                       /* DCNet for so long without changing the setting (dccheck); 0 = over */
 size_t dcnet_info_json(char *out, size_t cap);
 bool ppp_srv_up(void);                                  /* a PPP call is up */
 /* a call through the USB modem uses the same PPP server */
@@ -247,6 +255,9 @@ void leds_from_cable(const uint8_t *p, size_t n);         /* leds.c: LINK_CH_LED
 int ppp_led_way(bool *setting_up);                        /* ppp_srv.c: 0 no call, 1 serial cable, 2 USB modem */
 uint32_t ppp_frames_in(void);                             /* ppp_srv.c: PPP frames from the Dreamcast */
 bool wired_dc_active(void);                               /* wired.c: a Dreamcast on the BBA socket, heard in the last 30 s */
+bool wired_dc_recent(int64_t us);                         /* ... in the last us */
+void dcside_trace(bool from_dc, const uint8_t *f, size_t n);   /* dc_eth.c: a session's first Ethernet frames in the log */
+void dcside_trace_new(void);
 void dcfix_tick(void);                                   /* dcfix.c: proxy ARP and direct delivery for a Dreamcast with a fixed address of any network */
 void dcfix_counts(uint32_t *answered, uint32_t *learnt);
 bool dcside_is_dc(uint32_t host_order);                  /* dc_eth.c: an address a connected Dreamcast has (192.168.98.x or its fixed one) */

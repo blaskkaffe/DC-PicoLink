@@ -60,8 +60,8 @@ static uint32_t my_ip(void) {                    /* the uplink's address (networ
 
 static uint32_t dc_ip(void) {
     uint32_t a = ppp_dc_ip();
-    if (!a) a = dc_eth_dc_ip();
-    if (!a) a = wired_dc_ip();
+    if (!a && (a = dc_eth_dc_ip()) != 0 && dcnet_eth_on(1)) return 0;   /* on DCNet the router has nothing to forward to it */
+    if (!a && (a = wired_dc_ip()) != 0 && dcnet_eth_on(2)) return 0;
     return a;
 }
 

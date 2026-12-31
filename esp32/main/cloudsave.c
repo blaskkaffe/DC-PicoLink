@@ -823,7 +823,7 @@ bool vstore_list(int want, char *path, size_t cap, uint32_t *size) {
    moment). The W5500 counts as in use for 30 s after its last frame, too long here: openMenu's backup right after an
    online game, or a console switched off then, would have to wait. 5 quiet seconds are enough: a game does not write
    the card. */
-bool vstore_may_write(void) { return !dcnet_active() && !ppp_srv_up() && !dc_eth_recent(5000000); }
+bool vstore_may_write(void) { return !dcnet_active() && !ppp_srv_up() && !dc_eth_recent(5000000) && !wired_dc_recent(5000000); }
 int vstore_put(const char *path, const uint8_t *d, uint32_t n, void (*idle)(void)) {
     char key[SS_KEY]; size_t l = strlen(path);
     if (!l || l > SS_META_MAX || !n) return SS_ERR_ARG;

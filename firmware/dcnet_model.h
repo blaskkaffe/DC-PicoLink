@@ -19,7 +19,7 @@
 #define DCNET_PORT_ALT  7656
 #define DCNET_DISCO     7655
 #define DCNET_MAGIC     0xDC15C001u
-#define DCNET_MAX_AP    8
+#define DCNET_MAX_AP    16
 
 enum { DCNET_OFF = 0, DCNET_PREFIX = 1, DCNET_ALWAYS = 2 };
 

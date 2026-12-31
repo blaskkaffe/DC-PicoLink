@@ -1,5 +1,6 @@
 /* serq_model.h: the queues in front of the Dreamcast's serial line. */
 #include <stdio.h>
+#include <math.h>
 #include <string.h>
 #include "serq_model.h"
 
@@ -9,6 +10,30 @@ static int bad;
 static int freed[256], nfreed;
 static void drop(void *p) { freed[nfreed++] = (int)(intptr_t)p; }
 #define P(n) ((void *)(intptr_t)(n))
+
+/* DCNet over the serial line: an endless stream in 1 KB portions, sent as ppp_srv.c's dcnet_ser_out does
+   (10 ms ticks), towards a line at `real` baud (10.125 bits a byte: uart.pio) while the box believes `told`. Returns the most
+   that waited on the cable; *busy = the share of the time the line had bytes to send. */
+static float stream(float real, float told, bool paced, float *busy) {
+    serq_pace_t pc = { 0, 0 };
+    real /= 1.0125f; told = serq_stream_baud(told);
+    double now = 1e6, q = 0, idle = 0, most = 0, end = now + 300e6;
+    while (now < end) {
+        for (int done = 0; done < 1024; done += (int)SERQ_STREAM_PIECE) {
+            uint32_t w;
+            while (paced && !serq_pace_ok(&pc, (uint64_t)now, told, &w)) {
+                double t = (floor(now / 10000.0) + serq_ticks(w)) * 10000.0 - now, c = t * real / 10.0 / 1e6;   /* vTaskDelay: to a tick */
+                if (c > q) { idle += (c - q) / (real / 10.0) * 1e6; q = 0; } else q -= c;
+                now += t;
+            }
+            serq_pace_sent(&pc, SERQ_STREAM_PIECE); q += SERQ_STREAM_PIECE; if (q > most) most = q;
+            double c = 200.0 * real / 10.0 / 1e6; q = q > c ? q - c : 0; now += 200;       /* the link's time for a piece */
+        }
+        if (!paced && most > 100000) break;
+    }
+    *busy = (float)(1.0 - idle / 300e6);
+    return (float)most;
+}
 
 int main(void) {
     /* classification */
@@ -92,6 +117,17 @@ int main(void) {
     CHECK(!serq_admit(LINK_MAX_WIRE, 40));
     uint32_t room = 1500 + 1500 / 8 + 16 + LINK_MAX_WIRE - 1;
     CHECK(!serq_admit(room, 1500) && serq_admit(room, 100));
+
+    {   static const float rate[] = { 57600, 111607, 260417, 520833, 1562500 };
+        for (int i = 0; i < 5; i++) for (int e = -1; e <= 1; e++) {
+            float busy, m = stream(rate[i], rate[i] * (1.0f + (float)e / 100.0f), true, &busy);
+            CHECK(m < 4096.0f);                                         /* never refused by the cable, so never a stopped link */
+            CHECK(busy > (i < 4 ? 0.90f : 0.55f));                       /* and the line stays busy (at 1562500 the Internet is slower) */
+            CHECK(i > 2 || m < rate[i] / 10.0f * 0.06f + 256.0f);       /* a game's update waits little behind it */
+        }
+        float busy; CHECK(stream(111607, 111607, false, &busy) > 4096.0f);   /* without it the cable's buffer runs over */
+        CHECK(stream(57600, 0, true, &busy) < 4096.0f);                      /* the rate not known yet: taken as slow */
+    }
 
     printf("%s: %d failures\n", bad ? "FAIL" : "ok", bad);
     return bad != 0;

@@ -944,3 +944,30 @@ Found by reading and in host tests; none of it has been seen on the hardware.
 * With more than 399 files and folders on the virtual card, those beyond were taken for deleted.
 * Large collections: a commit and the card's start searched the list for every file (quadratic and worse).
 * An automatic test the Dreamcast did not finish stayed "running" until the box restarted.
+
+### 2026-12-31: DCNet for W5500 and Broadband Adapter programs
+
+DCNet only took calls (modem, serial); Ethernet programs always used the box's own network. Now they follow the
+same switch. The way is Flycast's (its emulated Broadband Adapter): TCP to the access point's port 7655, first the
+"frame" `DCNET\1`, then every Ethernet frame with its length in two bytes, little-endian. DCNet's DHCP, gateway and DNS
+serve the Dreamcast; nothing of DreamPi's rules, the VPN, UPnP or DCNow! applies (as with a DCNet call).
+* Which network a program gets is decided at its DHCP DISCOVER (dcneteth_model.h), as a call decides when it dials: a
+  running game keeps its network. A fixed address means nothing on DCNet, so such a program stays on the box's network
+  and the page says it.
+* The box stays in reach: frames for its MAC or for 192.168.98.1 go to lwIP, which knows the Dreamcast's DCNet address
+  the way it knows a fixed address of another network (dcfix.c). openMenu always asks 192.168.98.1.
+* One task (dcnet.c's) connects and reads, for calls and Ethernet alike; a small one with its stack in PSRAM sends, so
+  the link's and the W5500 driver's tasks never wait for the Internet. A call ends the Ethernet connection.
+* ESP-IDF's W5500 driver has no lock around sending a frame: lwIP's thread and DCNet's task share one in wired.c.
+* **DCNet over the serial cable had no pacing.** The access point's bytes went to the cable as fast as they came: with
+  its 4 KB full it refuses packets, and that stops the whole link, the Dreamcast's own bytes too (what made Quake III
+  lag on 19 Nov). Now in pieces of 256 bytes with serq_model.h's estimate. An endless stream shows every error of that
+  estimate: the cable's bytes are 10.125 bits long (stop bit 9/8), 1.25 % more than the model counts; it counts with 97 %
+  of the rate here.
+* Broadband Adapter games now count as a session everywhere the others do (flash writes and Wi-Fi scans wait, first
+  frames in the log, the traffic log ends its session).
+* dccheck finds the box at 192.168.98.1 when DCNet gave the address; its plan has `dcnet w5500|bba|serial`: 90 s of
+  DCNet without changing the setting (`dcnettry` in /api/net).
+Not on hardware. Not known: whether DCNet wants different MAC addresses from all its players (W5500 patches may use
+one MAC for every copy of a game), and what a program sees when the access point ends the connection and the box
+connects again.

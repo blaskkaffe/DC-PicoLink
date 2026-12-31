@@ -87,9 +87,9 @@ ESP32 details: [esp32/README.md](../esp32/README.md).
 | BBA | the Dreamcast's Broadband Adapter on a wired port: the W5500 module or a USB Ethernet adapter | |
 | DNS | DreamPi's DNS list from dreamcast.online, revival DNS; over TCP when the router intercepts DNS | yes |
 | DCNow! | reports, and `dreampi.local:1998` for dreamcast.online/now/configure | yes |
-| Network switch | two buttons at the top of the page: DCNow! (default) or DCNet, from the next call, whatever number the game dials. | yes |
+| Network switch | two buttons at the top of the page: DCNow! (default) or DCNet, from the next call (whatever number the game dials) or, on Ethernet, the next program that asks for an address (DHCP). | yes |
 | Wi-Fi from the console | `call wifi.scan`, `get wifi.scan.*`, `set wifi.pass ...`, `call wifi.join <name or #n>` in the DC API, and the page's Search button (list, filter, tap to pick) | |
-| DCNet | every call while DCNet is selected (the switch) | yes |
+| DCNet | with DCNet selected: every modem and serial call (PPP), and every W5500 or Broadband Adapter program that uses DHCP (Ethernet frames, as Flycast does it). A program with a fixed address stays on DCNow!; the box keeps answering at 192.168.98.1 | yes |
 | Netlink | direct dial, matchmaking, game server codes, XBAND, Capcom matching (USB modem) | yes |
 | VPN | Dreamcast Live, profiles built in (okayed by Dreamcast Live); the Dreamcast gets its own VPN address; auto mode pings every server and takes the fastest | yes |
 | Own home address | as DreamPi: the Dreamcast gets .98 on your network (this box .99, answers ARP for it, no NAT); 1:1 with the VPN up | yes |
@@ -374,7 +374,8 @@ MIT, see [LICENSE](../LICENSE). Built on the work of others:
   everything the ESP32 does for a modem Dreamcast.
 * [Netlink](https://github.com/eaudunord/Netlink) (eaudunord): the Netlink tunnel ported to
   `esp32/main/netlink.c`.
-* DCNet by flyinghead (`dcnet.rpi`, as used by DreamPi): the access-point protocol in `dcnet.c`.
+* DCNet by flyinghead (`dcnet.rpi`, as used by DreamPi): the access-point protocol in `dcnet.c`; for Ethernet as Flycast's
+  [`core/network/dcnet.cpp`](https://github.com/flyinghead/flycast/blob/master/core/network/dcnet.cpp) speaks it (written anew here).
 * Dreamcast Live (Shuouma): the VPN servers and the client profiles in `esp32/vpn/`, used here
   with their okay.
 * [DC99](https://dc99.net/app) (enfilade): the settings page's look (its theme.css colours, main.css sizes and parts), with his okay. Its fonts (Unbounded, Source Serif 4, JetBrains Mono; SIL OFL) are loaded by the browser from jsDelivr when it has Internet, not stored in the box.

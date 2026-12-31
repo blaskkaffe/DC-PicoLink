@@ -112,7 +112,8 @@ so the browser warns once that nobody vouches for it; accept it for this address
 2. On your phone or computer join the Wi-Fi **DC-PicoLink-XXXX**, password `dreamcast`.
 3. Open <http://192.168.4.1>.
 4. Under **Wi-Fi**, tap *Search*, pick your home network, type its password, save.
-5. At the top of the page choose **DCNow!** or **DCNet**.
+5. At the top of the page choose **DCNow!** or **DCNet**. It works for every way online (modem, serial
+   cable, W5500, Broadband Adapter) and counts from the next call or the next start of a game.
 
 The page is now also on your home network (its address is shown under Wi-Fi, and
 <http://dreampi.local> works on most phones and computers).
@@ -145,7 +146,8 @@ the way a DreamPi does it.
 5. **On the Dreamcast:**
    * Modem: dial any number. The box answers like DreamPi.
    * BBA: leave the game's network settings on DHCP, or use IP `192.168.98.100`, mask
-     `255.255.255.0`, gateway and DNS `192.168.98.1`.
+     `255.255.255.0`, gateway and DNS `192.168.98.1`. For DCNet use DHCP: with a fixed address the
+     game plays on DCNow!, and the page says so.
 6. Watch the LED: it turns **orange** (modem) or **magenta** (BBA), blinks slowly while it
    connects, then shines steadily when you are online.
 

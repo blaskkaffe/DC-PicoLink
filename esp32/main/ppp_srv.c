@@ -49,7 +49,7 @@
 #define DCL_SERQ (CONFIG_DCL_LINK_SPI && !DCL_NO_SERQ)
 
 /* a call or a Dreamcast network session is going on (was in dcapi.c, removed 2026-12-11) */
-bool dc_session_busy(void) { return dcnet_active() || ppp_srv_up() || dc_eth_is_active(); }
+bool dc_session_busy(void) { return dcnet_active() || ppp_srv_up() || dc_eth_is_active() || wired_dc_active(); }
 
 static const char *TAG = "ppp";
 
@@ -92,6 +92,23 @@ static size_t ser_out(const void *data, size_t len) {
         done += c;
     }
     return done;
+}
+
+/* DCNet's bytes (dcnet.c's task, which may wait): no faster than the line carries them (serq_model.h) */
+static size_t dcnet_ser_out(const void *data, size_t len) {
+    static serq_pace_t pc;
+    const uint8_t *d = data;
+    for (size_t done = 0; done < len; ) {
+        size_t c = len - done < SERQ_STREAM_PIECE ? len - done : SERQ_STREAM_PIECE;
+        uint32_t wait;
+        while (!serq_pace_ok(&pc, (uint64_t)esp_timer_get_time(), serq_stream_baud((float)link_wire_baud()), &wait)) vTaskDelay(serq_ticks(wait));
+        size_t m = ser_out(d + done, c);
+        serq_pace_sent(&pc, (uint32_t)m);
+        done += m;
+        if (m != c) return done;
+    }
+    leds_dc_data++;
+    return len;
 }
 
 static void sq_clear(void);                  /* the serial queue (below) */
@@ -388,7 +405,7 @@ void ser_from_dc(const uint8_t *p, size_t n) {
                 cnt.dials++;
                 say("Dreamcast dialled %s; passing the call to DCNet", hay.number);
                 teardown_locked();
-                if (dcnet_call(num, ser_out, dcnet_done)) { st = ST_DCNET; carrier = 0; if (!dcw) dcw = malloc(sizeof *dcw); if (dcw) hdlc_init(dcw, dcw_drop, NULL); }
+                if (dcnet_call(num, dcnet_ser_out, dcnet_done)) { st = ST_DCNET; carrier = 0; if (!dcw) dcw = malloc(sizeof *dcw); if (dcw) hdlc_init(dcw, dcw_drop, NULL); }
                 else { size_t k = hayes_no_carrier(&hay, o, sizeof o); ser_out(o, k); }
                 i++;
             } else if (ev == HAYES_DIAL) {

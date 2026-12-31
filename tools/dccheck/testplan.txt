@@ -7,6 +7,8 @@
 #                                            dccheck's own (results @1.5M and @1.5Mf)
 #   sd read | sd files | sd isp              the cable's SD slot (the parts that need no person)
 #   switch <rounds>                          the switching test (serial speeds, SD, W5500)
+#   dcnet w5500|bba|serial                   DCNet for this one step: the address it gives, its gateway and DNS, the
+#                                            box still in reach (the box's own setting stays as it is)
 #   wait <seconds>                           a pause (the box settles, a game's idle time)
 # After a path (and after speed's/sd's/switch's argument), more words pick only those checks:
 #   w5500 udp.burst speed kos.drops          "speed" = speed.down, speed.up; "ping" = every ping;
@@ -29,6 +31,9 @@ w5500 udp.burst speed kos.drops
 # second time after 15 s, when it comes from the box's flash).
 sd read
 sd files
+# 2026-12-31: DCNet over the W5500 and over the serial cable (new: broadband and W5500 programs on DCNet).
+dcnet w5500
+dcnet serial
 # 2026-12-22: the modem last (dialling 1234567 by dccheck itself, 10 s quiet, then PPP; if that fails a second call
 # as KallistiOS programs do it). Any path comes after it, so its report reaches the box.
 modem

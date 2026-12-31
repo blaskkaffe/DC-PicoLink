@@ -85,9 +85,9 @@ static void task(void *arg) {
         int p = ppp_led_way(&setting_up);
         int way = p == 1 ? LED_WAY_SERIAL : p == 2 ? LED_WAY_MODEM
                 : dc_eth_is_active() ? LED_WAY_W5500 : wired_dc_active() ? LED_WAY_BBA : LED_WAY_NONE;
-        /* the service: a call says where it went (DCNet or this box); the cable's network and the BBA
-           socket always use this box; idle shows the network switch on the page */
-        bool dcnet = p ? dcnet_active() : way == LED_WAY_NONE && dcnet_selected();
+        /* the service: a call, or the program on Ethernet, says where it went (DCNet or this box); idle
+           shows the network switch on the page */
+        bool dcnet = p ? dcnet_active() : way == LED_WAY_W5500 ? dcnet_eth_on(1) : way == LED_WAY_BBA ? dcnet_eth_on(2) : dcnet_selected();
         bool updating = us - update_mark_us < 3000000;
         note_cable();
         led_state_t s = led_box_state(now, updating, inet_up(), link_is_up() || !cable_seen, way, setting_up, dcnet);
