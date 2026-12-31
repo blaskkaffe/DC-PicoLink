@@ -342,13 +342,14 @@ static void pick(struct netif *n, uint32_t ip, uint32_t gw, uint32_t mask) {
         ok < 0 ? "; could not check that answers reach it (no DNS answer at all)" : "; checked: answers reach it");
 }
 
-/* where is the Dreamcast connected now? (one at a time: PPP, then the cable's network, then the BBA port) */
+/* where is the Dreamcast connected now? (one at a time: PPP, then the cable's network, then the BBA
+   port; a program on DCNet has its address there and none at home) */
 static void track(void) {
     struct netif *n = NULL; uint32_t a = 0;
     uint32_t p = ppp_dc_ip();
     if (p && ppp_dc_lanmode()) { n = ppp_dc_netif(); a = lwip_ntohl(p); }
-    else if (!p && dc_eth_dc_ip()) { n = dc_eth_netif(); a = lwip_ntohl(dc_eth_dc_ip()); }
-    else if (!p && wired_dc_ip()) { n = wired_dc_netif(); a = lwip_ntohl(wired_dc_ip()); }
+    else if (!p && dc_eth_dc_ip()) { if (!dcnet_eth_on(1)) { n = dc_eth_netif(); a = lwip_ntohl(dc_eth_dc_ip()); } }
+    else if (!p && wired_dc_ip()) { if (!dcnet_eth_on(2)) { n = wired_dc_netif(); a = lwip_ntohl(wired_dc_ip()); } }
     if (!lan_dc) n = NULL;
     if (!n) a = 0;
     /* a Dreamcast on Ethernet with a fixed address of the home network keeps it as its home address

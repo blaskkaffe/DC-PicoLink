@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../firmware"
 out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
 fail=0
-for t in test_w5500 test_w5500_recv test_sd test_sd_detect test_sense test_pubip test_baud test_link test_hayes test_pppout test_hdlc test_ipfilter test_dns test_serq test_ethsrc test_ipplan test_serq_sim test_vpnpick test_link_spi test_link_test test_usbmodem test_dcnet test_netlink test_sdcard test_sd_slot test_sesslog test_sesssum test_sdsource test_wifiq test_usbeth test_dclan test_ethtrace test_serial_sim test_uf2 test_wifiscan test_pinmap test_callend test_usbnet test_dnscache test_dpbba test_dnsredir test_dcfix test_leds test_board test_tracelog test_fwup test_update test_savestore test_cloudsave test_svmucloud test_playing test_httpclose test_w5500_defer test_deadline test_redact test_w5_miso; do
+for t in test_w5500 test_w5500_recv test_sd test_sd_detect test_sense test_pubip test_baud test_link test_hayes test_pppout test_hdlc test_ipfilter test_dns test_serq test_ethsrc test_ipplan test_serq_sim test_vpnpick test_link_spi test_link_test test_usbmodem test_dcnet test_dcneteth test_netlink test_sdcard test_sd_slot test_sesslog test_sesssum test_sdsource test_wifiq test_usbeth test_dclan test_ethtrace test_serial_sim test_uf2 test_wifiscan test_pinmap test_callend test_usbnet test_dnscache test_dpbba test_dnsredir test_dcfix test_leds test_board test_tracelog test_fwup test_update test_savestore test_cloudsave test_svmucloud test_playing test_httpclose test_w5500_defer test_deadline test_redact test_w5_miso; do
     if gcc -O1 -Wall -Wno-unused-variable -Wno-unused-function -I. "tests/$t.c" -lm -o "$out/$t" && "$out/$t" > "$out/$t.log"; then
         echo "PASS $t: $(tail -1 "$out/$t.log")"
     else
@@ -71,6 +71,10 @@ if [ -n "${IDF_PATH:-}" ] && [ -f "$IDF_PATH/components/fatfs/src/ff.c" ]; then
             echo "PASS test_$t: $(tail -1 "$out/$t.log")"; else echo "FAIL test_$t"; cat "$out/$t.cc"; tail "$out/$t.log"; fail=1; fi
     done
 else echo "SKIP test_sdlink, test_vcard, test_vcardlink (set IDF_PATH for ESP-IDF's FatFs)"; fi
+# the ESP32's DCNet connection (dcnet.c as it is) against a made-up DCNet on this computer
+if [ -z "${1:-}" ]; then
+if "$here/../esp32/tests/run-dcnet-test.sh" > "$out/dcnetc.log" 2>&1; then echo "PASS dcnet.c: $(tail -1 "$out/dcnetc.log")"; else echo "FAIL dcnet.c"; tail -20 "$out/dcnetc.log"; fail=1; fi
+fi
 # the ESP32's Dreamcast network (dc_eth.c) on ESP-IDF's own lwIP, NAPT and DHCP server: needs IDF_PATH
 if [ -n "${IDF_PATH:-}" ] && [ -f "$IDF_PATH/components/lwip/apps/dhcpserver/dhcpserver.c" ]; then
     if "$here/../esp32/tests/run-dcside-test.sh" > "$out/dcside.log" 2>&1; then echo "PASS dcside network: $(tail -1 "$out/dcside.log")"; else echo "FAIL dcside network"; tail -20 "$out/dcside.log"; fail=1; fi

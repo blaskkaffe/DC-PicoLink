@@ -19,6 +19,9 @@ static const struct { const char *what, *find; } sm_faults[] = {
     { "SD card in the slot", "SD card: removed or not answering" },
     { "link between the boards", "esp32 link: down" },
     { "Wi-Fi lost", "Wi-Fi: lost" },
+    { "DCNet", "DCNet: could not connect" },
+    { "DCNet", "DCNet: no access point" },
+    { "DCNet", "DCNet: the access point ended" },
     { "low memory", "memory: PSRAM went down to" },
     { "low memory", "memory: internal RAM went down to" },
 };

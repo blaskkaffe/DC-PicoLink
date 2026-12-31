@@ -99,7 +99,7 @@ Serial, USB modem, BBA and W5500 are on the stack; the DreamPi column says which
 | UPnP port forwarding | ✅ | — |  |
 | DCNow! reporting | ✅ | 🔶 | DreamPi: for the W5500, being tested |
 | Dreamcast on its own home address (.98) | ✅ |  |  |
-| DCNet (`*69`, network switch) | 🧪 | — |  |
+| DCNet (network switch): modem, serial, W5500, BBA | 🧪 | — | W5500 and BBA games need DHCP for it |
 | Netlink (direct dial, matchmaking, XBAND) | 🧪 | — | USB modem only |
 | Any network's fixed address, every DNS answered | 🧪 | — | for BBA settings saved elsewhere |
 | DreamPi BBA Link answer | 🧪 | — | DC99-patched BBA games |

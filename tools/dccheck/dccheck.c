@@ -482,6 +482,15 @@ static void echo_cb(const uint8_t *ip, uint16_t seq, uint64_t delta_us, uint8_t 
     (void)ip; (void)ttl; (void)d; (void)len;
     if (seq == ping_want) { ping_us = delta_us; ping_got = 1; }
 }
+/* one short ping, within tmo_ms (ping_us: how long it took) */
+static bool ping_once(const uint8_t *ip, int tmo_ms) {
+    static int q = 5000; static const uint8_t d[32];
+    net_icmp_echo_cb = echo_cb;
+    ping_got = 0; ping_want = q = q < 9000 ? q + 1 : 5000;
+    net_icmp_send_echo(net_default_dev, ip, 0xDCC, (uint16_t)q, d, sizeof d);
+    for (uint64_t end = ms() + (uint64_t)tmo_ms; !ping_got && ms() < end; ) thd_sleep(2);
+    return ping_got != 0;
+}
 static void ping_test(const char *name, int size, int count) {
     static uint8_t data[1472];
     for (int i = 0; i < size; i++) data[i] = (uint8_t)i;
@@ -548,9 +557,11 @@ static const char *nm(const char *base) {
     return b[i];
 }
 static int ser_bps = 115200;                     /* the serial line's rate in this call (the SCIF's real rate) */
+static const char *ser_user = "dream", *ser_pass = "cast";   /* ser_call's login (DCNet wants its own password) */
 static void set_box_ip(void);
 static void send_report(const char *sec);
 static void plan_fetch(struct in_addr box); static bool plan_armed;
+static void dcnet_test(unsigned way);
 static int http_get_buf(struct in_addr ip, const char *path, uint8_t *buf, size_t cap, size_t *len, int tmo_ms, bool prog);
 /* dccheck's line test (box: burst.c, UDP 32771): 48 datagrams of 1024 bytes from the box, paced to
    the line. Games use their own network code, not KallistiOS's TCP (whose FIN handling made page
@@ -1202,10 +1213,20 @@ static void ppp_hangup(bool serial) {
     }
     ppp_shutdown();
 }
+/* the box on Ethernet: the gateway, except when DCNet gave the address (the network switch on the page):
+   the gateway is DCNet's then, and the box answers at its own 192.168.98.1 all the same */
+static void eth_box(const netif_t *n, uint8_t ip[4]) {
+    static const uint8_t own[4] = { 192, 168, 98, 1 };
+    memcpy(ip, n->gateway, 4);
+    if (!memcmp(n->ip_addr, own, 3) || !memcmp(n->gateway, own, 4)) return;
+    for (int i = 0; i < 3; i++) if (ping_once(own, 700)) { memcpy(ip, own, 4); return; }
+}
 /* the box's address for the tests: its DNS address on the way (the box), else the gateway */
 static void set_box_ip(void) {
     netif_t *n = net_default_dev;
-    if (n) memcpy(box_ip, n->dns[0] ? n->dns : n->gateway, 4);
+    if (!n) return;
+    if (n->name && (!strcmp(n->name, "w5500") || !strcmp(n->name, "bba"))) eth_box(n, box_ip);
+    else memcpy(box_ip, n->dns[0] ? n->dns : n->gateway, 4);
 }
 /* a call at `rate` from a quiet line (no call up): AT until the cable follows, dial, PPP at that rate */
 static const char *rate_tag(int rate) {
@@ -1313,7 +1334,7 @@ static bool ser_call(int rate) {
     memset(&sio, 0, sizeof sio); sio.fcs = 0xFFFF;
     ppp_set_device(&sio_dev);                      /* the same device, counted */
     if (sio_own) sr_start();
-    ppp_set_login("dream", "cast");
+    ppp_set_login(ser_user, ser_pass);
     uint64_t t1 = ms();
     int c = ppp_connect();
     if (c != 0) { result(tn, 'F', "%d baud: PPP failed after %lu ms", rate, (unsigned long)(ms() - t1)); ppp_hangup(true); return false; }
@@ -1659,7 +1680,7 @@ static void self_update(void) {
     uint8_t *img = NULL;
     netif_t *n;
     if (net_fresh() != 0 || !(n = net_default_dev) || !n->ip_addr[0]) { show(C_DIM, "no address from the box: staying with this dccheck"); goto down; }
-    struct in_addr box; memcpy(&box.s_addr, n->gateway, 4);
+    struct in_addr box; uint8_t bi[4]; eth_box(n, bi); memcpy(&box.s_addr, bi, 4);
     plan_fetch(box);                                     /* the automatic test run's plan, and whether it is armed */
     char t[200]; size_t len = 0;
     int c = http_get_buf(box, "/api/dccheck", (uint8_t *)t, sizeof t - 1, &len, 30000, false);
@@ -1823,7 +1844,7 @@ enum { SDT_ISP = 0x100 };
 static bool box_report_w5500(const char *sec);
 static void test_run(char kind, unsigned sub, bool interactive) {
     path_name = kind == 'A' ? "serial" : kind == 'B' ? "w5500" : kind == 'X' ? "modem" : kind == 'Y' ? "bba"
-              : kind == 'U' ? "sd" : kind == 'L' ? "speed" : "switch";
+              : kind == 'U' ? "sd" : kind == 'L' ? "speed" : kind == 'N' ? "dcnet" : "switch";
     const char *sec = path_name;
     rep_init(&rep, DCC_BUILD, path_name);
     if (only[0]) rep_log(&rep, "only these checks (the test plan's step): %s", only);
@@ -1832,7 +1853,9 @@ static void test_run(char kind, unsigned sub, bool interactive) {
     if (!plan_running) vm_status("TESTING", path_name);   /* the automatic run shows its own step */
     sp_left_up = 0;
     bool offline = kind == 'U' || kind == 'D';
-    if (kind == 'L') {
+    if (kind == 'N') {
+        dcnet_test(sub);                          /* brings its ways up and down itself, and sends the report */
+    } else if (kind == 'L') {
         speed_run(sub);
     } else if (kind == 'U') {                     /* no network: the report goes on the card (and the QR code) */
         unsigned what = sub & SDT_ALL;
@@ -1911,8 +1934,8 @@ static bool w55_up_quiet(struct in_addr *box) {
     if (loaded_serial() || w5500_adapter_init(NULL, true) < 0) return false;
     netif_t *n;
     if (net_fresh() != 0 || !(n = net_default_dev) || !n->ip_addr[0]) { net_shutdown(); w5500_off(); return false; }
-    memcpy(&box->s_addr, n->gateway, 4);
-    memcpy(box_ip, n->gateway, 4);
+    eth_box(n, box_ip);
+    memcpy(&box->s_addr, box_ip, 4);
     return true;
 }
 static void w55_down_quiet(void) { net_shutdown(); w5500_off(); memset(box_ip, 0, sizeof box_ip); }
@@ -1930,6 +1953,70 @@ static bool box_report_w5500(const char *sec) {
     send_report(sec);
     w55_down_quiet();
     return report_sent;
+}
+/* ---------- DCNet (the plan's "dcnet w5500|bba|serial") ----------
+   The box takes the next programs to DCNet for 90 s (its setting stays), this one asks for an address or
+   calls as a game does, looks at what DCNet gave, and puts the box back. Breaks something off on the way,
+   the 90 s end by themselves. */
+enum { DN_W55 = 0, DN_BBA, DN_SER };
+static int dcnet_try(const char *body) {                 /* to box_ip; the HTTP status */
+    struct in_addr b; memcpy(&b.s_addr, box_ip, 4);
+    size_t by = 0; uint32_t tk = 0;
+    return http(b, "box", "POST", "/api/net", body, strlen(body), &by, &tk, 8000);
+}
+static bool dcnet_look(uint64_t t0) {                    /* what DCNet gave; false = nothing of DCNet's */
+    netif_t *n = net_default_dev;
+    if (!n || !n->ip_addr[0]) { result("dcnet.addr", 'F', "no address after %lu ms (the box's log says how far it came)", (unsigned long)(ms() - t0)); return false; }
+    static const uint8_t own[3] = { 192, 168, 98 };
+    bool here = !memcmp(n->ip_addr, own, 3);
+    result("dcnet.addr", here ? 'F' : 'P', "%d.%d.%d.%d gw %d.%d.%d.%d dns %d.%d.%d.%d after %lu ms%s", n->ip_addr[0], n->ip_addr[1], n->ip_addr[2], n->ip_addr[3],
+           n->gateway[0], n->gateway[1], n->gateway[2], n->gateway[3], n->dns[0], n->dns[1], n->dns[2], n->dns[3], (unsigned long)(ms() - t0),
+           here ? ": the box's own network, not DCNet's (a box older than this test?)" : "");
+    if (here) return false;
+    int got = 0; uint64_t sum = 0; uint8_t gw[4]; memcpy(gw, n->gateway[0] ? n->gateway : n->dns, 4);
+    for (int i = 0; i < 5; i++) if (ping_once(gw, 1500)) { got++; sum += ping_us; }
+    if (got) result("dcnet.ping", 'P', "DCNet's gateway: %d of 5 answered, %lu ms", got, (unsigned long)(sum / (unsigned)got / 1000));
+    else result("dcnet.ping", 'I', "DCNet's gateway does not answer pings");
+    struct in_addr a; uint32_t t = 0; bool r = resolve("dreamcast.online", &a, &t);
+    result("dcnet.dns", r ? 'P' : 'I', "dreamcast.online: %s in %lu ms", r ? inet_ntoa(a) : "no address from DCNet's DNS", (unsigned long)t);
+    return true;
+}
+static void dcnet_test(unsigned way) {
+    struct in_addr box;
+    show(C_DIM, "dcnet: asking the box for DCNet (90 s)...");
+    if (!w55_up_quiet(&box)) { result("dcnet.set", 'S', "no W5500 to ask the box on"); return; }
+    int c = dcnet_try("dcnettry=90");
+    uint64_t t0 = ms();
+    w55_down_quiet();
+    if (c != 200) { result("dcnet.set", 'F', "the box answered %d", c); return; }
+    bool sent = false;
+    if (way == DN_SER) {
+        ser_user = "dreamcast"; ser_pass = "password";       /* DCNet's login: any name, this password */
+        if (ser_call(115200)) { dcnet_look(t0); ppp_hangup(true); }
+        ser_user = "dream"; ser_pass = "cast";
+        net_shutdown();
+        if (w55_up_quiet(&box)) dcnet_try("dcnettry=0");
+        w55_down_quiet();
+    } else {
+        bool dev = way == DN_BBA ? bba_init() >= 0 : w5500_adapter_init(NULL, true) >= 0;
+        if (!dev) result("dcnet.addr", way == DN_BBA ? 'S' : 'F', way == DN_BBA ? "no broadband adapter" : "no W5500 answered on the serial port");
+        else {
+            net_fresh();
+            if (dcnet_look(t0)) {
+                static const uint8_t own[4] = { 192, 168, 98, 1 };
+                bool r = false; for (int i = 0; i < 3 && !r; i++) r = ping_once(own, 1500);
+                result("dcnet.box", r ? 'P' : 'F', r ? "the box answers at 192.168.98.1 in %lu ms" : "the box does not answer at 192.168.98.1 (openMenu could not switch back)", (unsigned long)(ping_us / 1000));
+                set_box_ip();
+                if (r && dcnet_try("dcnettry=0") == 200) { send_report("dcnet"); sent = report_sent; }
+            }
+            net_shutdown();
+            if (way == DN_BBA) bba_shutdown(); else w5500_off();
+            memset(box_ip, 0, sizeof box_ip);
+        }
+    }
+    if (sent) return;
+    while (way != DN_SER && ms() - t0 < 91000) thd_sleep(200);   /* the box is on its own network again by itself */
+    box_report_w5500("dcnet");
 }
 static void plan_fetch(struct in_addr box) {
     size_t len = 0;
@@ -1958,6 +2045,7 @@ static int plan_parse(step_t *st, int cap) {
             else if (!strcmp(w[0], "bba")) s.kind = 'Y';
             else if (!strcmp(w[0], "switch")) { s.kind = 'D'; s.sub = k >= 2 ? (unsigned)atoi(a) : 2; first_check = 2; }
             else if (!strcmp(w[0], "wait")) { s.kind = 'W'; s.sub = k >= 2 ? (unsigned)atoi(a) : 10; first_check = 2; }
+            else if (!strcmp(w[0], "dcnet")) { s.kind = 'N'; s.sub = !strcmp(a, "bba") ? DN_BBA : !strcmp(a, "serial") ? DN_SER : DN_W55; first_check = 2; }
             else if (!strcmp(w[0], "sd")) { s.kind = 'U'; s.sub = !strcmp(a, "files") ? SDT_FILE : !strcmp(a, "isp") ? SDT_ISP : SDT_READ; first_check = 2; }
             else if (!strcmp(w[0], "speed")) {
                 s.kind = 'L'; first_check = 2;

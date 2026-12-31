@@ -327,18 +327,24 @@ static inline bool ipf__daytona(ipf_t *h, uint8_t *ip, size_t ihl, size_t n) {
     return true;
 }
 
+/* a TCP answer to the Dreamcast for a port it has not sent from in this session (tcp_ports) */
+static inline bool ipf__stray(ipf_t *h, const uint8_t *ip, size_t ihl, size_t n) {
+    if (!h->tcp_ports || ip[9] != 6 || ((ip[6] & 0x1F) | ip[7]) != 0 || n < ihl + 14) return false;
+    const uint8_t *t = ip + ihl;
+    uint16_t dport = (uint16_t)(t[2] << 8 | t[3]);
+    if ((t[13] & 0x17) == 0x02) return false;                               /* SYN, no ACK/RST/FIN: someone connects to it */
+    if (h->tcp_ports[dport >> 3] & (1u << (dport & 7))) return false;
+    h->stray_dropped++;
+    return true;
+}
+
 /* A packet going to the Dreamcast (after NAT: the source is still the remote's address). */
 /* false = drop it (a TCP answer for an older session, see tcp_ports) */
 static inline bool ipf_to_dc(ipf_t *h, uint8_t *ip, size_t n) {
     if (n < 20 || (ip[0] >> 4) != 4) return true;
     size_t ihl = (size_t)(ip[0] & 15) * 4;
     if (ihl < 20 || ihl > n) return true;
-    if (h->tcp_ports && ip[9] == 6 && ((ip[6] & 0x1F) | ip[7]) == 0 && n >= ihl + 14) {
-        const uint8_t *t = ip + ihl;
-        uint16_t dport = (uint16_t)(t[2] << 8 | t[3]);
-        bool syn_only = (t[13] & 0x17) == 0x02;                             /* SYN, no ACK/RST/FIN: someone connects to it */
-        if (!syn_only && !(h->tcp_ports[dport >> 3] & (1u << (dport & 7)))) { h->stray_dropped++; return false; }
-    }
+    if (ipf__stray(h, ip, ihl, n)) return false;
     dnr_out(h->dnr, ip, n, h->dns_box);
     ipf__dnat(h, ip, ihl, n, false);
     if (((ip[6] & 0x1F) | ip[7]) != 0) return true;
@@ -369,4 +375,25 @@ static inline bool ipf_ether_to_dc(ipf_t *h, uint8_t *f, size_t n) {
     uint16_t type = (uint16_t)(f[o] << 8 | f[o + 1]);
     if (type == 0x8100 && n >= 18 + 20) { o += 4; type = (uint16_t)(f[o] << 8 | f[o + 1]); }
     return type == 0x0800 ? ipf_to_dc(h, f + o + 2, n - (o + 2)) : true;
+}
+
+/* Frames that pass between the Dreamcast and DCNet (dcneteth_model.h): DCNet is their network, so
+   nothing of DreamPi's rules applies. Only the guard against an older program's answers stays, and on
+   the cable's W5500 the TCP window it can take (win_max). */
+static inline void ipf_pass_from_dc(ipf_t *h, uint8_t *f, size_t n) {
+    if (n < 14 + 20 || f[12] != 0x08 || f[13] != 0x00 || (f[14] >> 4) != 4) return;
+    uint8_t *ip = f + 14; n -= 14;
+    size_t ihl = (size_t)(ip[0] & 15) * 4;
+    if (ihl < 20 || ihl > n) return;
+    if (h->tcp_ports && ip[9] == 6 && ((ip[6] & 0x1F) | ip[7]) == 0 && n >= ihl + 14) {
+        uint16_t sport = (uint16_t)(ip[ihl] << 8 | ip[ihl + 1]);
+        h->tcp_ports[sport >> 3] |= (uint8_t)(1u << (sport & 7));
+    }
+    ipf__win(h, ip, ihl, n);
+}
+/* false = drop it */
+static inline bool ipf_pass_to_dc(ipf_t *h, const uint8_t *f, size_t n) {
+    if (n < 14 + 20 || f[12] != 0x08 || f[13] != 0x00 || (f[14] >> 4) != 4) return true;
+    size_t ihl = (size_t)(f[14] & 15) * 4;
+    return ihl < 20 || ihl > n - 14 || !ipf__stray(h, f + 14, ihl, n - 14);
 }

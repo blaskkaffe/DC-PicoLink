@@ -59,6 +59,16 @@ static inline bool serq_pace_ok(serq_pace_t *p, uint64_t now_us, float wire_baud
     return false;
 }
 
+/* DCNet over the serial line (ppp_srv.c): a stream of bytes from the access point, faster than the
+   line. In pieces, each when serq_pace_ok says so: the rest waits in the access point's TCP, not in the
+   cable's 4 KB, where a refused packet would stop the Dreamcast's own bytes too. */
+#define SERQ_STREAM_PIECE 256u
+/* the rate to count with: the cable's stop bit is 9/8 long (uart.pio: 10.125 bits a byte), and an
+   estimate even 1 % too high fills the cable in a stream that never pauses (4 KB in ~35 s) */
+static inline float serq_stream_baud(float wire_baud) { return (wire_baud < 300.0f ? 57600.0f : wire_baud) * 0.97f; }
+/* FreeRTOS ticks of 10 ms to sleep for serq_pace_ok's wait: at least one, at most one more than needed */
+static inline uint32_t serq_ticks(uint32_t wait_us) { return wait_us / 10000u + 1u; }
+
 /* an IPv4 packet: UDP / ICMP go first; TCP and anything unreadable is bulk */
 static inline bool serq_is_fast(const uint8_t *ip, size_t len) {
     if (len < 20 || (ip[0] >> 4) != 4) return false;
